@@ -119,6 +119,16 @@ try {
             // abaikan
         }
     }
+
+    // Otomatis pindahkan order pending yang > 15 menit tidak dibayar ke status EXPIRED
+    try {
+        require_once dirname(__DIR__, 4) . '/shop/store.php';
+        if (function_exists('orderSweepExpired')) {
+            orderSweepExpired(900);
+        }
+    } catch (Throwable $e) {
+        error_log('[admin/order] auto-expire sweep error: ' . $e->getMessage());
+    }
     $activeRouterId = defined('ROUTER_ID') && (int) ROUTER_ID > 0
         ? (int) ROUTER_ID
         : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 1);
@@ -136,6 +146,16 @@ try {
         } catch (Throwable) {
             // abaikan
         }
+    }
+
+    // Otomatis pindahkan order pending yang > 15 menit tidak dibayar ke status EXPIRED
+    try {
+        require_once dirname(__DIR__, 4) . '/shop/store.php';
+        if (function_exists('orderSweepExpired')) {
+            orderSweepExpired(900);
+        }
+    } catch (Throwable $e) {
+        error_log('[admin/order] auto-expire sweep error: ' . $e->getMessage());
     }
 
     /* ---------- AKSI POST: TANDAI PAID / EXPIRED ---------- */
@@ -217,6 +237,19 @@ try {
                 'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND router_id = :rid AND LOWER(status) = 'pending'"
             );
             $st->execute([':id' => $orderId, ':rid' => $activeRouterId]);
+            if ($st->rowCount() > 0 && isset($cols['tg_pending_msgs'])) {
+                try {
+                    require_once dirname(__DIR__, 4) . '/shop/telegram.php';
+                    $stMsg = $pdo->prepare('SELECT tg_pending_msgs FROM orders WHERE order_id = :id LIMIT 1');
+                    $stMsg->execute([':id' => $orderId]);
+                    $rawTg = trim((string) ($stMsg->fetchColumn() ?: ''));
+                    if ($rawTg !== '') {
+                        shopTgDeletePendingOrderMessages(['order_id' => $orderId, 'tg_pending_msgs' => $rawTg]);
+                        $pdo->prepare("UPDATE orders SET tg_pending_msgs = '' WHERE order_id = :id")->execute([':id' => $orderId]);
+                    }
+                } catch (Throwable) {
+                }
+            }
             $message = $st->rowCount() > 0
                 ? "Order {$orderId} ditandai EXPIRED."
                 : "Order {$orderId} tidak dapat diubah.";
@@ -294,7 +327,7 @@ try {
     }
 
     $selectFields = ['order_id', 'status', 'total', 'created_at'];
-    foreach (['kind', 'client_name', 'nowa', 'paid_amount', 'gateway', 'voucher', 'paid_at', 'settle_source', 'error', 'jenis'] as $optCol) {
+    foreach (['kind', 'client_name', 'nowa', 'paid_amount', 'gateway', 'voucher', 'paid_at', 'expires_at', 'settle_source', 'error', 'jenis'] as $optCol) {
         if (isset($cols[$optCol])) {
             $selectFields[] = $optCol;
         }
@@ -459,8 +492,18 @@ require_once __DIR__ . '/../../../partials/layout.php';
                                 <td>
                                     <?php if ($normStatus === 'paid'): ?>
                                         <span class="st-pill paid">✔ Paid</span>
-                                    <?php elseif ($normStatus === 'pending'): ?>
+                                    <?php elseif ($normStatus === 'pending'):
+                                        $creTs = strtotime((string) ($order['created_at'] ?? '')) ?: 0;
+                                        $expTs = strtotime((string) ($order['expires_at'] ?? '')) ?: 0;
+                                        $dlTs  = $creTs > 0 ? ($creTs + 900) : 0;
+                                        if ($expTs > 0) {
+                                            $dlTs = $dlTs > 0 ? min($dlTs, $expTs) : $expTs;
+                                        }
+                                    ?>
                                         <span class="st-pill pending">⏳ Pending</span>
+                                        <?php if ($dlTs > 0): ?>
+                                            <span class="u-meta ord-cd" data-exp-ts="<?= $dlTs ?>" style="font-size:.7rem;color:#d97706;font-weight:700;display:block;margin-top:2px;"></span>
+                                        <?php endif; ?>
                                     <?php else: ?>
                                         <span class="st-pill expired">✕ <?= payEsc(ucfirst($normStatus)) ?></span>
                                     <?php endif; ?>
@@ -563,5 +606,34 @@ require_once __DIR__ . '/../../../partials/layout.php';
 </div><!-- /#main-content -->
 
 <script src="<?= htmlspecialchars(backend_asset('js/payment-order.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
+<script>
+(function () {
+    var cds = document.querySelectorAll('.ord-cd[data-exp-ts]');
+    if (!cds.length) return;
+    var reloaded = false;
+    function tick() {
+        var now = Math.floor(Date.now() / 1000);
+        var anyExpired = false;
+        cds.forEach(function (el) {
+            var dl = parseInt(el.getAttribute('data-exp-ts') || '0', 10);
+            var left = dl - now;
+            if (left <= 0) {
+                el.textContent = '⌛ Kedaluwarsa';
+                anyExpired = true;
+            } else {
+                var m = String(Math.floor(left / 60)).padStart(2, '0');
+                var s = String(left % 60).padStart(2, '0');
+                el.textContent = '⏱ ' + m + ':' + s;
+            }
+        });
+        if (anyExpired && !reloaded) {
+            reloaded = true;
+            setTimeout(function () { location.reload(); }, 1200);
+        }
+    }
+    tick();
+    setInterval(tick, 1000);
+})();
+</script>
 </body>
 </html>

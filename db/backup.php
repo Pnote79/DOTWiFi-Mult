@@ -493,6 +493,195 @@ function backupValidateSqliteBinary(string $bin, string $label): array
     }
 }
 
+function backupUpgradeRestoredSqlite(string $dbPath, string $baseName): void
+{
+    $pdo = new PDO('sqlite:' . $dbPath);
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec('PRAGMA busy_timeout = 5000');
+
+    $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+    $has    = static fn(string $t): bool => in_array($t, $tables, true);
+
+    if ($baseName === 'app.sqlite' || $has('users') || $has('mikrotik_devices')) {
+        // 1. Pastikan kolom multi-router pada mikrotik_devices
+        if ($has('mikrotik_devices')) {
+            foreach ([
+                "ALTER TABLE mikrotik_devices ADD COLUMN slug TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN wa_admin TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN qris_static TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN tg_bot_token TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN tg_chat_id TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN wa_bot_url TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN wa_bot_token TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE mikrotik_devices ADD COLUMN admin_email TEXT NOT NULL DEFAULT ''",
+            ] as $sql) {
+                try {
+                    $pdo->exec($sql);
+                } catch (Throwable) {
+                }
+            }
+            $devs = $pdo->query('SELECT id, slug, hotspot_dns, name FROM mikrotik_devices ORDER BY id ASC')->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($devs as $dv) {
+                if (trim((string) ($dv['slug'] ?? '')) === '') {
+                    $raw  = str_replace('@', '', trim((string) (($dv['hotspot_dns'] ?? '') ?: ($dv['name'] ?? ''))));
+                    $slug = strtolower(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $raw) ?? '', '-')) ?: ('router-' . (int) $dv['id']);
+                    $pdo->prepare('UPDATE mikrotik_devices SET slug = :s WHERE id = :id')
+                        ->execute([':s' => substr($slug, 0, 40), ':id' => (int) $dv['id']]);
+                }
+            }
+        }
+
+        // 2. Pastikan kolom & CHECK role terbaru pada users + perbaiki id=0 dari backup versi lama
+        if ($has('users')) {
+            foreach ([
+                'ALTER TABLE users ADD COLUMN router_id INTEGER DEFAULT NULL',
+                'ALTER TABLE users ADD COLUMN is_superadmin INTEGER NOT NULL DEFAULT 0',
+                "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''",
+            ] as $sql) {
+                try {
+                    $pdo->exec($sql);
+                } catch (Throwable) {
+                }
+            }
+
+            // Rebuild tabel users jika CHECK constraint lama belum mengizinkan role 'teknisi'
+            $uDdl = (string) ($pdo->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'")->fetchColumn() ?: '');
+            if ($uDdl !== '' && stripos($uDdl, 'CHECK') !== false && stripos($uDdl, 'teknisi') === false) {
+                $pdo->exec('PRAGMA foreign_keys = OFF');
+                $pdo->exec('BEGIN IMMEDIATE');
+                try {
+                    $pdo->exec("
+                        CREATE TABLE users_new_mig (
+                            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                            username      TEXT NOT NULL UNIQUE,
+                            password_hash TEXT NOT NULL,
+                            role          TEXT NOT NULL DEFAULT 'seller' CHECK (role IN ('admin','seller','teknisi')),
+                            phone         TEXT NOT NULL DEFAULT '',
+                            telegram      TEXT NOT NULL DEFAULT '',
+                            chat_id       TEXT NOT NULL DEFAULT '',
+                            balance       INTEGER NOT NULL DEFAULT 0,
+                            is_active     INTEGER NOT NULL DEFAULT 1,
+                            router_id     INTEGER DEFAULT NULL,
+                            is_superadmin INTEGER NOT NULL DEFAULT 0,
+                            created_at    DATETIME DEFAULT (datetime('now', '+7 hours')),
+                            email         TEXT NOT NULL DEFAULT ''
+                        )
+                    ");
+                    $pdo->exec("
+                        INSERT INTO users_new_mig
+                            (id, username, password_hash, role, phone, telegram, chat_id, balance, is_active, router_id, is_superadmin, created_at, email)
+                        SELECT
+                            id, username, password_hash, role,
+                            COALESCE(phone, ''), COALESCE(telegram, ''), COALESCE(chat_id, ''),
+                            COALESCE(balance, 0), COALESCE(is_active, 1),
+                            router_id, COALESCE(is_superadmin, 0), created_at, COALESCE(email, '')
+                        FROM users
+                    ");
+                    $pdo->exec('DROP TABLE users');
+                    $pdo->exec('ALTER TABLE users_new_mig RENAME TO users');
+                    $pdo->exec('COMMIT');
+                } catch (Throwable $e) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->exec('ROLLBACK');
+                    }
+                    throw $e;
+                } finally {
+                    $pdo->exec('PRAGMA foreign_keys = ON');
+                }
+            }
+
+            // Perbaiki user ber-ID 0 (dari migrasi legacy JSON) -> pindahkan ke MAX(id)+1 agar lolos cek $uid > 0
+            $hasZero = (int) $pdo->query('SELECT COUNT(*) FROM users WHERE id = 0')->fetchColumn();
+            if ($hasZero > 0) {
+                $newId = max(1, (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM users')->fetchColumn() + 1);
+                $pdo->exec('PRAGMA foreign_keys = OFF');
+                $pdo->exec('BEGIN IMMEDIATE');
+                try {
+                    $pdo->prepare('UPDATE users SET id = :nid WHERE id = 0')->execute([':nid' => $newId]);
+                    foreach (['seller_voucher_logs', 'topup_logs', 'notifications', 'seller_billing_logs'] as $refTbl) {
+                        if ($has($refTbl)) {
+                            $pdo->prepare("UPDATE \"{$refTbl}\" SET user_id = :nid WHERE user_id = 0")->execute([':nid' => $newId]);
+                        }
+                    }
+                    $pdo->exec('COMMIT');
+                } catch (Throwable $e) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->exec('ROLLBACK');
+                    }
+                } finally {
+                    $pdo->exec('PRAGMA foreign_keys = ON');
+                }
+            }
+
+            // Pastikan minimal 1 admin menjadi Super Admin & seller/teknisi terikat ke router utama
+            $firstRid = $has('mikrotik_devices')
+                ? (int) ($pdo->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 1)
+                : 1;
+            $saCnt = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_superadmin = 1")->fetchColumn();
+            if ($saCnt === 0) {
+                $adm = $pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+                if (is_array($adm)) {
+                    $pdo->prepare('UPDATE users SET is_superadmin = 1, router_id = NULL WHERE id = :id')
+                        ->execute([':id' => (int) $adm['id']]);
+                }
+            }
+            $pdo->prepare("UPDATE users SET router_id = :rid WHERE role IN ('seller','teknisi') AND (router_id IS NULL OR router_id <= 0)")
+                ->execute([':rid' => $firstRid]);
+        }
+
+        // 3. Pastikan kolom router_id di agenda_tickets, netmap, acs_servers & tabel backup_logs
+        if ($has('agenda_tickets')) {
+            try {
+                $pdo->exec('ALTER TABLE agenda_tickets ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0');
+            } catch (Throwable) {
+            }
+            $firstRid = $has('mikrotik_devices')
+                ? (int) ($pdo->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 1)
+                : 1;
+            $pdo->prepare('UPDATE agenda_tickets SET router_id = :rid WHERE router_id IS NULL OR router_id <= 0')
+                ->execute([':rid' => $firstRid]);
+        }
+        backupEnsureSchema($pdo);
+    }
+
+    if ($baseName === 'order.sqlite' || $has('orders')) {
+        if ($has('orders')) {
+            foreach ([
+                "ALTER TABLE orders ADD COLUMN jenis TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE orders ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE orders ADD COLUMN settle_source TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE orders ADD COLUMN error TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE orders ADD COLUMN tg_pending_msgs TEXT NOT NULL DEFAULT ''",
+                'ALTER TABLE orders ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0',
+                "ALTER TABLE orders ADD COLUMN router_slug TEXT NOT NULL DEFAULT ''",
+            ] as $sql) {
+                try {
+                    $pdo->exec($sql);
+                } catch (Throwable) {
+                }
+            }
+            $pdo->exec("UPDATE orders SET paid_amount = 0 WHERE paid_amount IS NULL");
+            $pdo->exec("UPDATE orders SET router_id = 1 WHERE router_id IS NULL OR router_id <= 0");
+        }
+        if ($has('coffee_payments')) {
+            foreach ([
+                "ALTER TABLE coffee_payments ADD COLUMN raw_payload TEXT NOT NULL DEFAULT ''",
+                'ALTER TABLE coffee_payments ADD COLUMN matched INTEGER NOT NULL DEFAULT 1',
+                'ALTER TABLE coffee_payments ADD COLUMN received_ts INTEGER NOT NULL DEFAULT 0',
+                "ALTER TABLE coffee_payments ADD COLUMN created_at TEXT NOT NULL DEFAULT ''",
+            ] as $sql) {
+                try {
+                    $pdo->exec($sql);
+                } catch (Throwable) {
+                }
+            }
+        }
+    }
+
+    $pdo = null;
+}
+
 function backupRestoreFromFile(string $uploadedPath, string $originalName): array
 {
     if (!is_file($uploadedPath) || (int) (@filesize($uploadedPath) ?: 0) < 100) {
@@ -542,17 +731,25 @@ function backupRestoreFromFile(string $uploadedPath, string $originalName): arra
         if (@file_put_contents($tmp, $bin) === false) {
             throw new RuntimeException('Gagal menulis file restore: ' . $base);
         }
+        // Otomatis upgrade skema backup lama agar kompatibel 100% dengan multi-router & Super Admin
+        try {
+            backupUpgradeRestoredSqlite($tmp, $base);
+        } catch (Throwable $e) {
+            @unlink($tmp);
+            throw new RuntimeException('Gagal menyesuaikan skema ' . $base . ': ' . $e->getMessage());
+        }
         // Hapus WAL/SHM lama agar SQLite membaca file baru bersih
         @unlink($dest . '-wal');
         @unlink($dest . '-shm');
         if (!@rename($tmp, $dest)) {
-            if (@file_put_contents($dest, $bin) === false) {
+            $upgradedBin = (string) file_get_contents($tmp);
+            if (@file_put_contents($dest, $upgradedBin) === false) {
                 @unlink($tmp);
                 throw new RuntimeException('Gagal mengganti file database: ' . $base);
             }
             @unlink($tmp);
         }
-        $restored[] = $base . ' (' . backupFormatBytes(strlen($bin)) . ')';
+        $restored[] = $base . ' (' . backupFormatBytes((int) (@filesize($dest) ?: strlen($bin))) . ')';
     }
 
     return [

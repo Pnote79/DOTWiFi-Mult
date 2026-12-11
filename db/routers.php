@@ -83,9 +83,9 @@ if (!function_exists('routerEnsureSchema')) {
         try {
             $saCnt = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_superadmin = 1")->fetchColumn();
             if ($saCnt === 0) {
-                $firstId = (int) $pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1")->fetchColumn();
-                if ($firstId > 0) {
-                    $pdo->prepare('UPDATE users SET is_superadmin = 1 WHERE id = :id')->execute([':id' => $firstId]);
+                $firstRow = $pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+                if (is_array($firstRow) && array_key_exists('id', $firstRow)) {
+                    $pdo->prepare('UPDATE users SET is_superadmin = 1 WHERE id = :id')->execute([':id' => (int) $firstRow['id']]);
                 }
             }
             // Ikatkan seller & teknisi lama (router_id kosong) ke router utama pertama

@@ -288,17 +288,16 @@ function orderFindPendingByAmount(int $amount): ?array
         return null;
     }
 
+    // Bersihkan order pending yang sudah melewati 15 menit / expired lebih dulu
+    orderSweepExpired(900);
+
     $pdo = getDbConnection();
 
     $stmt = $pdo->prepare("
         SELECT *
         FROM orders
-        WHERE status = 'pending'
+        WHERE LOWER(status) = 'pending'
           AND total = :amount
-          AND (
-              expires_at = ''
-              OR datetime(expires_at) >= datetime('now')
-          )
         ORDER BY created_at ASC
         LIMIT 1
     ");
@@ -343,42 +342,92 @@ function orderFindByVoucherCode(string $code): ?array
 }
 
 /**
- * Bersihkan order expired/processing yang terlalu lama.
+ * Otomatis ubah order pending/processing yang tidak dibayar dalam 15 menit (900 detik)
+ * menjadi status 'expired' dan hapus notifikasi pending Telegram bila ada.
  */
-function orderSweepExpired(int $staleProcessingSeconds = 900): int
+function orderSweepExpired(int $maxPendingSeconds = 900): int
 {
     $pdo = getDbConnection();
+    $maxPendingSeconds = max(60, $maxPendingSeconds);
 
-    $nowWib    = date('Y-m-d H:i:s');
-    $staleCut  = date('Y-m-d H:i:s', time() - $staleProcessingSeconds);
+    $nowTs   = time();
+    $nowWib  = date('Y-m-d H:i:s', $nowTs);
+    $expired = [];
 
-    $expired = $pdo->prepare("
+    $rows = $pdo->query("
+        SELECT order_id, status, created_at, updated_at, expires_at, tg_pending_msgs
+        FROM orders
+        WHERE LOWER(status) IN ('pending', 'processing')
+    ")->fetchAll(PDO::FETCH_ASSOC);
+
+    foreach ($rows as $r) {
+        $st      = strtolower(trim((string) ($r['status'] ?? '')));
+        $creRaw  = trim((string) ($r['created_at'] ?? ''));
+        $updRaw  = trim((string) ($r['updated_at'] ?? ''));
+        $expRaw  = trim((string) ($r['expires_at'] ?? ''));
+
+        $creTs = $creRaw !== '' ? strtotime($creRaw) : false;
+        $updTs = $updRaw !== '' ? strtotime($updRaw) : false;
+        $expTs = $expRaw !== '' ? strtotime($expRaw) : false;
+
+        $isDue = false;
+        if ($st === 'pending') {
+            $deadline = null;
+            if ($creTs !== false) {
+                $deadline = $creTs + $maxPendingSeconds;
+            }
+            if ($expTs !== false) {
+                $deadline = ($deadline !== null) ? min($deadline, $expTs) : $expTs;
+            }
+            if ($deadline !== null && $nowTs >= $deadline) {
+                $isDue = true;
+            }
+        } elseif ($st === 'processing') {
+            $refTs = $updTs !== false ? $updTs : $creTs;
+            if ($refTs !== false && ($nowTs - $refTs) >= $maxPendingSeconds) {
+                $isDue = true;
+            }
+        }
+
+        if ($isDue) {
+            $expired[] = $r;
+        }
+    }
+
+    if ($expired === []) {
+        return 0;
+    }
+
+    $stUpd = $pdo->prepare("
         UPDATE orders
         SET status = 'expired',
             error = CASE
-                WHEN error = '' THEN 'qr_expired'
+                WHEN error = '' THEN :reason
                 ELSE error
             END,
             updated_at = :now_wib
-        WHERE status = 'pending'
-          AND expires_at <> ''
-          AND datetime(expires_at) < datetime('now')
+        WHERE order_id = :id
+          AND LOWER(status) IN ('pending', 'processing')
     ");
 
-    $expired->execute([':now_wib' => $nowWib]);
-    $count = $expired->rowCount();
+    $count = 0;
+    foreach ($expired as $r) {
+        $oid    = (string) ($r['order_id'] ?? '');
+        $reason = strtolower((string) ($r['status'] ?? '')) === 'processing'
+            ? 'processing_timeout_15m'
+            : 'expired_15m';
+        $stUpd->execute([
+            ':reason'  => $reason,
+            ':now_wib' => $nowWib,
+            ':id'      => $oid,
+        ]);
+        if ($stUpd->rowCount() > 0) {
+            $count++;
+            if (trim((string) ($r['tg_pending_msgs'] ?? '')) !== '' && function_exists('shopTgDeletePendingOrderMessages')) {
+                shopTgDeletePendingOrderMessages($r);
+            }
+        }
+    }
 
-    $stale = $pdo->prepare("
-        UPDATE orders
-        SET status = 'failed',
-            error = 'processing_stale',
-            updated_at = :now_wib
-        WHERE status = 'processing'
-          AND updated_at <> ''
-          AND updated_at < :cutoff
-    ");
-
-    $stale->execute([':now_wib' => $nowWib, ':cutoff' => $staleCut]);
-
-    return $count + $stale->rowCount();
+    return $count;
 }

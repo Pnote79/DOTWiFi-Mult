@@ -23,6 +23,9 @@ try {
     require_once __DIR__ . '/store.php';
 
     $action = $_GET['action'] ?? '';
+    if (in_array($action, ['pay', 'buy', 'status', 'refresh'], true) && function_exists('orderSweepExpired')) {
+        orderSweepExpired(900);
+    }
 
     switch ($action) {
         case 'config':
