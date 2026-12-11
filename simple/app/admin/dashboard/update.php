@@ -3,7 +3,7 @@
  * ==========================================================================
  * update.php — Pembaruan Sistem Otomatis dari GitHub (Gaya App Pro + Auto-Check)
  * Path       : simple/app/admin/dashboard/update.php (Route: /simple/admin/update)
- * Default    : https://github.com/Pnote79/DOTWiFi.git
+ * Default    : https://github.com/Pnote79/DOTWiFi-Mult.git
  * ==========================================================================
  */
 
@@ -35,7 +35,12 @@ if (empty($_SESSION['gh_upd_csrf'])) {
 }
 $csrfToken = (string) $_SESSION['gh_upd_csrf'];
 
-const GH_DEFAULT_REPO      = 'https://github.com/Pnote79/DOTWiFi.git';
+const GH_DEFAULT_REPO      = 'https://github.com/Pnote79/DOTWiFi-Mult.git';
+const GH_LEGACY_REPOS      = [
+    'https://github.com/Pnote79/DOTWiFi.git',
+    'https://github.com/Pnote79/DOTWiFi',
+    'Pnote79/DOTWiFi',
+];
 const GH_AUTO_CHECK_TTL    = 1800; // 30 menit agar ringan & hemat kuota GitHub API
 
 $projectRoot = realpath(dirname(__DIR__, 4)) ?: dirname(__DIR__, 4);
@@ -153,8 +158,26 @@ function updLoadConfig(): array
     } catch (Throwable $e) {
         error_log('updLoadConfig: ' . $e->getMessage());
     }
-    if ($cfg['gh_repo_url'] === '') {
+    if ($cfg['gh_repo_url'] === '' || in_array(rtrim($cfg['gh_repo_url'], '/'), GH_LEGACY_REPOS, true)) {
+        $wasLegacy = ($cfg['gh_repo_url'] !== '');
         $cfg['gh_repo_url'] = GH_DEFAULT_REPO;
+        if ($wasLegacy) {
+            try {
+                updSaveConfig([
+                    'gh_repo_url'  => GH_DEFAULT_REPO,
+                    'gh_auto_ts'   => '0',
+                    'gh_auto_sha'  => '',
+                    'gh_auto_ver'  => '',
+                    'gh_auto_cnt'  => '0',
+                ]);
+                $cfg['gh_auto_ts']  = '0';
+                $cfg['gh_auto_sha'] = '';
+                $cfg['gh_auto_ver'] = '';
+                $cfg['gh_auto_cnt'] = '0';
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
     }
     return $cfg;
 }
@@ -192,7 +215,7 @@ function updParseGitHubRepo(string $url): array
     if (preg_match('#^([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+?)(?:\.git)?$#', $url, $m)) {
         return ['owner' => $m[1], 'repo' => $m[2]];
     }
-    throw new InvalidArgumentException('URL repository GitHub tidak valid. Contoh: https://github.com/Pnote79/DOTWiFi.git');
+    throw new InvalidArgumentException('URL repository GitHub tidak valid. Contoh: https://github.com/Pnote79/DOTWiFi-Mult.git');
 }
 
 function updCleanRelPath(string $rel): ?string
@@ -222,6 +245,7 @@ function updIsProtectedPath(string $relPath): bool
         || str_starts_with($low, 'uploads/')
         || str_starts_with($low, '.git/')
         || str_starts_with($low, 'backups/')
+        || str_contains($low, 'coffee_check')
         || $low === '.env'
         || $low === 'config/local.php'
         || $low === 'storage'
@@ -291,7 +315,10 @@ function updModuleCategory(string $relPath): string
     if (str_starts_with($low, 'simple/app/admin/')) {
         return '⚙️ Panel Admin';
     }
-    if (str_starts_with($low, 'tagihan/') || str_starts_with($low, 'views/') || $low === 'index.html' || $low === 'error.html' || $low === 'index.php') {
+    if (str_starts_with($low, 'hotspot/')) {
+        return '📶 Template Hotspot';
+    }
+    if (str_starts_with($low, 'tagihan/') || str_starts_with($low, 'views/') || $low === 'index.html' || $low === 'error.html' || $low === 'error.php' || $low === 'index.php') {
         return '🌐 Portal Tagihan & Isolir';
     }
     if (str_starts_with($low, 'shop/') || $low === 'hotspot.php') {
