@@ -39,6 +39,9 @@ function agRp(int $n): string
 
 /* ---------- ENDPOINT LIVE POLLING (TANPA REFRESH BROWSER) ---------- */
 if (($_GET['ajax'] ?? '') === 'live') {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     try {

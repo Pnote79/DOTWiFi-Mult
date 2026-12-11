@@ -36,14 +36,14 @@
             w.setInterval(updateClock, 15000);
         }
 
-        // Auto-check pembaruan GitHub di latar belakang (cache 30 menit, non-blocking)
+        // Auto-check pembaruan GitHub di latar belakang (ringan, 0 kuota API, tiap 60 detik)
         if (w.DOIT_UPDATE_URL) {
             var badgeEl = d.getElementById('sidebar-update-badge');
             var onUpdatePage = (w.location.pathname || '').indexOf('/admin/update') !== -1;
 
             var showUpdateToast = function (info) {
                 if (onUpdatePage || !info || !info.has_update) return;
-                var dismissKey = 'doit_upd_dismiss_' + (info.latest_short || '1');
+                var dismissKey = 'doit_upd_dismiss_' + String(info.remote_version || '') + '_' + String(info.latest_short || '') + '_' + String(info.changed_count || 0);
                 try {
                     if (w.sessionStorage && w.sessionStorage.getItem(dismissKey) === '1') return;
                 } catch (e) {}
@@ -53,7 +53,7 @@
 
                 var box = d.createElement('div');
                 box.id = 'doit-upd-toast';
-                box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9990;max-width:340px;width:calc(100% - 32px);background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;border-radius:14px;padding:13px 15px;box-shadow:0 16px 36px rgba(15,23,42,.38);border:1px solid rgba(147,197,253,.35);font-family:system-ui,-apple-system,sans-serif;';
+                box.style.cssText = 'position:fixed;right:16px;top:16px;z-index:9998;max-width:340px;width:calc(100% - 32px);background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;border-radius:14px;padding:13px 15px;box-shadow:0 16px 36px rgba(15,23,42,.42);border:1px solid rgba(147,197,253,.45);font-family:system-ui,-apple-system,sans-serif;';
 
                 var locVer  = String(info.local_version || '').replace(/[<>&"]/g, '');
                 var remVer  = String(info.remote_version || '').replace(/[<>&"]/g, '');
@@ -64,7 +64,7 @@
                 box.innerHTML =
                     '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
                         '<div>' +
-                            '<div style="font-size:12.5px;font-weight:800;letter-spacing:.2px;">🔔 Pembaruan Tersedia' + (verLbl ? ' (' + verLbl + ')' : '') + '</div>' +
+                            '<div style="font-size:12.5px;font-weight:800;letter-spacing:.2px;">🔔 Pembaruan GitHub Tersedia' + (verLbl ? ' (' + verLbl + ')' : '') + '</div>' +
                             '<div style="font-size:11.5px;color:#dbeafe;margin-top:3px;line-height:1.4;">' + safeMsg + '</div>' +
                         '</div>' +
                         '<button type="button" id="doit-upd-close" style="border:0;background:rgba(255,255,255,.15);color:#fff;width:24px;height:24px;border-radius:7px;cursor:pointer;font-weight:800;line-height:1;">×</button>' +
@@ -105,8 +105,13 @@
                     .catch(function () {});
             };
 
-            w.setTimeout(runAutoCheck, 350);
-            w.setInterval(runAutoCheck, 120000);
+            w.setTimeout(runAutoCheck, 300);
+            w.setInterval(function () {
+                if (d.visibilityState !== 'hidden') runAutoCheck();
+            }, 60000);
+            d.addEventListener('visibilitychange', function () {
+                if (d.visibilityState === 'visible') runAutoCheck();
+            });
         }
 
         // Auto-backup harian cadangan (jika cron server belum dipasang, jalankan 1x per hari setelah jam jadwal 00:00 WIB)

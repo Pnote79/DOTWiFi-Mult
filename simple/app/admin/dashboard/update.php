@@ -1073,6 +1073,75 @@ function updRemoveDirRecursive(string $dir): void
     @rmdir($dir);
 }
 
+function updFetchRemoteVersionQuick(string $owner, string $repo, string $branch, string $token = ''): array
+{
+    $out = ['tag' => '', 'version' => '', 'changelog' => ''];
+    $br  = $branch !== '' ? $branch : 'main';
+    $url = 'https://raw.githubusercontent.com/' . rawurlencode($owner) . '/' . rawurlencode($repo)
+         . '/' . rawurlencode($br) . '/config/version.php?t=' . time();
+
+    $headers = [
+        'User-Agent: DOiTWiFi-Updater/2.0',
+        'Cache-Control: no-cache',
+    ];
+    if ($token !== '') {
+        $headers[] = 'Authorization: Bearer ' . $token;
+    }
+
+    $body = false;
+    $code = 0;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        if ($ch !== false) {
+            $opts = [
+                CURLOPT_HTTPHEADER     => $headers,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT        => 8,
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYHOST => 0,
+            ];
+            if (defined('CURL_IPRESOLVE_V4')) {
+                $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
+            }
+            curl_setopt_array($ch, $opts);
+            $body = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+        }
+    }
+    if ($body === false) {
+        $ctx = stream_context_create([
+            'http' => [
+                'method'        => 'GET',
+                'header'        => implode("\r\n", $headers) . "\r\n",
+                'timeout'       => 8,
+                'ignore_errors' => true,
+            ],
+            'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+        ]);
+        $body = @file_get_contents($url, false, $ctx);
+        if (isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', (string) $http_response_header[0], $m)) {
+            $code = (int) $m[1];
+        }
+    }
+
+    if ($code === 200 && is_string($body) && $body !== '') {
+        if (preg_match("/'version'\s*=>\s*'([^']+)'/", $body, $m)) {
+            $v = updNormalizeVer($m[1]);
+            if ($v !== '') {
+                $out['version'] = $v;
+                $out['tag']     = 'v' . $v;
+            }
+        }
+        if (preg_match("/'changelog'\s*=>\s*'([^']*)'/", $body, $m)) {
+            $out['changelog'] = trim($m[1]);
+        }
+    }
+    return $out;
+}
+
 /* ==========================================================================
  * HANDLER AJAX (AUTO_CHECK / CHECK / APPLY / SAVE_CONFIG / ROLLBACK / DELETE_BACKUP)
  * ========================================================================== */
@@ -1093,6 +1162,11 @@ if ($ajaxAct !== '') {
     try {
         // Endpoint ringan dipanggil otomatis oleh layout.php untuk Super Admin
         if ($ajaxAct === 'auto_check') {
+            // Lepas session lock agar tidak bentrok dengan polling live agenda / halaman lain
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+
             $cfg   = updLoadConfig();
             $lastT = (int) ($cfg['gh_auto_ts'] ?? 0);
             $force = (($_GET['force'] ?? '0') === '1');
@@ -1124,42 +1198,94 @@ if ($ajaxAct !== '') {
             }
 
             try {
-                // Cek ringan SHA terbaru lewat Atom feed (~12 KB, 0 limit API) sebelum unduh ZIP penuh
-                $token = trim((string) ($cfg['gh_token'] ?? ''));
-                if (!$force && $token === '') {
-                    try {
-                        $parsed   = updParseGitHubRepo($cfg['gh_repo_url']);
-                        $atomFast = updFetchAtomCommits($parsed['owner'], $parsed['repo'], trim((string) ($cfg['gh_branch'] ?? '')));
-                        $topC     = $atomFast['commits'][0] ?? null;
-                        if (is_array($topC) && !empty($topC['sha'])) {
-                            $topShort = (string) $topC['sha'];
-                            $cachedSh = (string) ($cfg['gh_auto_sha'] ?? '');
-                            if ($cachedSh !== '' && $cachedSh === $topShort && $lastT > 0) {
-                                updSaveConfig(['gh_auto_ts' => (string) time()]);
-                                $cnt    = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
-                                $remVer = (string) ($cfg['gh_auto_ver'] ?? '');
-                                $hasUpd = $cnt > 0 || $isNewerVer($loc['tag'], $remVer);
-                                updJsonOut([
-                                    'ok'             => true,
-                                    'cached'         => true,
-                                    'has_update'     => $hasUpd,
-                                    'changed_count'  => $cnt,
-                                    'local_version'  => $loc['tag'],
-                                    'remote_version' => $remVer,
-                                    'latest_short'   => $topShort,
-                                    'latest_msg'     => (string) ($cfg['gh_auto_msg'] ?: ($topC['message'] ?? '')),
-                                    'latest_date'    => (string) ($cfg['gh_auto_date'] ?: ($topC['date'] ?? '')),
-                                    'branch'         => (string) $atomFast['branch'],
-                                ]);
-                            }
-                        }
-                    } catch (Throwable) {
-                        // lanjut cek penuh
+                $token    = trim((string) ($cfg['gh_token'] ?? ''));
+                $parsed   = updParseGitHubRepo($cfg['gh_repo_url']);
+                $prefBr   = trim((string) ($cfg['gh_branch'] ?? ''));
+                $branch   = $prefBr !== '' ? $prefBr : 'main';
+                $topShort = '';
+                $topMsg   = '';
+                $topDate  = '';
+
+                // 1. Cek super-ringan Atom commits feed (~10 KB, 0 kuota API)
+                try {
+                    $atomFast = updFetchAtomCommits($parsed['owner'], $parsed['repo'], $prefBr);
+                    $branch   = (string) ($atomFast['branch'] ?: $branch);
+                    $topC     = $atomFast['commits'][0] ?? null;
+                    if (is_array($topC) && !empty($topC['sha'])) {
+                        $topShort = (string) $topC['sha'];
+                        $topMsg   = (string) ($topC['message'] ?? '');
+                        $topDate  = (string) ($topC['date'] ?? '');
                     }
+                } catch (Throwable) {
                 }
 
+                // 2. Cek super-ringan raw config/version.php (~200 byte, 0 kuota API)
+                $remVerInfo = updFetchRemoteVersionQuick($parsed['owner'], $parsed['repo'], $branch, $token);
+                if ($remVerInfo['tag'] === '' && $prefBr === '' && $branch === 'main') {
+                    $altVer = updFetchRemoteVersionQuick($parsed['owner'], $parsed['repo'], 'master', $token);
+                    if ($altVer['tag'] !== '') {
+                        $remVerInfo = $altVer;
+                        $branch     = 'master';
+                    }
+                }
+                $remVer = (string) ($remVerInfo['tag'] ?? '');
+                if ($topMsg === '' && !empty($remVerInfo['changelog'])) {
+                    $topMsg = (string) $remVerInfo['changelog'];
+                }
+
+                $lastAppliedShort = substr(trim((string) ($cfg['gh_last_sha'] ?? '')), 0, 7);
+                $verNewer         = $isNewerVer($loc['tag'], $remVer);
+                $shaNewer         = ($topShort !== '' && $lastAppliedShort !== '' && $topShort !== $lastAppliedShort);
+
+                // Jika versi remote lebih baru ATAU commit SHA baru terdeteksi -> langsung munculkan notifikasi instan!
+                if ($verNewer || $shaNewer) {
+                    $estCnt = max(1, (int) ($cfg['gh_auto_cnt'] ?? 0));
+                    updSaveConfig([
+                        'gh_auto_ts'     => (string) time(),
+                        'gh_auto_cnt'    => (string) $estCnt,
+                        'gh_auto_sha'    => $topShort,
+                        'gh_auto_ver'    => $remVer,
+                        'gh_auto_msg'    => $topMsg !== '' ? $topMsg : ('Pembaruan ' . ($remVer ?: $topShort) . ' tersedia di GitHub.'),
+                        'gh_auto_date'   => $topDate,
+                        'gh_auto_branch' => $branch,
+                    ]);
+                    updJsonOut([
+                        'ok'             => true,
+                        'cached'         => false,
+                        'has_update'     => true,
+                        'changed_count'  => $estCnt,
+                        'local_version'  => $loc['tag'],
+                        'remote_version' => $remVer,
+                        'latest_short'   => $topShort,
+                        'latest_msg'     => $topMsg !== '' ? $topMsg : ('Pembaruan ' . ($remVer ?: $topShort) . ' tersedia di GitHub.'),
+                        'latest_date'    => $topDate,
+                        'branch'         => $branch,
+                    ]);
+                }
+
+                // Jika SHA sama persis dengan cache sebelumnya -> hemat bandwidth, pakai hasil cache
+                $cachedSh = (string) ($cfg['gh_auto_sha'] ?? '');
+                if (!$force && $topShort !== '' && $cachedSh !== '' && $cachedSh === $topShort && $lastT > 0) {
+                    updSaveConfig(['gh_auto_ts' => (string) time()]);
+                    $cnt    = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
+                    $hasUpd = $cnt > 0 || $isNewerVer($loc['tag'], $remVer ?: (string) ($cfg['gh_auto_ver'] ?? ''));
+                    updJsonOut([
+                        'ok'             => true,
+                        'cached'         => true,
+                        'has_update'     => $hasUpd,
+                        'changed_count'  => $cnt,
+                        'local_version'  => $loc['tag'],
+                        'remote_version' => $remVer ?: (string) ($cfg['gh_auto_ver'] ?? ''),
+                        'latest_short'   => $topShort,
+                        'latest_msg'     => (string) ($cfg['gh_auto_msg'] ?: $topMsg),
+                        'latest_date'    => (string) ($cfg['gh_auto_date'] ?: $topDate),
+                        'branch'         => $branch,
+                    ]);
+                }
+
+                // Cek penuh ZIP diff (hanya bila versi sama & SHA berubah/belum pernah dicek)
                 $res    = updCheckGitHub($cfg, $projectRoot, $backupBase);
-                $remVer = (string) ($res['remote_version'] ?? '');
+                $remVer = (string) ($res['remote_version'] ?? $remVer);
                 $hasUpd = ((int) ($res['changed_count'] ?? 0)) > 0 || $isNewerVer($loc['tag'], $remVer);
                 updJsonOut([
                     'ok'             => true,
@@ -1168,18 +1294,26 @@ if ($ajaxAct !== '') {
                     'changed_count'  => (int) ($res['changed_count'] ?? 0),
                     'local_version'  => (string) ($res['local_version'] ?? $loc['tag']),
                     'remote_version' => $remVer,
-                    'latest_short'   => (string) ($res['latest_short'] ?? ''),
-                    'latest_msg'     => (string) ($res['latest_msg'] ?? ''),
-                    'latest_date'    => (string) ($res['latest_date'] ?? ''),
-                    'branch'         => (string) ($res['branch'] ?? ''),
+                    'latest_short'   => (string) ($res['latest_short'] ?? $topShort),
+                    'latest_msg'     => (string) ($res['latest_msg'] ?? $topMsg),
+                    'latest_date'    => (string) ($res['latest_date'] ?? $topDate),
+                    'branch'         => (string) ($res['branch'] ?? $branch),
                 ]);
             } catch (Throwable $e) {
+                // Pertahankan status cache lama bila jaringan sesaat gagal agar notifikasi tidak hilang
+                $oldCnt = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
+                $oldVer = (string) ($cfg['gh_auto_ver'] ?? '');
+                $hasOld = $oldCnt > 0 || $isNewerVer($loc['tag'], $oldVer);
                 updJsonOut([
-                    'ok'            => true,
-                    'cached'        => true,
-                    'has_update'    => false,
-                    'changed_count' => 0,
-                    'offline'       => true,
+                    'ok'             => true,
+                    'cached'         => true,
+                    'has_update'     => $hasOld,
+                    'changed_count'  => $oldCnt,
+                    'local_version'  => $loc['tag'],
+                    'remote_version' => $oldVer,
+                    'latest_short'   => (string) ($cfg['gh_auto_sha'] ?? ''),
+                    'latest_msg'     => (string) ($cfg['gh_auto_msg'] ?? ''),
+                    'offline'        => true,
                 ]);
             }
         }
