@@ -2060,16 +2060,17 @@ async function checkGitHubUpdate() {
         const files = d.changed_files || [];
         const mods  = d.modules || [];
 
-        // Sinkronkan badge sidebar langsung
-        const sbBadge = document.getElementById('sidebar-update-badge');
-        if (sbBadge) {
+        // Sinkronkan badge sidebar langsung (submenu & parent Settings)
+        ['sidebar-update-badge', 'sidebar-setting-update-badge'].forEach(bid => {
+            const sbBadge = document.getElementById(bid);
+            if (!sbBadge) return;
             if (files.length > 0) {
-                sbBadge.textContent = 'NEW';
+                sbBadge.textContent = String(files.length);
                 sbBadge.style.display = 'inline-block';
             } else {
                 sbBadge.style.display = 'none';
             }
-        }
+        });
 
         // Render catatan rilis (5 commit terakhir, ekstrak tag vX.Y.Z bila ada)
         document.getElementById('upd-commits-box').innerHTML = (d.recent_commits || []).map(c => {

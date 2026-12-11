@@ -18,6 +18,30 @@
             });
         }
 
+        // Tandai menu aktif & buka otomatis parent collapse yang sesuai
+        if (sidebar) {
+            var curPath = (w.location.pathname || '').replace(/\/+$/, '');
+            var curSearch = w.location.search || '';
+            var links = sidebar.querySelectorAll('.sidebar-nav-container a.nav-link[href]');
+            for (var li = 0; li < links.length; li++) {
+                var a = links[li];
+                var rawHref = a.getAttribute('href') || '';
+                if (!rawHref || rawHref.charAt(0) === '#') continue;
+                try {
+                    var u = new URL(a.href, w.location.origin);
+                    var p = (u.pathname || '').replace(/\/+$/, '');
+                    if (p === curPath && (!u.search || u.search === curSearch)) {
+                        a.classList.add('active');
+                        var parentCollapse = a.closest('.collapse');
+                        if (parentCollapse) {
+                            parentCollapse.classList.add('show');
+                        }
+                        break;
+                    }
+                } catch (e) {}
+            }
+        }
+
         var timeEl = d.getElementById('timeDiv');
         if (timeEl) {
             var updateClock = function () {
@@ -39,6 +63,7 @@
         // Auto-check pembaruan GitHub di latar belakang (ringan, 0 kuota API, tiap 60 detik)
         if (w.DOIT_UPDATE_URL) {
             var badgeEl = d.getElementById('sidebar-update-badge');
+            var parentBadgeEl = d.getElementById('sidebar-setting-update-badge');
             var onUpdatePage = (w.location.pathname || '').indexOf('/admin/update') !== -1;
 
             var showUpdateToast = function (info) {
@@ -90,12 +115,15 @@
                     .then(function (r) { return r.json(); })
                     .then(function (res) {
                         if (!res || !res.ok) return;
-                        if (badgeEl) {
+                        var updBadges = [badgeEl, parentBadgeEl];
+                        for (var bi = 0; bi < updBadges.length; bi++) {
+                            var be = updBadges[bi];
+                            if (!be) continue;
                             if (res.has_update) {
-                                badgeEl.textContent = res.changed_count > 0 ? String(res.changed_count) : 'NEW';
-                                badgeEl.style.display = 'inline-block';
+                                be.textContent = res.changed_count > 0 ? String(res.changed_count) : 'NEW';
+                                be.style.display = 'inline-block';
                             } else {
-                                badgeEl.style.display = 'none';
+                                be.style.display = 'none';
                             }
                         }
                         if (res.has_update) {

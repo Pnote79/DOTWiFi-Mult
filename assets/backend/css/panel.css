@@ -65,9 +65,13 @@ html, body {
     transition: background .15s, color .15s;
 }
 .sidebar-nav-container .nav-link:hover,
-.sidebar-footer .nav-link:hover {
+.sidebar-footer .nav-link:hover,
+.sidebar-nav-container .nav-link.active {
     background: var(--bg-header);
     color: #2563eb !important;
+}
+.sidebar-nav-container .nav-link.active {
+    font-weight: 700;
 }
 .collapse .nav-link { padding-left: 42px; font-size: .84rem; font-weight: 500; }
 

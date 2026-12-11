@@ -214,28 +214,31 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_ADMIN_TEKNISI ?>">🛠️ Teknisi</a>
             </li>
-            <?php if ($sidebarIsSuperAdmin): ?>
             <li class="nav-item">
-                <a class="nav-link" href="<?= URL_ROUTERS ?>">🌐 Router &amp; Admin</a>
-            </li>
-            <?php endif; ?>
-            <li class="nav-item">
-                <a class="nav-link" href="<?= URL_MEDIA ?>">🖼️ Media &amp; Banner</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="<?= URL_SETTINGS ?>">⚙️ Settings</a>
-            </li>
-            <?php if ($sidebarIsSuperAdmin): ?>
-            <li class="nav-item">
-                <a class="nav-link" href="<?= URL_BACKUP ?>">💾 Backup &amp; Restore</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_UPDATE ?>">
-                    <span>🔄 Update GitHub</span>
-                    <span id="sidebar-update-badge" class="badge badge-warning badge-pill" style="display:none;font-size:10px;">NEW</span>
+                <a class="nav-link d-flex align-items-center justify-content-between" href="#settingSub" data-toggle="collapse">
+                    <span>⚙️ Settings</span>
+                    <span class="d-inline-flex align-items-center" style="gap:5px;">
+                        <?php if ($sidebarIsSuperAdmin): ?>
+                        <span id="sidebar-setting-update-badge" class="badge badge-warning badge-pill" style="display:none;font-size:10px;">NEW</span>
+                        <?php endif; ?>
+                        <span class="small">▾</span>
+                    </span>
                 </a>
+                <div class="collapse" id="settingSub">
+                    <a class="nav-link" href="<?= URL_SETTINGS ?>">Pengaturan Umum</a>
+                    <?php if ($sidebarIsSuperAdmin): ?>
+                    <a class="nav-link" href="<?= URL_ROUTERS ?>">Router &amp; Admin</a>
+                    <?php endif; ?>
+                    <a class="nav-link" href="<?= URL_MEDIA ?>">Media &amp; Banner</a>
+                    <?php if ($sidebarIsSuperAdmin): ?>
+                    <a class="nav-link" href="<?= URL_BACKUP ?>">Backup &amp; Restore</a>
+                    <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_UPDATE ?>">
+                        <span>Update GitHub</span>
+                        <span id="sidebar-update-badge" class="badge badge-warning badge-pill" style="display:none;font-size:10px;">NEW</span>
+                    </a>
+                    <?php endif; ?>
+                </div>
             </li>
-            <?php endif; ?>
         </ul>
     </div>
 
