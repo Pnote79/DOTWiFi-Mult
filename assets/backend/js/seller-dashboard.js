@@ -52,20 +52,12 @@
     window.openModal = (id) => $(id)?.classList.add('show');
     window.closeModal = (id) => $(id)?.classList.remove('show');
 
-    /* ---------- TEMA ---------- */
-    function applyTheme(mode) {
-        const dark = mode === 'dark';
-        document.body.classList.toggle('dark', dark);
-        if ($('btn-theme')) $('btn-theme').textContent = dark ? '☀️' : '🌙';
-        if (sellerChart) renderChart();
+    /* Sinkronkan grafik saat tema global DoitTheme berubah */
+    if (typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => {
+            if (sellerChart) renderChart();
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     }
-
-    window.toggleTheme = function () {
-        const next = document.body.classList.contains('dark') ? 'light' : 'dark';
-        localStorage.setItem('seller_theme', next);
-        applyTheme(next);
-    };
-    applyTheme(localStorage.getItem('seller_theme') === 'dark' ? 'dark' : 'light');
 
     /* ---------- TABS ---------- */
     window.switchTab = function switchTab(tabName) {
@@ -109,23 +101,36 @@
         }
     }
 
-    /* ---------- PALET WARNA ACAK UNTUK BADGE VOUCHER ---------- */
     const VOUCHER_GRADIENTS = [
-        'linear-gradient(135deg, #f97316 0%, #dc2626 100%)', // Sunset Orange-Red
-        'linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%)', // Electric Ocean Blue
-        'linear-gradient(135deg, #10b981 0%, #047857 100%)', // Emerald Green
-        'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)', // Royal Violet
-        'linear-gradient(135deg, #ec4899 0%, #be123c 100%)', // Vibrant Rose
-        'linear-gradient(135deg, #14b8a6 0%, #0284c7 100%)', // Cyber Teal
-        'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', // Warm Amber Gold
-        'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)'  // Deep Indigo
+        'linear-gradient(135deg, #1d4ed8 0%, #0284c7 100%)',
+        'linear-gradient(135deg, #ea580c 0%, #dc2626 100%)',
+        'linear-gradient(135deg, #059669 0%, #047857 100%)',
+        'linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%)',
+        'linear-gradient(135deg, #db2777 0%, #be123c 100%)',
+        'linear-gradient(135deg, #0d9488 0%, #0369a1 100%)',
+        'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+        'linear-gradient(135deg, #e11d48 0%, #9f1239 100%)',
+        'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
+        'linear-gradient(135deg, #2563eb 0%, #0891b2 100%)',
+        'linear-gradient(135deg, #9333ea 0%, #c026d3 100%)',
+        'linear-gradient(135deg, #15803d 0%, #0f766e 100%)'
     ];
 
-    // Acak urutan warna sekali per sesi halaman agar setiap kartu punya warna unik & menarik
-    const SHUFFLED_GRADIENTS = VOUCHER_GRADIENTS
-        .map(v => ({ v, sort: Math.random() }))
-        .sort((a, b) => a.sort - b.sort)
-        .map(x => x.v);
+    function shuffleGradients() {
+        const arr = VOUCHER_GRADIENTS.slice();
+        for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+    }
+
+    let SHUFFLED_GRADIENTS = shuffleGradients();
+
+    window.shuffleVoucherColors = function () {
+        SHUFFLED_GRADIENTS = shuffleGradients();
+        renderPackages();
+    };
 
     function getSelectedPkg() {
         return state.packages.find(p => Number(p.id) === Number(state.selectedPkgId)) || null;
@@ -1160,7 +1165,7 @@
         if (!canvas || typeof Chart === 'undefined') return;
         if (sellerChart) sellerChart.destroy();
 
-        const dark = document.body.classList.contains('dark');
+        const dark = (document.documentElement.getAttribute('data-theme') || 'light') !== 'light';
         const grid = dark ? '#1f2937' : '#e2e8f0';
         const tick = dark ? '#94a3b8' : '#64748b';
 

@@ -79,10 +79,6 @@ try {
     <link rel="stylesheet" href="<?= sellerEsc(backend_asset('css/themes.css')) ?>">
     <link rel="stylesheet" href="<?= sellerEsc(backend_asset('css/seller-dashboard.css')) ?>">
     <script src="<?= sellerEsc(backend_asset('js/theme.js')) ?>"></script>
-    <style>
-        body { background: var(--th-bg) !important; color: var(--th-text) !important; }
-        .seller-topbar, .card, .pkg-card, .modal-box, .bottom-nav { background: var(--th-card) !important; border-color: var(--th-border) !important; color: var(--th-text) !important; }
-    </style>
 </head>
 <body>
 
@@ -149,8 +145,9 @@ try {
             <div class="card-head" style="margin-bottom:12px;">
                 <div>
                     <h2>🎟️ Pilih Paket Hotspot</h2>
-                    <p>Ketuk badge voucher untuk langsung generate dengan saldo Anda.</p>
+                    <p>Ketuk kartu voucher untuk langsung generate dengan saldo Anda.</p>
                 </div>
+                <button type="button" class="btn-shuffle-color" onclick="shuffleVoucherColors()" title="Acak Warna Kartu Voucher">🎨 Acak Warna</button>
             </div>
             <div class="pkg-grid" id="pkg-grid"></div>
         </div>
