@@ -158,8 +158,10 @@ function updLoadConfig(): array
     } catch (Throwable $e) {
         error_log('updLoadConfig: ' . $e->getMessage());
     }
-    if ($cfg['gh_repo_url'] === '' || in_array(rtrim($cfg['gh_repo_url'], '/'), GH_LEGACY_REPOS, true)) {
-        $wasLegacy = ($cfg['gh_repo_url'] !== '');
+    $normRepo = strtolower(rtrim($cfg['gh_repo_url'], '/'));
+    $legacyLower = array_map('strtolower', GH_LEGACY_REPOS);
+    if ($normRepo === '' || in_array($normRepo, $legacyLower, true)) {
+        $wasLegacy = ($normRepo !== '');
         $cfg['gh_repo_url'] = GH_DEFAULT_REPO;
         if ($wasLegacy) {
             try {
@@ -417,7 +419,8 @@ function updGhJson(string $url, string $token = ''): array
     if ($res['code'] >= 400 || !is_array($data)) {
         $msg = is_array($data) ? (string) ($data['message'] ?? '') : '';
         if ($res['code'] === 404) {
-            throw new RuntimeException('Repository atau branch tidak ditemukan di GitHub (404). Jika Private, masukkan GitHub Token (PAT).');
+            $hint = preg_replace('#^https?://api\.github\.com/repos/#i', '', $url) ?? $url;
+            throw new RuntimeException('Repository atau branch "' . $hint . '" tidak ditemukan di GitHub (404). Jika repository sudah Publik, kosongkan GitHub Token (PAT) lama dan kosongkan kolom Branch (otomatis main).');
         }
         if ($res['code'] === 403 && str_contains(strtolower($msg), 'rate limit')) {
             throw new RuntimeException('Batas request GitHub API tercapai. Masukkan GitHub Token (PAT) di Pengaturan Repository agar lancar.');
@@ -456,7 +459,15 @@ function updContentMatchesLocal(string $absPath, string $remoteRaw): bool
  */
 function updFetchAtomCommits(string $owner, string $repo, string $preferredBranch = ''): array
 {
-    $candidates = $preferredBranch !== '' ? [$preferredBranch] : ['main', 'master'];
+    $candidates = [];
+    if ($preferredBranch !== '') {
+        $candidates[] = $preferredBranch;
+    }
+    foreach (['main', 'master'] as $defBr) {
+        if (!in_array($defBr, $candidates, true)) {
+            $candidates[] = $defBr;
+        }
+    }
     $xmlBody    = '';
     $branch     = '';
 
@@ -520,15 +531,132 @@ function updFetchAtomCommits(string $owner, string $repo, string $preferredBranc
 }
 
 /**
+ * Membaca seluruh file dari arsip ZIP: menggunakan ZipArchive bila tersedia,
+ * atau parser ZIP Central-Directory pure-PHP (hanya butuh zlib/gzinflate) bila ekstensi php-zip tidak aktif.
+ *
+ * @param callable(string, string):void $onEntry menerima ($entryName, $rawBytes)
+ */
+function updIterateZipEntries(string $zipPath, callable $onEntry): void
+{
+    if (class_exists('ZipArchive')) {
+        $zip = new ZipArchive();
+        if ($zip->open($zipPath) !== true) {
+            throw new RuntimeException('Arsip ZIP pembaruan gagal dibuka (ZipArchive).');
+        }
+        try {
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
+                if ($entryName === '' || str_ends_with($entryName, '/')) {
+                    continue;
+                }
+                $raw = $zip->getFromIndex($i);
+                if ($raw === false) {
+                    continue;
+                }
+                $onEntry($entryName, $raw);
+            }
+        } finally {
+            $zip->close();
+        }
+        return;
+    }
+
+    $bin = @file_get_contents($zipPath);
+    if ($bin === false || strlen($bin) < 22) {
+        throw new RuntimeException('Arsip ZIP pembaruan tidak dapat dibaca.');
+    }
+
+    // Cari End of Central Directory (PK\x05\x06) dari akhir file
+    $binLen   = strlen($bin);
+    $searchAt = max(0, $binLen - 65557);
+    $eocdPos  = strrpos(substr($bin, $searchAt), "\x50\x4b\x05\x06");
+    if ($eocdPos === false) {
+        throw new RuntimeException('Format arsip ZIP tidak valid (EOCD tidak ditemukan).');
+    }
+    $eocdPos += $searchAt;
+
+    $eocd = unpack('vtotal/VcdSize/VcdOffset', substr($bin, $eocdPos + 10, 10));
+    if (!is_array($eocd)) {
+        throw new RuntimeException('Header arsip ZIP rusak.');
+    }
+
+    $pos   = (int) $eocd['cdOffset'];
+    $cdEnd = $pos + (int) $eocd['cdSize'];
+
+    while ($pos + 46 <= $cdEnd && $pos + 46 <= $binLen) {
+        if (substr($bin, $pos, 4) !== "\x50\x4b\x01\x02") {
+            break;
+        }
+        $hdr = unpack(
+            'vmethod/x8/VcompSize/VuncompSize/vnameLen/vextraLen/vcommentLen/x8/VlocalOffset',
+            substr($bin, $pos + 10, 36)
+        );
+        if (!is_array($hdr)) {
+            break;
+        }
+        $nameLen    = (int) $hdr['nameLen'];
+        $extraLen   = (int) $hdr['extraLen'];
+        $commentLen = (int) $hdr['commentLen'];
+        $entryName  = str_replace('\\', '/', substr($bin, $pos + 46, $nameLen));
+        $pos       += 46 + $nameLen + $extraLen + $commentLen;
+
+        if ($entryName === '' || str_ends_with($entryName, '/')) {
+            continue;
+        }
+
+        $locOff = (int) $hdr['localOffset'];
+        if ($locOff + 30 > $binLen || substr($bin, $locOff, 4) !== "\x50\x4b\x03\x04") {
+            continue;
+        }
+        $lh = unpack('vnameLen/vextraLen', substr($bin, $locOff + 26, 4));
+        if (!is_array($lh)) {
+            continue;
+        }
+        $dataStart = $locOff + 30 + (int) $lh['nameLen'] + (int) $lh['extraLen'];
+        $compSize  = (int) $hdr['compSize'];
+        if ($dataStart + $compSize > $binLen) {
+            continue;
+        }
+        $payload = substr($bin, $dataStart, $compSize);
+        $method  = (int) $hdr['method'];
+
+        if ($method === 0) {
+            $raw = $payload;
+        } elseif ($method === 8) {
+            if (!function_exists('gzinflate')) {
+                throw new RuntimeException('Ekstensi PHP zlib/zip tidak tersedia di server untuk membaca paket update.');
+            }
+            $raw = @gzinflate($payload);
+            if ($raw === false) {
+                continue;
+            }
+        } else {
+            continue;
+        }
+
+        $onEntry($entryName, $raw);
+    }
+}
+
+function updCanReadZip(): bool
+{
+    return class_exists('ZipArchive') || function_exists('gzinflate');
+}
+
+/**
  * Unduh & cache arsip ZIP publik dari codeload.github.com (BEBAS rate limit GitHub API).
  */
 function updDownloadDirectZip(string $owner, string $repo, string $branch, string $sha, string $backupBase): string
 {
-    if (!is_dir($backupBase)) {
-        @mkdir($backupBase, 0750, true);
+    $cacheDir = $backupBase;
+    if (!is_dir($cacheDir)) {
+        @mkdir($cacheDir, 0750, true);
+    }
+    if (!is_dir($cacheDir) || !is_writable($cacheDir)) {
+        $cacheDir = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR);
     }
     $safeKey  = preg_replace('/[^a-zA-Z0-9_-]/', '', substr($sha, 0, 12)) ?: 'latest';
-    $cacheZip = $backupBase . DIRECTORY_SEPARATOR . '_gh_cache_' . $safeKey . '.zip';
+    $cacheZip = $cacheDir . DIRECTORY_SEPARATOR . '_gh_cache_' . $safeKey . '.zip';
 
     // Gunakan cache ZIP jika commit SHA sama dan file masih baru (< 1 jam)
     if (is_file($cacheZip) && filesize($cacheZip) > 512 && (time() - (int) @filemtime($cacheZip)) < 3600) {
@@ -536,7 +664,7 @@ function updDownloadDirectZip(string $owner, string $repo, string $branch, strin
     }
 
     // Bersihkan cache ZIP lama
-    foreach (glob($backupBase . DIRECTORY_SEPARATOR . '_gh_cache_*.zip') ?: [] as $old) {
+    foreach (glob($cacheDir . DIRECTORY_SEPARATOR . '_gh_cache_*.zip') ?: [] as $old) {
         if ($old !== $cacheZip) {
             @unlink($old);
         }
@@ -545,6 +673,7 @@ function updDownloadDirectZip(string $owner, string $repo, string $branch, strin
     $urls = [
         'https://codeload.github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/zip/' . rawurlencode($sha),
         'https://codeload.github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/zip/refs/heads/' . rawurlencode($branch),
+        'https://github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/archive/' . rawurlencode($sha) . '.zip',
     ];
 
     $lastCode = 0;
@@ -555,7 +684,7 @@ function updDownloadDirectZip(string $owner, string $repo, string $branch, strin
             if (@file_put_contents($cacheZip, $res['body']) !== false) {
                 return $cacheZip;
             }
-            throw new RuntimeException('Gagal menulis file sementara update di storage/backups.');
+            throw new RuntimeException('Gagal menulis file sementara update di ' . $cacheDir);
         }
         $lastCode = (int) $res['code'];
         $lastErr  = (string) $res['error'];
@@ -573,8 +702,8 @@ function updDownloadDirectZip(string $owner, string $repo, string $branch, strin
  */
 function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBase): array
 {
-    if (!class_exists('ZipArchive')) {
-        throw new RuntimeException('Ekstensi PHP ZipArchive tidak tersedia untuk mode bebas limit. Masukkan GitHub Token (PAT) di Pengaturan Repository.');
+    if (!updCanReadZip()) {
+        throw new RuntimeException('Ekstensi PHP ZipArchive maupun zlib tidak aktif di server ini.');
     }
 
     $parsed = updParseGitHubRepo($cfg['gh_repo_url']);
@@ -592,71 +721,69 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
     $latestDate    = (string) $latest['date'];
 
     $zipPath = updDownloadDirectZip($owner, $repo, $branch, $latestSha, $backupBase);
-    $zip     = new ZipArchive();
-    if ($zip->open($zipPath) !== true) {
-        @unlink($zipPath);
-        throw new RuntimeException('Arsip pembaruan GitHub gagal dibuka.');
-    }
 
-    $changed    = [];
-    $modulesMap = [];
-    $hiddenCnt  = 0;
-    $sameCount  = 0;
+    $changed      = [];
+    $modulesMap   = [];
+    $hiddenCnt    = 0;
+    $sameCount    = 0;
     $remoteVerPhp = '';
 
-    for ($i = 0; $i < $zip->numFiles; $i++) {
-        $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
-        if (str_ends_with($entryName, '/')) {
-            continue;
-        }
-        $slashPos = strpos($entryName, '/');
-        if ($slashPos === false) {
-            continue;
-        }
-        $rel = updCleanRelPath(substr($entryName, $slashPos + 1));
-        if ($rel === null) {
-            continue;
-        }
-        if (updIsProtectedPath($rel) || updIsHiddenRepoPath($rel)) {
-            $hiddenCnt++;
-            continue;
-        }
-        $raw = $zip->getFromIndex($i);
-        if ($raw === false) {
-            continue;
-        }
-        if ($rel === 'config/version.php') {
-            $remoteVerPhp = $raw;
-        }
-        $size    = strlen($raw);
-        $gitSha  = sha1('blob ' . $size . "\0" . $raw);
-        $absPath = $projectRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
+    try {
+        updIterateZipEntries($zipPath, static function (string $entryName, string $raw) use (
+            $projectRoot,
+            &$changed,
+            &$modulesMap,
+            &$hiddenCnt,
+            &$sameCount,
+            &$remoteVerPhp
+        ): void {
+            $slashPos = strpos($entryName, '/');
+            if ($slashPos === false) {
+                return;
+            }
+            $rel = updCleanRelPath(substr($entryName, $slashPos + 1));
+            if ($rel === null) {
+                return;
+            }
+            if (updIsProtectedPath($rel) || updIsHiddenRepoPath($rel)) {
+                $hiddenCnt++;
+                return;
+            }
+            if ($rel === 'config/version.php') {
+                $remoteVerPhp = $raw;
+            }
+            $size    = strlen($raw);
+            $gitSha  = sha1('blob ' . $size . "\0" . $raw);
+            $absPath = $projectRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
 
-        if (!is_file($absPath)) {
-            $cat = updModuleCategory($rel);
-            $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
-            $changed[] = [
-                'path'     => $rel,
-                'status'   => 'new',
-                'size'     => $size,
-                'sha'      => $gitSha,
-                'category' => $cat,
-            ];
-        } elseif (!updContentMatchesLocal($absPath, $raw)) {
-            $cat = updModuleCategory($rel);
-            $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
-            $changed[] = [
-                'path'     => $rel,
-                'status'   => 'modified',
-                'size'     => $size,
-                'sha'      => $gitSha,
-                'category' => $cat,
-            ];
-        } else {
-            $sameCount++;
-        }
+            if (!is_file($absPath)) {
+                $cat = updModuleCategory($rel);
+                $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
+                $changed[] = [
+                    'path'     => $rel,
+                    'status'   => 'new',
+                    'size'     => $size,
+                    'sha'      => $gitSha,
+                    'category' => $cat,
+                ];
+            } elseif (!updContentMatchesLocal($absPath, $raw)) {
+                $cat = updModuleCategory($rel);
+                $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
+                $changed[] = [
+                    'path'     => $rel,
+                    'status'   => 'modified',
+                    'size'     => $size,
+                    'sha'      => $gitSha,
+                    'category' => $cat,
+                ];
+            } else {
+                $sameCount++;
+            }
+        });
+    } catch (Throwable $zipErr) {
+        @unlink($zipPath);
+        throw $zipErr;
     }
-    $zip->close();
 
     usort($changed, static fn(array $a, array $b): int => strcmp($a['path'], $b['path']));
     arsort($modulesMap);
@@ -724,12 +851,14 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
     }
 
     // Jika tanpa GitHub Token (repository publik), prioritaskan mode Direct (Atom + Codeload ZIP)
-    // agar 100% BEBAS batas 60 request/jam GitHub API di IP shared hosting!
-    if ($token === '' && class_exists('ZipArchive')) {
+    // agar 100% BEBAS batas 60 request/jam GitHub API di IP shared hosting (tanpa butuh ZipArchive)!
+    $directErrorMsg = '';
+    if ($token === '' && updCanReadZip()) {
         try {
             return updCheckGitHubDirect($cfg, $projectRoot, $backupBase);
         } catch (Throwable $directErr) {
-            error_log('[update] direct mode fallback to API: ' . $directErr->getMessage());
+            $directErrorMsg = $directErr->getMessage();
+            error_log('[update] direct mode fallback to API: ' . $directErrorMsg);
         }
     }
 
@@ -740,18 +869,35 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
     try {
         $repoMeta = updGhJson("https://api.github.com/repos/{$owner}/{$repo}", $token);
     } catch (Throwable $apiErr) {
-        // Bila terkena rate limit API, otomatis pindah ke mode Direct (Atom + Codeload)
-        if (class_exists('ZipArchive') && str_contains(strtolower($apiErr->getMessage()), 'batas request')) {
-            return updCheckGitHubDirect($cfg, $projectRoot, $backupBase);
+        // Bila token lama/tidak cocok, rate limit, atau 404/403 pada repo publik -> otomatis coba mode Direct (publik tanpa token)!
+        if ($token !== '' && updCanReadZip()) {
+            try {
+                return updCheckGitHubDirect($cfg, $projectRoot, $backupBase);
+            } catch (Throwable) {
+                // tetap lempar error API asli bila memang repo private / tidak ada
+            }
+        }
+        if ($directErrorMsg !== '' && str_contains(strtolower($apiErr->getMessage()), 'batas request')) {
+            throw new RuntimeException('Mode Direct Publik gagal (' . $directErrorMsg . ') & API GitHub sedang terkena batas limit.');
         }
         throw $apiErr;
     }
-    $branch   = trim((string) ($cfg['gh_branch'] ?? ''));
+    $defaultBr = (string) ($repoMeta['default_branch'] ?? 'main');
+    $branch    = trim((string) ($cfg['gh_branch'] ?? ''));
     if ($branch === '') {
-        $branch = (string) ($repoMeta['default_branch'] ?? 'main');
+        $branch = $defaultBr;
     }
 
-    $commits = updGhJson("https://api.github.com/repos/{$owner}/{$repo}/commits?sha=" . rawurlencode($branch) . '&per_page=5', $token);
+    try {
+        $commits = updGhJson("https://api.github.com/repos/{$owner}/{$repo}/commits?sha=" . rawurlencode($branch) . '&per_page=5', $token);
+    } catch (Throwable $brErr) {
+        if ($branch !== $defaultBr) {
+            $branch  = $defaultBr;
+            $commits = updGhJson("https://api.github.com/repos/{$owner}/{$repo}/commits?sha=" . rawurlencode($branch) . '&per_page=5', $token);
+        } else {
+            throw $brErr;
+        }
+    }
     if (empty($commits) || !isset($commits[0]['sha'])) {
         throw new RuntimeException("Branch \"{$branch}\" belum memiliki commit.");
     }
@@ -1057,57 +1203,50 @@ if ($ajaxAct !== '') {
             $fileContents = [];
             $usedZip      = false;
 
-            // Prioritas 1: Baca langsung dari cache ZIP codeload (0 request tambahan ke GitHub!)
+            // Prioritas 1: Baca langsung dari cache ZIP codeload (0 request tambahan ke GitHub, tanpa butuh ZipArchive!)
             $cachedZip = (string) ($check['zip_cache'] ?? '');
-            if (class_exists('ZipArchive') && $cachedZip !== '' && is_file($cachedZip)) {
-                $zip = new ZipArchive();
-                if ($zip->open($cachedZip) === true) {
-                    for ($i = 0; $i < $zip->numFiles; $i++) {
-                        $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
-                        $slashPos  = strpos($entryName, '/');
+            if (updCanReadZip() && $cachedZip !== '' && is_file($cachedZip)) {
+                try {
+                    updIterateZipEntries($cachedZip, static function (string $entryName, string $raw) use ($targets, &$fileContents): void {
+                        $slashPos = strpos($entryName, '/');
                         if ($slashPos === false) {
-                            continue;
+                            return;
                         }
                         $rel = updCleanRelPath(substr($entryName, $slashPos + 1));
                         if ($rel !== null && isset($targets[$rel])) {
-                            $raw = $zip->getFromIndex($i);
-                            if ($raw !== false) {
-                                $fileContents[$rel] = $raw;
-                            }
+                            $fileContents[$rel] = $raw;
                         }
-                    }
-                    $zip->close();
+                    });
                     $usedZip = (count($fileContents) === count($targets));
+                } catch (Throwable) {
+                    $usedZip = false;
                 }
             }
 
             // Prioritas 2: Unduh ZIP (codeload bila tanpa token, zipball API bila dengan token)
-            if (!$usedZip && class_exists('ZipArchive') && count($targets) > 2) {
+            if (!$usedZip && updCanReadZip() && count($targets) > 2) {
                 $zipUrl = $token !== ''
                     ? "https://api.github.com/repos/{$owner}/{$repo}/zipball/" . rawurlencode($sha)
                     : 'https://codeload.github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/zip/' . rawurlencode($sha);
                 $zipRes = updHttpGet($zipUrl, $token, false, 90);
                 if ($zipRes['code'] >= 200 && $zipRes['code'] < 300 && strlen($zipRes['body']) > 100) {
-                    $tmpZip = $backupBase . DIRECTORY_SEPARATOR . '_tmp_' . bin2hex(random_bytes(4)) . '.zip';
+                    $tmpDir = is_writable($backupBase) ? $backupBase : rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR);
+                    $tmpZip = $tmpDir . DIRECTORY_SEPARATOR . '_tmp_' . bin2hex(random_bytes(4)) . '.zip';
                     file_put_contents($tmpZip, $zipRes['body']);
-                    $zip = new ZipArchive();
-                    if ($zip->open($tmpZip) === true) {
-                        for ($i = 0; $i < $zip->numFiles; $i++) {
-                            $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
-                            $slashPos  = strpos($entryName, '/');
+                    try {
+                        updIterateZipEntries($tmpZip, static function (string $entryName, string $raw) use ($targets, &$fileContents): void {
+                            $slashPos = strpos($entryName, '/');
                             if ($slashPos === false) {
-                                continue;
+                                return;
                             }
                             $rel = updCleanRelPath(substr($entryName, $slashPos + 1));
                             if ($rel !== null && isset($targets[$rel])) {
-                                $raw = $zip->getFromIndex($i);
-                                if ($raw !== false) {
-                                    $fileContents[$rel] = $raw;
-                                }
+                                $fileContents[$rel] = $raw;
                             }
-                        }
-                        $zip->close();
+                        });
                         $usedZip = (count($fileContents) === count($targets));
+                    } catch (Throwable) {
+                        $usedZip = false;
                     }
                     @unlink($tmpZip);
                 }
