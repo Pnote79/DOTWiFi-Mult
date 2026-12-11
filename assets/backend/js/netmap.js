@@ -63,13 +63,16 @@
         if (isMoving) {
             tag = '<span class="nm-pin-tag" style="background:#f59e0b;color:#fff;">GESER</span>';
         } else if ((node.type === 'odp' || node.type === 'odc') && Number(node.capacity) > 0) {
-            tag = `<span class="nm-pin-tag">${Number(node.used_ports) || 0}/${Number(node.capacity)}</span>`;
+            const capOffCls = effStatus === 'gangguan' ? ' live-off' : '';
+            tag = `<span class="nm-pin-tag${capOffCls}">${Number(node.used_ports) || 0}/${Number(node.capacity)}</span>`;
         } else if (liveInfo) {
             if (liveInfo.live_state === 'aktif') {
                 tag = `<span class="nm-pin-tag live-on">${liveInfo.source === 'netwatch' ? 'UP' : 'ON'}</span>`;
             } else if (liveInfo.live_state === 'gangguan') {
                 tag = `<span class="nm-pin-tag live-off">${liveInfo.source === 'netwatch' ? 'DOWN' : 'OFF'}</span>`;
             }
+        } else if (effStatus === 'gangguan') {
+            tag = '<span class="nm-pin-tag live-off">OFF</span>';
         }
         return L.divIcon({
             className: 'nm-pin-wrap',
@@ -83,11 +86,20 @@
     function createController(cfg) {
         const root = typeof cfg.container === 'string' ? document.querySelector(cfg.container) : cfg.container;
         if (!root) return null;
+        root.classList.add('nm-fs-root');
 
         const apiUrl = cfg.apiUrl;
         const csrf   = cfg.csrf || '';
         const defaultCenter = cfg.defaultCenter || [-6.9175, 107.6191];
         const defaultZoom   = cfg.defaultZoom || 15;
+
+        let savedAutoSec = 15;
+        try {
+            const rawSec = localStorage.getItem('doit_netmap_auto_sec');
+            if (rawSec !== null && !Number.isNaN(Number(rawSec))) {
+                savedAutoSec = Math.max(0, Number(rawSec));
+            }
+        } catch (e) {}
 
         const state = {
             nodes: [],
@@ -113,7 +125,10 @@
             liveByNode: {},
             liveSummary: null,
             liveCheckedAt: '',
-            hasFitted: false
+            hasFitted: false,
+            autoSec: savedAutoSec,
+            lastAutoSec: savedAutoSec > 0 ? savedAutoSec : 15,
+            isFullscreen: false
         };
 
         root.innerHTML = `
@@ -150,9 +165,20 @@
                 <div class="nm-tool-group">
                     <button type="button" class="nm-btn nm-btn-warn" data-act="import-mt">⚡ PPPoE &amp; Netwatch</button>
                     <button type="button" class="nm-btn" data-act="live-sync" title="Cek status online/offline PPPoE Active &amp; Netwatch">📡 Cek Live</button>
+                    <div class="nm-auto-wrap" title="Auto refresh status peta &amp; MikroTik otomatis">
+                        <button type="button" class="nm-btn nm-auto-btn" data-act="auto-toggle"><span class="nm-auto-dot"></span>Auto</button>
+                        <select class="nm-select nm-auto-sel" data-el="auto-interval" title="Interval auto refresh">
+                            <option value="0">Mati</option>
+                            <option value="10">10d</option>
+                            <option value="15">15d</option>
+                            <option value="30">30d</option>
+                            <option value="60">60d</option>
+                        </select>
+                    </div>
                     <span class="nm-live-pill" data-el="live-pill">📡 Menunggu cek live...</span>
                     <button type="button" class="nm-btn" data-act="fit">🎯 Fit</button>
-                    <button type="button" class="nm-btn" data-act="reload">🔄</button>
+                    <button type="button" class="nm-btn" data-act="fullscreen" title="Layar Penuh (Esc untuk keluar)">⛶ Layar Penuh</button>
+                    <button type="button" class="nm-btn" data-act="reload" title="Muat ulang data peta">🔄</button>
                 </div>
             </div>
 
@@ -164,6 +190,7 @@
             <div class="nm-main-grid">
                 <div class="nm-canvas-card">
                     <div class="nm-map-el" data-el="map"></div>
+                    <button type="button" class="nm-fs-fab" data-act="fullscreen-fab" title="Layar Penuh (Esc untuk keluar)">⛶</button>
                 </div>
                 <aside class="nm-side-panel">
                     <input type="text" class="nm-input" placeholder="🔍 Cari ODP, Server, Pelanggan, IP..." data-el="search">
@@ -415,12 +442,12 @@
             toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 3600);
         }
 
-        // Init Leaflet Map + Tile Switcher
+        // Init Leaflet Map + Tile Switcher (Default: Satelit Esri)
+        const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            maxNativeZoom: 18, maxZoom: 20, attribution: '&copy; Esri World Imagery'
+        });
         const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             maxZoom: 20, attribution: '&copy; OpenStreetMap'
-        });
-        const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-            maxZoom: 20, attribution: '&copy; Esri World Imagery'
         });
         const darkLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
             maxZoom: 20, attribution: '&copy; CartoDB'
@@ -429,11 +456,11 @@
         const map = L.map(q('[data-el="map"]'), {
             center: defaultCenter,
             zoom: defaultZoom,
-            layers: [osmLayer]
+            layers: [satLayer]
         });
         L.control.layers({
-            '🗺️ Jalan (OSM)': osmLayer,
             '🛰️ Satelit (Esri)': satLayer,
+            '🗺️ Jalan (OSM)': osmLayer,
             '🌙 Gelap (Dark)': darkLayer
         }, null, { position: 'topright' }).addTo(map);
 
@@ -446,6 +473,11 @@
         let activeMovingMarker = null;
         let activeMovingAttached = [];
         let renderedLinksRef = [];
+        const nodeMarkers = new Map();
+        let openPopupNodeId = 0;
+        let autoRefreshTimer = null;
+        let liveBusy = false;
+        let lastLiveSyncAt = 0;
 
         async function apiCall(action, method = 'GET', body = null) {
             const url = `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}action=${encodeURIComponent(action)}`;
@@ -638,6 +670,114 @@
             modal.classList.add('open');
         }
 
+        function buildNodePopupHtml(n, pos, lv, effStatus) {
+            const tm = TYPE_META[n.type] || TYPE_META.odp;
+            const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${pos[0]},${pos[1]}`;
+            const waDigits = String(n.phone || '').replace(/\D+/g, '').replace(/^0/, '62');
+            let liveBox = '';
+            if (lv) {
+                const lbCls = lv.live_state === 'aktif' ? '' : (lv.live_state === 'gangguan' ? ' down' : ' muted');
+                const srcIco = lv.source === 'netwatch' ? '📡' : '🔑';
+                const det = [];
+                if (lv.ip) det.push(`IP: <b>${esc(lv.ip)}</b>`);
+                if (lv.uptime) det.push(`Uptime: <b>${esc(lv.uptime)}</b>`);
+                if (lv.since) det.push(`Sejak: <b>${esc(lv.since)}</b>`);
+                if (lv.profile) det.push(`Profil: <b>${esc(lv.profile)}</b>`);
+                if (lv.caller_id) det.push(`MAC: <code>${esc(lv.caller_id)}</code>`);
+                if (lv.live_state === 'gangguan' && lv.last_logout) det.push(`Last logout: <b>${esc(lv.last_logout)}</b>`);
+                liveBox = `<div class="nm-live-box${lbCls}">
+                    <strong>${srcIco} ${esc(lv.label)}</strong>${state.liveCheckedAt ? ` <small>(${esc(state.liveCheckedAt)})</small>` : ''}
+                    ${det.length ? `<br>${det.join(' · ')}` : ''}
+                </div>`;
+            }
+            return `
+                <div class="nm-popup">
+                    <h4>${tm.ico} ${esc(n.name)} ${n.code ? `<small style="color:#64748b">(${esc(n.code)})</small>` : ''}</h4>
+                    ${liveBox}
+                    <div class="meta">
+                        Tipe: <b>${esc(tm.label)}</b> · <span class="nm-badge ${esc(effStatus)}">${esc(lv ? lv.label : effStatus)}</span>
+                        ${n.parent_name ? `<br>Uplink: <b>${esc(n.parent_name)}</b>${n.port_no ? ` (Port #${n.port_no})` : ''}` : ''}
+                        ${(n.type === 'odp' || n.type === 'odc') && n.capacity > 0 ? `<br>Slot Port: <b>${n.used_ports} / ${n.capacity}</b> ${n.splitter ? `(${esc(n.splitter)})` : ''}` : ''}
+                        ${n.optical_rx ? `<br>Redaman Rx: <b>${esc(n.optical_rx)}</b>` : ''}
+                        ${n.ip_address || n.pppoe_user ? `<br>IP/User: <code>${esc(n.ip_address || '-')}</code> / <code>${esc(n.pppoe_user || '-')}</code>` : ''}
+                        ${n.address ? `<br>Alamat: ${esc(n.address)}` : ''}
+                        ${n.notes ? `<br>Catatan: ${esc(n.notes)}` : ''}
+                    </div>
+                    <div class="acts">
+                        <a class="pbtn grn" href="${gmapsUrl}" target="_blank" rel="noopener">🧭 Maps</a>
+                        ${waDigits.length >= 9 ? `<a class="pbtn grn" href="https://wa.me/${waDigits}" target="_blank" rel="noopener">💬 WA</a>` : ''}
+                        <button type="button" class="pbtn" data-cable-from="${n.id}">〰️ Tarik Kabel</button>
+                        <button type="button" class="pbtn pri" data-edit-node="${n.id}">✏️ Edit</button>
+                        <button type="button" class="pbtn red" data-del-node="${n.id}">🗑️ Hapus</button>
+                    </div>
+                </div>`;
+        }
+
+        function updateGangguanKpi() {
+            let liveDownCount = 0;
+            state.nodes.forEach((n) => {
+                const lv = state.liveByNode[String(n.id)] || null;
+                const eff = lv ? lv.live_state : n.status;
+                if (eff === 'gangguan') liveDownCount++;
+            });
+            const el = q('[data-kpi="gangguan"]');
+            if (el) el.textContent = String(liveDownCount);
+        }
+
+        function nodePinSignature(n, lv, isMoving) {
+            const eff = lv ? lv.live_state : (n.status || 'aktif');
+            const src = lv ? lv.source : '';
+            return `${n.type}|${eff}|${src}|${n.used_ports || 0}/${n.capacity || 0}|${isMoving ? 1 : 0}`;
+        }
+
+        function bindNodePopupButtons(pe, n, pos) {
+            if (!pe) return;
+            const eb = pe.querySelector('[data-edit-node]');
+            const db = pe.querySelector('[data-del-node]');
+            const cb = pe.querySelector('[data-cable-from]');
+            if (eb) eb.onclick = () => { map.closePopup(); openNodeModal(n); };
+            if (db) db.onclick = () => deleteNode(n);
+            if (cb) cb.onclick = () => {
+                map.closePopup();
+                state.drawType = n.type === 'server' ? 'backbone' : (n.type === 'odc' ? 'distribusi' : 'dropcore');
+                q('[data-el="draw-type"]').value = state.drawType;
+                state.drawPoints = [pos];
+                state.drawFromId = n.id;
+                state.drawToId   = null;
+                setMode('draw_link');
+                redrawTempLine();
+            };
+        }
+
+        function syncLiveMarkersInPlace() {
+            updateGangguanKpi();
+            if (!nodeMarkers.size && state.nodes.length > 0) {
+                renderAll();
+                return;
+            }
+            state.nodes.forEach((n) => {
+                const rec = nodeMarkers.get(String(n.id));
+                if (!rec) return;
+                const isMoving = state.mode === 'move_node' && Number(state.movingNodeId) === Number(n.id);
+                const lv = state.liveByNode[String(n.id)] || null;
+                const effStatus = lv ? lv.live_state : (n.status || 'aktif');
+                const sig = nodePinSignature(n, lv, isMoving);
+                if (rec.sig !== sig) {
+                    rec.sig = sig;
+                    rec.marker.setIcon(buildPinIcon(n, lv, isMoving));
+                    rec.marker.setZIndexOffset(isMoving ? 1000 : (effStatus === 'gangguan' ? 500 : 0));
+                }
+                const pos = [Number(n.lat), Number(n.lng)];
+                const popHtml = buildNodePopupHtml(n, pos, lv, effStatus);
+                rec.marker.setPopupContent(popHtml);
+                if (rec.marker.isPopupOpen()) {
+                    const pop = rec.marker.getPopup();
+                    bindNodePopupButtons(pop && pop.getElement ? pop.getElement() : null, n, pos);
+                }
+            });
+            renderSideList();
+        }
+
         function renderAll() {
             const s = state.summary || {};
             const setKpi = (k, v) => { const el = q(`[data-kpi="${k}"]`); if (el) el.textContent = v; };
@@ -649,19 +789,14 @@
             setKpi('tiang_ap', String((s.tiang || 0) + (s.ap || 0)));
             setKpi('links', String(s.links_count || 0));
             setKpi('length', fmtMeters(s.total_length_m || 0));
-            let liveDownCount = 0;
-            state.nodes.forEach((n) => {
-                const lv = state.liveByNode[String(n.id)] || null;
-                const eff = lv ? lv.live_state : n.status;
-                if (eff === 'gangguan') liveDownCount++;
-            });
-            setKpi('gangguan', String(liveDownCount));
+            updateGangguanKpi();
 
             q('[data-cnt="nodes"]').textContent = String(state.nodes.length);
             q('[data-cnt="links"]').textContent = String(state.links.length);
 
             nodeLayer.clearLayers();
             linkLayer.clearLayers();
+            nodeMarkers.clear();
 
             const bounds = [];
             const renderedLinks = [];
@@ -754,8 +889,13 @@
                 const mk = L.marker(pos, {
                     icon: buildPinIcon(n, lv, isMoving),
                     draggable: isMoving,
-                    zIndexOffset: isMoving ? 1000 : 0
+                    zIndexOffset: isMoving ? 1000 : (effStatus === 'gangguan' ? 500 : 0)
                 }).addTo(nodeLayer);
+                nodeMarkers.set(String(n.id), {
+                    marker: mk,
+                    node: n,
+                    sig: nodePinSignature(n, lv, isMoving)
+                });
 
                 if (isMoving) {
                     activeMovingMarker = mk;
@@ -797,64 +937,14 @@
                     });
                 }
 
-                const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${pos[0]},${pos[1]}`;
-                const waDigits = String(n.phone || '').replace(/\D+/g, '').replace(/^0/, '62');
-                let liveBox = '';
-                if (lv) {
-                    const lbCls = lv.live_state === 'aktif' ? '' : (lv.live_state === 'gangguan' ? ' down' : ' muted');
-                    const srcIco = lv.source === 'netwatch' ? '📡' : '🔑';
-                    const det = [];
-                    if (lv.ip) det.push(`IP: <b>${esc(lv.ip)}</b>`);
-                    if (lv.uptime) det.push(`Uptime: <b>${esc(lv.uptime)}</b>`);
-                    if (lv.since) det.push(`Sejak: <b>${esc(lv.since)}</b>`);
-                    if (lv.profile) det.push(`Profil: <b>${esc(lv.profile)}</b>`);
-                    if (lv.caller_id) det.push(`MAC: <code>${esc(lv.caller_id)}</code>`);
-                    if (lv.live_state === 'gangguan' && lv.last_logout) det.push(`Last logout: <b>${esc(lv.last_logout)}</b>`);
-                    liveBox = `<div class="nm-live-box${lbCls}">
-                        <strong>${srcIco} ${esc(lv.label)}</strong>${state.liveCheckedAt ? ` <small>(${esc(state.liveCheckedAt)})</small>` : ''}
-                        ${det.length ? `<br>${det.join(' · ')}` : ''}
-                    </div>`;
-                }
-                const popHtml = `
-                    <div class="nm-popup">
-                        <h4>${tm.ico} ${esc(n.name)} ${n.code ? `<small style="color:#64748b">(${esc(n.code)})</small>` : ''}</h4>
-                        ${liveBox}
-                        <div class="meta">
-                            Tipe: <b>${esc(tm.label)}</b> · <span class="nm-badge ${esc(effStatus)}">${esc(lv ? lv.label : effStatus)}</span>
-                            ${n.parent_name ? `<br>Uplink: <b>${esc(n.parent_name)}</b>${n.port_no ? ` (Port #${n.port_no})` : ''}` : ''}
-                            ${(n.type === 'odp' || n.type === 'odc') && n.capacity > 0 ? `<br>Slot Port: <b>${n.used_ports} / ${n.capacity}</b> ${n.splitter ? `(${esc(n.splitter)})` : ''}` : ''}
-                            ${n.optical_rx ? `<br>Redaman Rx: <b>${esc(n.optical_rx)}</b>` : ''}
-                            ${n.ip_address || n.pppoe_user ? `<br>IP/User: <code>${esc(n.ip_address || '-')}</code> / <code>${esc(n.pppoe_user || '-')}</code>` : ''}
-                            ${n.address ? `<br>Alamat: ${esc(n.address)}` : ''}
-                            ${n.notes ? `<br>Catatan: ${esc(n.notes)}` : ''}
-                        </div>
-                        <div class="acts">
-                            <a class="pbtn grn" href="${gmapsUrl}" target="_blank" rel="noopener">🧭 Maps</a>
-                            ${waDigits.length >= 9 ? `<a class="pbtn grn" href="https://wa.me/${waDigits}" target="_blank" rel="noopener">💬 WA</a>` : ''}
-                            <button type="button" class="pbtn" data-cable-from="${n.id}">〰️ Tarik Kabel</button>
-                            <button type="button" class="pbtn pri" data-edit-node="${n.id}">✏️ Edit</button>
-                            <button type="button" class="pbtn red" data-del-node="${n.id}">🗑️ Hapus</button>
-                        </div>
-                    </div>`;
+                const popHtml = buildNodePopupHtml(n, pos, lv, effStatus);
                 mk.bindPopup(popHtml);
                 mk.on('popupopen', (ev) => {
-                    const pe = ev.popup.getElement();
-                    if (!pe) return;
-                    const eb = pe.querySelector('[data-edit-node]');
-                    const db = pe.querySelector('[data-del-node]');
-                    const cb = pe.querySelector('[data-cable-from]');
-                    if (eb) eb.onclick = () => { map.closePopup(); openNodeModal(n); };
-                    if (db) db.onclick = () => deleteNode(n);
-                    if (cb) cb.onclick = () => {
-                        map.closePopup();
-                        state.drawType = n.type === 'server' ? 'backbone' : (n.type === 'odc' ? 'distribusi' : 'dropcore');
-                        q('[data-el="draw-type"]').value = state.drawType;
-                        state.drawPoints = [pos];
-                        state.drawFromId = n.id;
-                        state.drawToId   = null;
-                        setMode('draw_link');
-                        redrawTempLine();
-                    };
+                    openPopupNodeId = Number(n.id);
+                    bindNodePopupButtons(ev.popup.getElement(), n, pos);
+                });
+                mk.on('popupclose', () => {
+                    if (openPopupNodeId === Number(n.id)) openPopupNodeId = 0;
                 });
             });
 
@@ -950,10 +1040,15 @@
         }
 
         async function loadLiveStatus(showNotice = false) {
+            if (liveBusy && !showNotice) return;
+            liveBusy = true;
             const pill = q('[data-el="live-pill"]');
-            if (pill) pill.textContent = '📡 Mengecek PPPoE & Netwatch...';
+            if (pill && (showNotice || !state.liveCheckedAt)) {
+                pill.textContent = '📡 Mengecek PPPoE & Netwatch...';
+            }
             try {
                 const res = await apiCall('live_status', 'GET');
+                lastLiveSyncAt = Date.now();
                 if (!res.online) {
                     if (pill) pill.textContent = '⚠️ Router Offline';
                     if (showNotice) toast(res.error || 'Router MikroTik tidak terjangkau.', 'err');
@@ -968,13 +1063,124 @@
                         ? `🟢 <b>${s.online}</b> · 🔴 <b>${s.offline}</b> <small style="color:#64748b;">(${esc(state.liveCheckedAt)})</small>`
                         : `📡 Terhubung (${esc(state.liveCheckedAt)})`;
                 }
-                renderAll();
+                syncLiveMarkersInPlace();
                 if (showNotice) {
                     toast(`Status live diperbarui: ${s.online} online, ${s.offline} offline (${s.tracked} terpantau).`);
                 }
             } catch (err) {
                 if (pill) pill.textContent = '⚠️ Gagal cek live';
                 if (showNotice) toast(err.message, 'err');
+            } finally {
+                liveBusy = false;
+            }
+        }
+
+        async function runAutoRefreshTick() {
+            if (state.autoSec <= 0) return;
+            if (document.hidden || state.mode !== 'view' || root.querySelector('.nm-modal-bg.open')) return;
+            if (liveBusy) return;
+            try {
+                if (!openPopupNodeId) {
+                    const res = await apiCall('map_data', 'GET');
+                    const prevCount = state.nodes.length + ':' + state.links.length;
+                    const newNodes = Array.isArray(res.nodes) ? res.nodes : [];
+                    const newLinks = Array.isArray(res.links) ? res.links : [];
+                    const changedStruct = (newNodes.length + ':' + newLinks.length) !== prevCount
+                        || JSON.stringify(newNodes.map((x) => `${x.id}:${x.status}:${x.lat}:${x.lng}`))
+                            !== JSON.stringify(state.nodes.map((x) => `${x.id}:${x.status}:${x.lat}:${x.lng}`));
+                    state.nodes   = newNodes;
+                    state.links   = newLinks;
+                    state.summary = res.summary || {};
+                    if (changedStruct) {
+                        renderAll();
+                    }
+                    if (typeof cfg.onSummary === 'function') {
+                        cfg.onSummary(state.summary);
+                    }
+                }
+            } catch (e) {}
+            await loadLiveStatus(false);
+        }
+
+        function syncAutoRefreshUi() {
+            const btn = q('[data-act="auto-toggle"]');
+            const sel = q('[data-el="auto-interval"]');
+            const isOn = state.autoSec > 0;
+            if (btn) {
+                btn.classList.toggle('is-on', isOn);
+                btn.innerHTML = `<span class="nm-auto-dot"></span>${isOn ? 'Auto' : 'Mati'}`;
+            }
+            if (sel) {
+                const optVal = String(state.autoSec);
+                if (Array.from(sel.options).some((o) => o.value === optVal)) {
+                    sel.value = optVal;
+                } else {
+                    sel.value = isOn ? '15' : '0';
+                }
+            }
+        }
+
+        function setAutoRefreshSec(sec, notify = false) {
+            const val = Math.max(0, Number(sec) || 0);
+            state.autoSec = val;
+            if (val > 0) state.lastAutoSec = val;
+            try { localStorage.setItem('doit_netmap_auto_sec', String(val)); } catch (e) {}
+            if (autoRefreshTimer) {
+                clearInterval(autoRefreshTimer);
+                autoRefreshTimer = null;
+            }
+            if (val > 0) {
+                autoRefreshTimer = setInterval(runAutoRefreshTick, val * 1000);
+            }
+            syncAutoRefreshUi();
+            if (notify) {
+                toast(val > 0 ? `Auto refresh aktif setiap ${val} detik.` : 'Auto refresh dimatikan.');
+            }
+        }
+
+        function syncFullscreenUi() {
+            const nativeFs = (document.fullscreenElement === root || document.webkitFullscreenElement === root);
+            const active = nativeFs || state.isFullscreen;
+            state.isFullscreen = active;
+            root.classList.toggle('nm-is-fullscreen', active);
+            document.body.classList.toggle('nm-fs-lock', active);
+
+            const tbBtn  = q('[data-act="fullscreen"]');
+            const fabBtn = q('[data-act="fullscreen-fab"]');
+            if (tbBtn) {
+                tbBtn.classList.toggle('active', active);
+                tbBtn.textContent = active ? '✕ Keluar' : '⛶ Layar Penuh';
+            }
+            if (fabBtn) {
+                fabBtn.textContent = active ? '✕' : '⛶';
+                fabBtn.title = active ? 'Keluar Layar Penuh (Esc)' : 'Layar Penuh (Esc untuk keluar)';
+            }
+            setTimeout(() => map.invalidateSize(), 60);
+            setTimeout(() => map.invalidateSize(), 280);
+        }
+
+        function toggleFullscreen() {
+            const nativeFs = (document.fullscreenElement === root || document.webkitFullscreenElement === root);
+            const isFsNow  = nativeFs || state.isFullscreen;
+            if (isFsNow) {
+                state.isFullscreen = false;
+                if (nativeFs) {
+                    const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+                    if (exitFn) {
+                        try { exitFn.call(document); } catch (e) {}
+                    }
+                }
+                syncFullscreenUi();
+            } else {
+                state.isFullscreen = true;
+                syncFullscreenUi();
+                const reqFn = root.requestFullscreen || root.webkitRequestFullscreen;
+                if (reqFn) {
+                    try {
+                        const pr = reqFn.call(root);
+                        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+                    } catch (e) {}
+                }
             }
         }
 
@@ -1090,6 +1296,36 @@
         q('[data-act="gps"]').addEventListener('click', () => locateMe());
         q('[data-act="reload"]').addEventListener('click', () => loadData(false));
         q('[data-act="live-sync"]').addEventListener('click', () => loadLiveStatus(true));
+        q('[data-act="fullscreen"]').addEventListener('click', () => toggleFullscreen());
+        q('[data-act="fullscreen-fab"]').addEventListener('click', () => toggleFullscreen());
+        q('[data-act="auto-toggle"]').addEventListener('click', () => {
+            setAutoRefreshSec(state.autoSec > 0 ? 0 : (state.lastAutoSec || 15), true);
+        });
+        q('[data-el="auto-interval"]').addEventListener('change', (e) => {
+            setAutoRefreshSec(Number(e.target.value), true);
+        });
+        document.addEventListener('fullscreenchange', () => {
+            if (!document.fullscreenElement && state.isFullscreen) {
+                state.isFullscreen = false;
+            }
+            syncFullscreenUi();
+        });
+        document.addEventListener('webkitfullscreenchange', () => {
+            if (!document.webkitFullscreenElement && state.isFullscreen) {
+                state.isFullscreen = false;
+            }
+            syncFullscreenUi();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && state.isFullscreen && !root.querySelector('.nm-modal-bg.open')) {
+                toggleFullscreen();
+            }
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && state.autoSec > 0 && (Date.now() - lastLiveSyncAt) >= state.autoSec * 1000) {
+                runAutoRefreshTick();
+            }
+        });
         q('[data-act="fit"]').addEventListener('click', () => {
             const pts = [];
             state.nodes.forEach((n) => pts.push([Number(n.lat), Number(n.lng)]));
@@ -1454,11 +1690,13 @@
         }
 
         loadData(true);
-        setInterval(() => loadLiveStatus(false), 45000);
+        setAutoRefreshSec(state.autoSec, false);
 
         return {
             map,
             reload: () => loadData(false),
+            toggleFullscreen,
+            setAutoRefreshSec,
             invalidateSize: () => setTimeout(() => map.invalidateSize(), 120),
             startPinCustomer
         };

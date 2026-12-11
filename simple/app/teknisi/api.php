@@ -45,10 +45,16 @@ $action  = trim((string) ($_GET['action'] ?? $in['action'] ?? 'map_data'));
 if (empty($_SESSION['teknisi_csrf'])) {
     $_SESSION['teknisi_csrf'] = bin2hex(random_bytes(24));
 }
+$tekCsrfToken = (string) $_SESSION['teknisi_csrf'];
+// Lepas session lock agar polling auto-refresh peta tidak menghambat request halaman lain
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 
 function tekVerifyCsrf(array $in): void
 {
-    $tok  = (string) ($_SESSION['teknisi_csrf'] ?? '');
+    global $tekCsrfToken;
+    $tok  = (string) ($tekCsrfToken ?? $_SESSION['teknisi_csrf'] ?? '');
     $sent = trim((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $in['csrf'] ?? ''));
     if ($tok === '' || $sent === '' || !hash_equals($tok, $sent)) {
         tekJson(['ok' => false, 'message' => 'Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.'], 403);

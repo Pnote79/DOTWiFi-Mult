@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 return [
-    'version'     => '1.1.14',
+    'version'     => '1.1.15',
     'codename'    => 'Pro Edition',
     'released_at' => '2026-12-11',
-    'changelog'   => 'Pembaruan sistem v1.1.14',
+    'changelog'   => 'Pembaruan sistem v1.1.15',
 ];
