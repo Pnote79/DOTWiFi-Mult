@@ -167,9 +167,7 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
             <li class="nav-item">
                 <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_AGENDA ?>">
                     <span>📋 Agenda &amp; Deposit</span>
-                    <?php if ($sidebarAgendaOpen > 0): ?>
-                        <span class="badge badge-danger badge-pill"><?= $sidebarAgendaOpen ?></span>
-                    <?php endif; ?>
+                    <span id="sidebar-agenda-badge" class="badge badge-danger badge-pill" style="<?= $sidebarAgendaOpen > 0 ? '' : 'display:none;' ?>"><?= $sidebarAgendaOpen ?></span>
                 </a>
             </li>
             <li class="nav-item">
@@ -269,6 +267,10 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;
+window.DOIT_AGENDA_URL = <?= json_encode(URL_AGENDA) ?>;
+window.DOIT_ROUTER_ID  = <?= (int) $sidebarActiveRid ?>;
+window.DOIT_SW_URL     = <?= json_encode($rootUrl . '/sw-notif.js') ?>;
+window.DOIT_APP_ICON   = <?= json_encode($faviconUrl) ?>;
 window.DOIT_UPDATE_URL = <?= $sidebarIsSuperAdmin ? json_encode(URL_UPDATE) : 'null' ?>;
 window.DOIT_BACKUP_URL = <?= $sidebarIsSuperAdmin ? json_encode(URL_BACKUP) : 'null' ?>;
 <?php if ($sidebarIsSuperAdmin && $sidebarRouterCsrf !== ''): ?>

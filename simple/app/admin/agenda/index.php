@@ -37,6 +37,36 @@ function agRp(int $n): string
     return $n > 0 ? 'Rp ' . number_format($n, 0, ',', '.') : '-';
 }
 
+/* ---------- ENDPOINT LIVE POLLING (TANPA REFRESH BROWSER) ---------- */
+if (($_GET['ajax'] ?? '') === 'live') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    try {
+        $sum    = agendaSummaryCounts();
+        $recent = agendaListTickets(['status' => 'aktif', 'limit' => 10]);
+        $maxId  = 0;
+        foreach ($recent as $r) {
+            $rid = (int) ($r['id'] ?? 0);
+            if ($rid > $maxId) {
+                $maxId = $rid;
+            }
+        }
+        echo json_encode([
+            'ok'        => true,
+            'router_id' => agendaActiveRouterId(),
+            'latest_id' => $maxId,
+            'summary'   => $sum,
+            'recent'    => $recent,
+            'csrf'      => $csrfToken,
+            'time'      => date('H:i:s'),
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'message' => $e->getMessage()]);
+    }
+    exit;
+}
+
 $flashOk  = '';
 $flashErr = '';
 
@@ -235,8 +265,8 @@ include __DIR__ . '/../../../partials/layout.php';
 <div class="ag-wrap">
     <div class="ag-head">
         <div>
-            <h2>📋 Agenda PSB, Trouble &amp; Deposit Seller</h2>
-            <small>Kelola antrean order pasang baru (PSB), laporan gangguan pelanggan, serta permintaan deposit saldo seller.</small>
+            <h2>📋 Agenda PSB, Trouble &amp; Deposit Seller <span class="badge badge-success align-middle" style="font-size:11px;vertical-align:middle;">🟢 LIVE</span></h2>
+            <small>Kelola antrean order pasang baru (PSB), laporan gangguan pelanggan, serta permintaan deposit saldo seller (update otomatis tanpa refresh).</small>
         </div>
         <div class="d-flex flex-wrap" style="gap:8px;">
             <button type="button" class="btn btn-success btn-sm font-weight-bold" onclick="openAddModal('psb')">🏠 + Tambah PSB</button>
@@ -259,7 +289,7 @@ include __DIR__ . '/../../../partials/layout.php';
     <?php endif; ?>
 
     <!-- KPI SUMMARY -->
-    <div class="ag-kpis">
+    <div class="ag-kpis" id="ag-live-kpis">
         <div class="ag-kpi psb">
             <div class="k-lbl">🏠 Agenda PSB Aktif</div>
             <div class="k-val"><?= $summary['psb_open'] ?></div>
@@ -283,7 +313,7 @@ include __DIR__ . '/../../../partials/layout.php';
     </div>
 
     <!-- TABLE CARD -->
-    <div class="ag-card">
+    <div class="ag-card" id="ag-live-card">
         <div class="ag-bar">
             <div class="ag-tabs">
                 <a class="ag-tab <?= $filterType === '' ? 'active' : '' ?>" href="<?= agEsc(URL_AGENDA . '?status=' . urlencode($filterStatus)) ?>">
@@ -617,6 +647,37 @@ function openEditModal(t) {
     document.getElementById('editPkgWrap').style.display = (t.type === 'psb') ? '' : 'none';
     $('#editAgendaModal').modal('show');
 }
+
+(function () {
+    var lastSig = null;
+    window.addEventListener('doit:agenda-live', function (ev) {
+        var d = ev && ev.detail;
+        if (!d || !d.ok || !d.summary) return;
+        var s = d.summary;
+        var sig = [d.latest_id, s.psb_open, s.trouble_open, s.deposit_open, s.done_total, s.open_total].join('|');
+        if (lastSig === null) {
+            lastSig = sig;
+            return;
+        }
+        if (sig === lastSig) return;
+        lastSig = sig;
+        // Jangan ganggu jika admin sedang membuka modal Tambah/Edit
+        if ($('#addAgendaModal').hasClass('show') || $('#editAgendaModal').hasClass('show')) return;
+
+        fetch(window.location.href, { cache: 'no-store' })
+            .then(function (r) { return r.text(); })
+            .then(function (html) {
+                var doc = new DOMParser().parseFromString(html, 'text/html');
+                var newKpis = doc.getElementById('ag-live-kpis');
+                var newCard = doc.getElementById('ag-live-card');
+                var curKpis = document.getElementById('ag-live-kpis');
+                var curCard = document.getElementById('ag-live-card');
+                if (newKpis && curKpis) curKpis.innerHTML = newKpis.innerHTML;
+                if (newCard && curCard) curCard.innerHTML = newCard.innerHTML;
+            })
+            .catch(function () {});
+    });
+})();
 </script>
 </body>
 </html>

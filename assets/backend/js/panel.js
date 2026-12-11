@@ -134,6 +134,186 @@
             w.setTimeout(runStorageSyncTick, 6000);
             w.setInterval(runStorageSyncTick, 120000);
         }
+
+        // Notifikasi LIVE real-time untuk PSB, Trouble & Deposit (tanpa refresh browser, tiap 5 detik)
+        if (w.DOIT_AGENDA_URL) {
+            var agBadge    = d.getElementById('sidebar-agenda-badge');
+            var agSwReg    = null;
+            var agLastKey  = 'doit_ag_last_id_' + String(w.DOIT_ROUTER_ID || 1);
+            var agLastId   = null;
+            var agFetching = false;
+
+            if ('serviceWorker' in navigator && w.DOIT_SW_URL) {
+                navigator.serviceWorker.register(w.DOIT_SW_URL).then(function (reg) { agSwReg = reg; }).catch(function () {});
+            }
+
+            var playLiveChime = function () {
+                try {
+                    var Ctx = w.AudioContext || w.webkitAudioContext;
+                    if (!Ctx) return;
+                    var ctx = new Ctx();
+                    var now = ctx.currentTime;
+                    [[880, 0, 0.13], [1174.66, 0.12, 0.18], [1396.91, 0.25, 0.22]].forEach(function (n) {
+                        var osc = ctx.createOscillator();
+                        var g   = ctx.createGain();
+                        osc.type = 'sine';
+                        osc.frequency.setValueAtTime(n[0], now + n[1]);
+                        g.gain.setValueAtTime(0.001, now + n[1]);
+                        g.gain.exponentialRampToValueAtTime(0.15, now + n[1] + 0.02);
+                        g.gain.exponentialRampToValueAtTime(0.001, now + n[1] + n[2]);
+                        osc.connect(g);
+                        g.connect(ctx.destination);
+                        osc.start(now + n[1]);
+                        osc.stop(now + n[1] + n[2] + 0.02);
+                    });
+                    w.setTimeout(function () { try { ctx.close(); } catch (e) {} }, 650);
+                } catch (e) {}
+            };
+
+            var agEsc = function (s) {
+                return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+                    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+                });
+            };
+
+            var agRp = function (n) {
+                var num = Number(n) || 0;
+                return num > 0 ? ('Rp ' + Math.round(num).toLocaleString('id-ID')) : '';
+            };
+
+            var pushOsNotif = function (title, body, tag) {
+                if (!('Notification' in w) || Notification.permission !== 'granted') return;
+                var opts = {
+                    body: body,
+                    tag: tag,
+                    renotify: true,
+                    vibrate: [200, 100, 200],
+                    data: { url: w.DOIT_AGENDA_URL }
+                };
+                if (w.DOIT_APP_ICON) {
+                    opts.icon = w.DOIT_APP_ICON;
+                    opts.badge = w.DOIT_APP_ICON;
+                }
+                if (agSwReg && typeof agSwReg.showNotification === 'function') {
+                    agSwReg.showNotification(title, opts).catch(function () {});
+                    return;
+                }
+                try {
+                    var n = new Notification(title, opts);
+                    n.onclick = function () { w.focus(); n.close(); w.location.href = w.DOIT_AGENDA_URL; };
+                } catch (e) {}
+            };
+
+            var showAgendaToast = function (item) {
+                var stack = d.getElementById('doit-live-stack');
+                if (!stack) {
+                    stack = d.createElement('div');
+                    stack.id = 'doit-live-stack';
+                    stack.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9995;display:flex;flex-direction:column;gap:8px;max-width:350px;width:calc(100% - 32px);pointer-events:none;';
+                    d.body.appendChild(stack);
+                }
+                var tp = String(item.type || 'psb').toLowerCase();
+                var meta = tp === 'deposit'
+                    ? { icon: '💰', label: 'DEPOSIT BARU', bg: 'linear-gradient(135deg,#b45309,#d97706)', border: 'rgba(253,224,71,.45)' }
+                    : (tp === 'trouble'
+                        ? { icon: '🛠️', label: 'TROUBLE / GANGGUAN', bg: 'linear-gradient(135deg,#991b1b,#dc2626)', border: 'rgba(252,165,165,.45)' }
+                        : { icon: '🏠', label: 'PSB BARU', bg: 'linear-gradient(135deg,#065f46,#059669)', border: 'rgba(110,231,183,.45)' });
+
+                var detail = tp === 'deposit'
+                    ? (agRp(item.package_amount) + (item.description ? ' · ' + item.description : ''))
+                    : ((item.package_name ? item.package_name + ' ' : '') + (agRp(item.package_amount) ? '(' + agRp(item.package_amount) + ') ' : '') + (item.description || item.address || ''));
+
+                var card = d.createElement('div');
+                card.style.cssText = 'pointer-events:auto;background:' + meta.bg + ';color:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 14px 34px rgba(15,23,42,.38);border:1px solid ' + meta.border + ';font-family:system-ui,-apple-system,sans-serif;';
+
+                var needPerm = ('Notification' in w) && Notification.permission === 'default';
+                card.innerHTML =
+                    '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
+                        '<div style="min-width:0;">' +
+                            '<div style="font-size:11px;font-weight:800;letter-spacing:.4px;opacity:.92;">' + meta.icon + ' ' + meta.label + ' · ' + agEsc(item.ticket_no || '') + '</div>' +
+                            '<div style="font-size:14px;font-weight:800;margin-top:2px;">' + agEsc(item.customer_name || '-') + '</div>' +
+                            (detail ? '<div style="font-size:12px;opacity:.92;margin-top:2px;line-height:1.35;">' + agEsc(detail.slice(0, 110)) + '</div>' : '') +
+                        '</div>' +
+                        '<button type="button" class="doit-ag-x" style="border:0;background:rgba(255,255,255,.18);color:#fff;width:24px;height:24px;border-radius:7px;cursor:pointer;font-weight:800;flex-shrink:0;">×</button>' +
+                    '</div>' +
+                    '<div style="display:flex;gap:6px;margin-top:9px;">' +
+                        '<a href="' + w.DOIT_AGENDA_URL + '?type=' + encodeURIComponent(tp) + '&status=aktif" style="flex:1;text-align:center;background:#fff;color:#0f172a;text-decoration:none;font-size:11.5px;font-weight:800;padding:6px 9px;border-radius:8px;">📋 Buka Agenda</a>' +
+                        (needPerm ? '<button type="button" class="doit-ag-perm" style="border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);color:#fff;font-size:11px;font-weight:700;padding:6px 8px;border-radius:8px;cursor:pointer;">🔔 Aktifkan Notif</button>' : '') +
+                    '</div>';
+
+                stack.appendChild(card);
+                var xBtn = card.querySelector('.doit-ag-x');
+                if (xBtn) xBtn.addEventListener('click', function () { card.remove(); });
+                var pBtn = card.querySelector('.doit-ag-perm');
+                if (pBtn) {
+                    pBtn.addEventListener('click', function () {
+                        Notification.requestPermission().then(function (r) {
+                            if (r === 'granted') pBtn.remove();
+                        }).catch(function () {});
+                    });
+                }
+                w.setTimeout(function () { if (card.parentNode) card.remove(); }, 18000);
+
+                pushOsNotif(
+                    meta.icon + ' ' + meta.label + ' — ' + (item.customer_name || '-'),
+                    (detail || item.ticket_no || 'Tiket baru masuk'),
+                    'doit-agenda-' + String(item.id || Date.now())
+                );
+            };
+
+            var pollAgendaLive = function () {
+                if (agFetching) return;
+                agFetching = true;
+                w.fetch(w.DOIT_AGENDA_URL + '?ajax=live', { cache: 'no-store' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (!res || !res.ok || !res.summary) return;
+
+                        if (agBadge) {
+                            var openCnt = Number(res.summary.open_total || 0);
+                            agBadge.textContent = String(openCnt);
+                            agBadge.style.display = openCnt > 0 ? 'inline-block' : 'none';
+                        }
+
+                        var items  = Array.isArray(res.recent) ? res.recent : [];
+                        var maxId  = Number(res.latest_id || 0);
+                        if (agLastId === null) {
+                            var stored = 0;
+                            try { stored = Number(w.localStorage.getItem(agLastKey) || 0); } catch (e) {}
+                            agLastId = stored > 0 ? stored : maxId;
+                            if (maxId > agLastId) {
+                                // Ada tiket masuk saat tab sempat ditutup
+                                items.filter(function (it) { return Number(it.id || 0) > agLastId; })
+                                    .slice(0, 3)
+                                    .forEach(function (it) { showAgendaToast(it); });
+                                playLiveChime();
+                                agLastId = maxId;
+                            }
+                            try { w.localStorage.setItem(agLastKey, String(agLastId)); } catch (e) {}
+                        } else if (maxId > agLastId) {
+                            var newer = items.filter(function (it) { return Number(it.id || 0) > agLastId; });
+                            agLastId = maxId;
+                            try { w.localStorage.setItem(agLastKey, String(agLastId)); } catch (e) {}
+                            if (newer.length) {
+                                playLiveChime();
+                                newer.slice(0, 3).forEach(function (it) { showAgendaToast(it); });
+                            }
+                        }
+
+                        w.dispatchEvent(new CustomEvent('doit:agenda-live', { detail: res }));
+                    })
+                    .catch(function () {})
+                    .finally(function () { agFetching = false; });
+            };
+
+            w.setTimeout(pollAgendaLive, 1200);
+            w.setInterval(function () {
+                if (d.visibilityState !== 'hidden') pollAgendaLive();
+            }, 5000);
+            d.addEventListener('visibilitychange', function () {
+                if (d.visibilityState === 'visible') pollAgendaLive();
+            });
+        }
     });
 
     w.logOut = function () {

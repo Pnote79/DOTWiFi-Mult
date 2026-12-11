@@ -111,21 +111,21 @@ include __DIR__ . '/../../../partials/layout.php';
     <!-- AGENDA PSB, TROUBLE & DEPOSIT SELLER -->
     <section class="panel" style="margin-bottom: 16px;">
         <div class="panel-head" style="flex-wrap:wrap; gap:10px;">
-            <span>📋 Agenda PSB, Trouble &amp; Deposit Seller</span>
+            <span>📋 Agenda PSB, Trouble &amp; Deposit Seller <span class="badge badge-success ml-1" style="font-size:10px;">🟢 LIVE</span></span>
             <div class="d-flex align-items-center flex-wrap" style="gap:8px;">
                 <a href="<?= htmlspecialchars(URL_AGENDA . '?type=psb&status=aktif') ?>" class="badge badge-success" style="padding:6px 10px;font-size:12px;">
-                    🏠 PSB Aktif: <?= (int) $agendaSummary['psb_open'] ?>
+                    🏠 PSB Aktif: <span id="home-psb-cnt"><?= (int) $agendaSummary['psb_open'] ?></span>
                 </a>
                 <a href="<?= htmlspecialchars(URL_AGENDA . '?type=trouble&status=aktif') ?>" class="badge badge-danger" style="padding:6px 10px;font-size:12px;">
-                    🛠️ Trouble Aktif: <?= (int) $agendaSummary['trouble_open'] ?>
+                    🛠️ Trouble Aktif: <span id="home-trb-cnt"><?= (int) $agendaSummary['trouble_open'] ?></span>
                 </a>
                 <a href="<?= htmlspecialchars(URL_AGENDA . '?type=deposit&status=aktif') ?>" class="badge badge-warning" style="padding:6px 10px;font-size:12px;color:#1f2937;">
-                    💰 Deposit Aktif: <?= (int) ($agendaSummary['deposit_open'] ?? 0) ?>
+                    💰 Deposit Aktif: <span id="home-dep-cnt"><?= (int) ($agendaSummary['deposit_open'] ?? 0) ?></span>
                 </a>
                 <a href="<?= htmlspecialchars(URL_AGENDA) ?>" class="btn-dash" style="text-decoration:none;">Kelola Agenda →</a>
             </div>
         </div>
-        <div class="panel-body" style="padding: 0;">
+        <div class="panel-body" id="home-agenda-body" style="padding: 0;">
             <?php if ($homeAgendaOk !== ''): ?>
                 <div class="alert alert-success py-2 px-3 m-2 mb-0" style="font-size:13px;">✅ <?= htmlspecialchars($homeAgendaOk, ENT_QUOTES, 'UTF-8') ?></div>
             <?php endif; ?>
@@ -346,5 +346,107 @@ window.ADMIN_HOME_CFG = <?= json_encode([
 ], JSON_UNESCAPED_SLASHES) ?>;
 </script>
 <script src="<?= htmlspecialchars(backend_asset('js/admin-home.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
+<script>
+(function () {
+    var AGENDA_URL = <?= json_encode(URL_AGENDA) ?>;
+    var lastSig = null;
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+        });
+    }
+    function rp(n) {
+        return 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+    }
+
+    window.addEventListener('doit:agenda-live', function (ev) {
+        var d = ev && ev.detail;
+        if (!d || !d.ok || !d.summary) return;
+        var s = d.summary;
+        var psbEl = document.getElementById('home-psb-cnt');
+        var trbEl = document.getElementById('home-trb-cnt');
+        var depEl = document.getElementById('home-dep-cnt');
+        if (psbEl) psbEl.textContent = String(s.psb_open || 0);
+        if (trbEl) trbEl.textContent = String(s.trouble_open || 0);
+        if (depEl) depEl.textContent = String(s.deposit_open || 0);
+
+        var items = Array.isArray(d.recent) ? d.recent : [];
+        var sig = [d.latest_id, s.psb_open, s.trouble_open, s.deposit_open, items.map(function (x) { return x.id + ':' + x.status; }).join(',')].join('|');
+        if (lastSig === null) { lastSig = sig; return; }
+        if (sig === lastSig) return;
+        lastSig = sig;
+
+        var body = document.getElementById('home-agenda-body');
+        if (!body) return;
+        if (!items.length) {
+            body.innerHTML = '<div class="text-center muted py-3" style="font-size:13px;">Tidak ada antrean PSB, gangguan, atau permintaan deposit seller yang belum selesai. <a href="' + esc(AGENDA_URL) + '" class="ml-1 font-weight-bold">+ Tambah Agenda</a></div>';
+            return;
+        }
+        var csrf = d.csrf || '';
+        var rows = items.map(function (ag) {
+            var tp = String(ag.type || 'psb');
+            var isPsb = tp === 'psb', isDep = tp === 'deposit';
+            var st = String(ag.status || 'baru');
+            var badge = isDep
+                ? '<span class="badge badge-warning" style="color:#1f2937;">💰 DEPOSIT</span>'
+                : (isPsb ? '<span class="badge badge-success">🏠 PSB</span>' : '<span class="badge badge-danger">🛠️ TROUBLE</span>');
+            var detail = '';
+            if (isDep) {
+                detail += '<strong class="text-primary">' + rp(ag.package_amount) + '</strong> <span class="small muted">(Top Up Saldo)</span>';
+            } else if (isPsb && ag.package_name) {
+                detail += '<strong class="text-success">' + esc(ag.package_name) + '</strong>' + (Number(ag.package_amount) > 0 ? ' <span class="small muted">(' + rp(ag.package_amount) + ')</span>' : '');
+            }
+            if (ag.description) detail += '<div class="small">' + esc(String(ag.description).slice(0, 90)) + '</div>';
+
+            var acts = '';
+            if (isDep) {
+                acts += '<form method="post" action="' + esc(AGENDA_URL) + '" class="d-inline" onsubmit="return confirm(\'ACC Deposit ' + esc(rp(ag.package_amount)) + ' untuk ' + esc(ag.customer_name) + '?\');">'
+                    + '<input type="hidden" name="csrf" value="' + esc(csrf) + '">'
+                    + '<input type="hidden" name="action" value="acc_deposit">'
+                    + '<input type="hidden" name="return_to" value="home">'
+                    + '<input type="hidden" name="id" value="' + Number(ag.id) + '">'
+                    + '<button type="submit" class="btn btn-success btn-sm py-0 px-2 font-weight-bold">✅ ACC</button></form> ';
+                acts += '<form method="post" action="' + esc(AGENDA_URL) + '" class="d-inline" onsubmit="return confirm(\'Tolak deposit ' + esc(ag.ticket_no) + '?\');">'
+                    + '<input type="hidden" name="csrf" value="' + esc(csrf) + '">'
+                    + '<input type="hidden" name="action" value="reject_deposit">'
+                    + '<input type="hidden" name="return_to" value="home">'
+                    + '<input type="hidden" name="id" value="' + Number(ag.id) + '">'
+                    + '<button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">✖ Tolak</button></form>';
+            } else {
+                if (st === 'baru') {
+                    acts += '<form method="post" action="' + esc(AGENDA_URL) + '" class="d-inline">'
+                        + '<input type="hidden" name="csrf" value="' + esc(csrf) + '">'
+                        + '<input type="hidden" name="action" value="set_status">'
+                        + '<input type="hidden" name="return_to" value="home">'
+                        + '<input type="hidden" name="id" value="' + Number(ag.id) + '">'
+                        + '<input type="hidden" name="status" value="proses">'
+                        + '<button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2">▶ Proses</button></form> ';
+                }
+                acts += '<form method="post" action="' + esc(AGENDA_URL) + '" class="d-inline">'
+                    + '<input type="hidden" name="csrf" value="' + esc(csrf) + '">'
+                    + '<input type="hidden" name="action" value="set_status">'
+                    + '<input type="hidden" name="return_to" value="home">'
+                    + '<input type="hidden" name="id" value="' + Number(ag.id) + '">'
+                    + '<input type="hidden" name="status" value="selesai">'
+                    + '<button type="submit" class="btn btn-outline-success btn-sm py-0 px-2">✔ Selesai</button></form>';
+            }
+
+            return '<tr>'
+                + '<td class="pl-3 text-nowrap">' + badge + '<div class="small text-monospace muted">' + esc(ag.ticket_no) + '</div></td>'
+                + '<td><strong>' + esc(ag.customer_name) + '</strong><div class="small muted">' + esc(ag.address || ag.phone || (isDep ? 'Seller Web' : '-')) + '</div></td>'
+                + '<td style="max-width:260px;">' + detail + '</td>'
+                + '<td class="small text-nowrap">' + esc(ag.schedule_date || String(ag.created_at || '').slice(0, 16)) + (ag.technician ? '<div class="muted">👷 ' + esc(ag.technician) + '</div>' : '') + '</td>'
+                + '<td><span class="badge ' + (st === 'proses' ? 'badge-primary' : 'badge-warning') + '">' + esc(st.toUpperCase()) + '</span></td>'
+                + '<td class="text-right pr-3 text-nowrap">' + acts + '</td>'
+                + '</tr>';
+        }).join('');
+
+        body.innerHTML = '<div class="table-responsive"><table class="table table-sm table-hover mb-0" style="font-size:13px;">'
+            + '<thead><tr><th class="pl-3">Jenis / Tiket</th><th>Pelanggan / Seller</th><th>Paket / Nominal / Keluhan</th><th>Jadwal</th><th>Status</th><th class="text-right pr-3">Aksi Cepat</th></tr></thead>'
+            + '<tbody>' + rows + '</tbody></table></div>';
+    });
+})();
+</script>
 </body>
 </html>
