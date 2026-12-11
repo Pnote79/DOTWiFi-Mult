@@ -34,6 +34,17 @@ if (!function_exists('ordersDb')) {
     }
 }
 
+if (!function_exists('mikrotikBackupDb')) {
+    function mikrotikBackupDb(): PDO
+    {
+        static $pdo = null;
+        if ($pdo === null) {
+            $pdo = makeSqlitePdo(__DIR__ . '/../storage/mikrotik.sqlite');
+        }
+        return $pdo;
+    }
+}
+
 if (!function_exists('makeSqlitePdo')) {
     function makeSqlitePdo(string $file): PDO
     {

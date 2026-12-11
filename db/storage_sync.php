@@ -16,6 +16,7 @@ function storageSyncDefaults(): array
         'sync_encrypt'        => '1',
         'sync_enc_key'        => '',
         'sync_mt_on_change'   => '0',
+        'sync_daily_only'     => '1',
         'sync_min_interval'   => '60',
         'sync_cron_key'       => '',
         'sync_owner_uid'      => '0',
@@ -495,6 +496,14 @@ function storageSyncRunIfChanged(string $source = 'server_cron', bool $force = f
 
     try {
         $st          = storageSyncReadStateFile();
+        $today       = date('Y-m-d');
+        $lastSyncDay = (string) ($st['last_sync_date'] ?? '');
+
+        // Backup/upload GitHub dibatasi cukup 1 kali per hari (kecuali klik manual/force)
+        if (!$force && ($cfg['sync_daily_only'] ?? '1') === '1' && $lastSyncDay === $today) {
+            return ['ok' => true, 'changed' => false, 'uploaded' => false, 'reason' => 'already_synced_today'];
+        }
+
         $minInterval = max(15, (int) ($cfg['sync_min_interval'] ?? 60));
         $lastCheckTs = (int) ($st['last_check_ts'] ?? 0);
 
@@ -588,6 +597,7 @@ function storageSyncRunIfChanged(string $source = 'server_cron', bool $force = f
         if ($anyOk) {
             $st['sync_last_hash'] = $payload['hash'];
             $st['last_meta_sig']  = $payload['meta_sig'];
+            $st['last_sync_date'] = date('Y-m-d');
         }
         storageSyncWriteStateFile($st);
 

@@ -709,6 +709,8 @@ function backupRestoreFromFile(string $uploadedPath, string $originalName): arra
         $tables = backupValidateSqliteBinary($bin, $originalName);
         if (in_array('orders', $tables, true) && !in_array('users', $tables, true)) {
             $target = 'order.sqlite';
+        } elseif (in_array('mikrotik_backups', $tables, true) && !in_array('users', $tables, true)) {
+            $target = 'mikrotik.sqlite';
         } elseif (in_array('users', $tables, true) || in_array('app_settings', $tables, true)) {
             $target = 'app.sqlite';
         } else {
@@ -1433,6 +1435,17 @@ function backupExecuteFull(string $source = 'manual', ?array $overrideOpts = nul
     $doEmail = $overrideOpts['email'] ?? (($cfg['backup_email_enabled'] ?? '0') === '1');
     $folder  = $cfg['backup_mt_folder'] ?: 'doitwifi.backups';
 
+    // 1. Tangkap backup konfigurasi MikroTik (.txt) ke storage/mikrotik.sqlite sebelum mengemas arsip
+    $mtTxtRes = ['ok' => false, 'msg' => 'Dilewati'];
+    try {
+        require_once __DIR__ . '/mikrotik_backup.php';
+        mtBackupEnsureSchema();
+        $mtTxtRes = mtBackupCaptureFromRouter($source, $cfg);
+    } catch (Throwable $e) {
+        $mtTxtRes = ['ok' => false, 'msg' => 'Export MikroTik TXT: ' . $e->getMessage()];
+    }
+
+    // 2. Kemas seluruh storage/*.sqlite (app.sqlite, order.sqlite, mikrotik.sqlite)
     $arc = backupCreateArchive('doitwifi-backup', $folder);
     backupPruneLocal((int) ($cfg['backup_retain_local'] ?? 14));
 
@@ -1446,7 +1459,26 @@ function backupExecuteFull(string $source = 'manual', ?array $overrideOpts = nul
         $emRes = backupSendToEmail($arc['path'], $cfg, false);
     }
 
+    // 3. Ikut upload storage/ (termasuk mikrotik.sqlite) ke GitHub Private Repo (1x sehari saat berubah)
+    $ghRes = ['ok' => false, 'uploaded' => false, 'msg' => 'Nonaktif'];
+    try {
+        $syncLib = __DIR__ . '/storage_sync.php';
+        if (is_file($syncLib)) {
+            require_once $syncLib;
+            $sCfg = storageSyncGetConfig($pdo);
+            if (($sCfg['sync_enabled'] ?? '0') === '1' && ($sCfg['sync_gh_repo'] ?? '') !== '') {
+                $ghRes = storageSyncRunIfChanged('daily_' . $source, $source === 'manual');
+            }
+        }
+    } catch (Throwable $e) {
+        $ghRes = ['ok' => false, 'uploaded' => false, 'msg' => $e->getMessage()];
+    }
+
     $nowWib = date('Y-m-d H:i:s');
+    $mtLogMsg = (string) ($mtRes['msg'] ?? '');
+    if (!empty($mtTxtRes['ok'])) {
+        $mtLogMsg = 'TXT→mikrotik.sqlite ✅' . ($mtLogMsg !== '' ? ' · ' . $mtLogMsg : '');
+    }
     $stLog  = $pdo->prepare(
         'INSERT INTO backup_logs
             (trigger_source, filename, size_bytes, local_ok, mikrotik_ok, mikrotik_msg, email_ok, email_msg, created_at)
@@ -1458,9 +1490,9 @@ function backupExecuteFull(string $source = 'manual', ?array $overrideOpts = nul
         ':fn'   => $arc['filename'],
         ':sz'   => $arc['size'],
         ':mok'  => !empty($mtRes['ok']) ? 1 : 0,
-        ':mmsg' => (string) ($mtRes['msg'] ?? ''),
+        ':mmsg' => $mtLogMsg,
         ':eok'  => !empty($emRes['ok']) ? 1 : 0,
-        ':emsg' => (string) ($emRes['msg'] ?? ''),
+        ':emsg' => (string) ($emRes['msg'] ?? '') . (!empty($ghRes['uploaded']) ? ' · GitHub Private ✅' : ''),
         ':cat'  => $nowWib,
     ]);
 
@@ -1484,11 +1516,19 @@ function backupExecuteFull(string $source = 'manual', ?array $overrideOpts = nul
                     $emLine = $doEmail
                         ? ((!empty($emRes['ok']) ? '✅ ' : '❌ ') . htmlspecialchars((string) $emRes['msg'], ENT_QUOTES, 'UTF-8'))
                         : '⏭️ Nonaktif';
-                    $tgMsg = "💾 <b>BACKUP DATABASE — " . htmlspecialchars($brand, ENT_QUOTES, 'UTF-8') . "</b>\n"
+                    $txtLine = !empty($mtTxtRes['ok'])
+                        ? ('✅ ' . htmlspecialchars((string) ($mtTxtRes['filename'] ?? 'mikrotik.txt'), ENT_QUOTES, 'UTF-8'))
+                        : ('⚠️ ' . htmlspecialchars((string) ($mtTxtRes['msg'] ?? '-'), ENT_QUOTES, 'UTF-8'));
+                    $ghLine = !empty($ghRes['uploaded'])
+                        ? '✅ Terunggah terenkripsi'
+                        : (!empty($ghRes['reason']) ? ('ℹ️ ' . htmlspecialchars((string) $ghRes['reason'], ENT_QUOTES, 'UTF-8')) : '⏭️ Nonaktif');
+                    $tgMsg = "💾 <b>BACKUP HARIAN (1×/HARI) — " . htmlspecialchars($brand, ENT_QUOTES, 'UTF-8') . "</b>\n"
                         . "━━━━━━━━━━━━━━━━━━━━\n"
                         . "📦 File: <code>" . htmlspecialchars($arc['filename'], ENT_QUOTES, 'UTF-8') . "</code> (" . backupFormatBytes($arc['size']) . ")\n"
-                        . "🛰️ MikroTik: {$mtLine}\n"
+                        . "📄 MikroTik TXT: {$txtLine}\n"
+                        . "🛰️ MikroTik FTP: {$mtLine}\n"
                         . "📧 Email: {$emLine}\n"
+                        . "🔒 GitHub Private: {$ghLine}\n"
                         . "⚙️ Pemicu: <b>" . htmlspecialchars(strtoupper($source), ENT_QUOTES, 'UTF-8') . "</b>\n"
                         . "🕒 Waktu: <code>{$nowWib} WIB</code>";
                     shopTgSend($tgMsg);
@@ -1499,11 +1539,13 @@ function backupExecuteFull(string $source = 'manual', ?array $overrideOpts = nul
     }
 
     return [
-        'ok'       => true,
-        'archive'  => $arc,
-        'mikrotik' => $mtRes,
-        'email'    => $emRes,
-        'ran_at'   => $nowWib,
+        'ok'           => true,
+        'archive'      => $arc,
+        'mikrotik_txt' => $mtTxtRes,
+        'mikrotik'     => $mtRes,
+        'email'        => $emRes,
+        'github'       => $ghRes,
+        'ran_at'       => $nowWib,
     ];
 }
 

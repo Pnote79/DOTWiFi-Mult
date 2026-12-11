@@ -126,13 +126,6 @@
                     .catch(function () {});
             };
             w.setTimeout(runBackupTick, 2500);
-
-            // Auto-sync privat isi storage/ di server jika terdeteksi perubahan (tiap 2 menit)
-            var runStorageSyncTick = function () {
-                w.fetch(w.DOIT_BACKUP_URL + '?ajax=sync_tick', { cache: 'no-store' }).catch(function () {});
-            };
-            w.setTimeout(runStorageSyncTick, 6000);
-            w.setInterval(runStorageSyncTick, 120000);
         }
 
         // Notifikasi LIVE real-time untuk PSB, Trouble & Deposit (tanpa refresh browser, tiap 5 detik)

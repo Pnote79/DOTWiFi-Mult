@@ -11,6 +11,7 @@ require_once __DIR__ . '/../../../includes/connect.php';
 require_once __DIR__ . '/../../../../db/routers.php';
 require_once __DIR__ . '/../../../../db/backup.php';
 require_once __DIR__ . '/../../../../db/storage_sync.php';
+require_once __DIR__ . '/../../../../db/mikrotik_backup.php';
 
 session_ensure();
 
@@ -63,6 +64,77 @@ if (($_GET['ajax'] ?? '') === 'sync_tick') {
         echo json_encode(['ok' => false, 'changed' => false, 'error' => $e->getMessage()]);
     }
     exit;
+}
+
+if (($_GET['ajax'] ?? '') === 'mt_txt_get') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    try {
+        $row = mtBackupFindById((int) ($_GET['id'] ?? 0));
+        if (!$row) {
+            http_response_code(404);
+            echo json_encode(['ok' => false, 'message' => 'Backup TXT tidak ditemukan.']);
+            exit;
+        }
+        echo json_encode(['ok' => true, 'item' => $row], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'message' => $e->getMessage()]);
+    }
+    exit;
+}
+
+/* ---------- DOWNLOAD FILE STORAGE (.sqlite) SATUAN UNTUK EDIT / RESTORE ---------- */
+if (isset($_GET['download_storage'])) {
+    try {
+        $base = basename(trim((string) $_GET['download_storage']));
+        if (!preg_match('/^[A-Za-z0-9._\-]+\.sqlite$/', $base)) {
+            throw new RuntimeException('Nama file database tidak valid.');
+        }
+        $full = backupStorageDir() . '/' . $base;
+        if (!is_file($full)) {
+            throw new RuntimeException('File database ' . $base . ' tidak ditemukan.');
+        }
+        $bin = backupSnapshotSqliteBinary($full);
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: application/x-sqlite3');
+        header('Content-Disposition: attachment; filename="' . $base . '"');
+        header('Content-Length: ' . (string) strlen($bin));
+        header('Cache-Control: no-store');
+        echo $bin;
+        exit;
+    } catch (Throwable $e) {
+        $_SESSION['backup_flash'] = ['type' => 'danger', 'msg' => $e->getMessage()];
+        header('Location: ' . URL_BACKUP);
+        exit;
+    }
+}
+
+/* ---------- DOWNLOAD BACKUP MIKROTIK (.txt) DARI storage/mikrotik.sqlite ---------- */
+if (isset($_GET['download_mt_txt'])) {
+    try {
+        $row = mtBackupFindById((int) $_GET['download_mt_txt']);
+        if (!$row) {
+            throw new RuntimeException('Backup MikroTik TXT tidak ditemukan.');
+        }
+        $fname = preg_replace('/[^A-Za-z0-9._\-]/', '_', (string) ($row['filename'] ?? 'mikrotik.txt')) ?: 'mikrotik.txt';
+        $txt   = (string) ($row['content'] ?? '');
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: text/plain; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $fname . '"');
+        header('Content-Length: ' . (string) strlen($txt));
+        header('Cache-Control: no-store');
+        echo $txt;
+        exit;
+    } catch (Throwable $e) {
+        $_SESSION['backup_flash'] = ['type' => 'danger', 'msg' => $e->getMessage()];
+        header('Location: ' . URL_BACKUP);
+        exit;
+    }
 }
 
 /* ---------- DOWNLOAD BACKUP LANGSUNG (.zip) ---------- */
@@ -238,6 +310,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'sync_gh_path'      => backupSanitizeFolder((string) ($_POST['sync_gh_path'] ?? 'doitwifi.backups'), 'doitwifi.backups'),
                 'sync_encrypt'      => isset($_POST['sync_encrypt']) ? '1' : '0',
                 'sync_mt_on_change' => isset($_POST['sync_mt_on_change']) ? '1' : '0',
+                'sync_daily_only'   => isset($_POST['sync_daily_only']) ? '1' : '0',
                 'sync_min_interval' => (string) max(15, min(3600, (int) ($_POST['sync_min_interval'] ?? 60))),
                 'sync_owner_uid'    => (string) ((int) ($_SESSION['user_id'] ?? 0)),
                 'sync_owner_user'   => (string) ($_SESSION['username'] ?? ''),
@@ -305,21 +378,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!empty($ex[0]['.id'])) {
                 api('/system/scheduler/set', [
                     '=.id=' . $ex[0]['.id'],
-                    '=interval=00:05:00',
+                    '=start-time=00:05:00',
+                    '=interval=1d',
                     '=on-event=' . $evt,
                     '=disabled=no',
-                    '=comment=DOiTWiFi Auto-Upload Privat storage/ saat berubah',
+                    '=comment=DOiTWiFi Auto-Upload Privat storage/ (1x sehari)',
                 ]);
             } else {
                 api('/system/scheduler/add', [
                     '=name=' . $name,
-                    '=start-time=startup',
-                    '=interval=00:05:00',
+                    '=start-time=00:05:00',
+                    '=interval=1d',
                     '=on-event=' . $evt,
-                    '=comment=DOiTWiFi Auto-Upload Privat storage/ saat berubah',
+                    '=comment=DOiTWiFi Auto-Upload Privat storage/ (1x sehari)',
                 ]);
             }
-            $_SESSION['backup_flash'] = ['type' => 'success', 'msg' => 'Scheduler MikroTik "doitwifi-storage-sync" (cek perubahan tiap 5 menit) berhasil dipasang!'];
+            $_SESSION['backup_flash'] = ['type' => 'success', 'msg' => 'Scheduler MikroTik "doitwifi-storage-sync" (1× sehari pukul 00:05 WIB) berhasil dipasang!'];
+        } elseif ($act === 'mt_txt_capture') {
+            $r = mtBackupCaptureFromRouter('manual', $cfg);
+            $_SESSION['backup_flash'] = ['type' => !empty($r['ok']) ? 'success' : 'danger', 'msg' => (string) ($r['msg'] ?? 'Selesai.')];
+        } elseif ($act === 'mt_txt_upload') {
+            if (empty($_FILES['mt_txt_file']['tmp_name']) || (int) ($_FILES['mt_txt_file']['error'] ?? 1) !== UPLOAD_ERR_OK) {
+                throw new RuntimeException('Pilih file .txt atau .rsc yang valid untuk disimpan ke storage/mikrotik.sqlite.');
+            }
+            $origName = (string) ($_FILES['mt_txt_file']['name'] ?? 'mikrotik.txt');
+            $ext      = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            if (!in_array($ext, ['txt', 'rsc', 'cfg'], true)) {
+                throw new RuntimeException('Format file harus .txt atau .rsc.');
+            }
+            $txt = (string) file_get_contents((string) $_FILES['mt_txt_file']['tmp_name']);
+            if (trim($txt) === '') {
+                throw new RuntimeException('Isi file backup MikroTik kosong.');
+            }
+            $saved = mtBackupSaveRecord([
+                'router_id'   => defined('ROUTER_ID') ? (int) ROUTER_ID : 1,
+                'router_name' => defined('ROUTER_NAME') && ROUTER_NAME !== '' ? (string) ROUTER_NAME : 'MikroTik',
+                'router_host' => defined('ROUTER_HOST') ? (string) ROUTER_HOST : '',
+                'filename'    => $origName,
+                'content'     => $txt,
+                'source'      => 'upload',
+                'notes'       => trim((string) ($_POST['mt_txt_notes'] ?? 'Upload manual')),
+            ]);
+            $_SESSION['backup_flash'] = ['type' => 'success', 'msg' => 'File ' . $saved['filename'] . ' (' . backupFormatBytes((int) $saved['size_bytes']) . ') tersimpan ke storage/mikrotik.sqlite.'];
+        } elseif ($act === 'mt_txt_save') {
+            $id    = (int) ($_POST['mt_txt_id'] ?? 0);
+            $fname = trim((string) ($_POST['mt_txt_filename'] ?? 'mikrotik.txt'));
+            $cnt   = (string) ($_POST['mt_txt_content'] ?? '');
+            $notes = trim((string) ($_POST['mt_txt_notes'] ?? ''));
+            if ($id <= 0 || trim($cnt) === '') {
+                throw new RuntimeException('ID atau isi teks backup tidak boleh kosong.');
+            }
+            mtBackupUpdateContent($id, $fname, $cnt, $notes);
+            $_SESSION['backup_flash'] = ['type' => 'success', 'msg' => 'Perubahan isi ' . $fname . ' berhasil disimpan ke storage/mikrotik.sqlite.'];
+        } elseif ($act === 'mt_txt_delete') {
+            $id = (int) ($_POST['mt_txt_id'] ?? 0);
+            mtBackupDelete($id);
+            $_SESSION['backup_flash'] = ['type' => 'success', 'msg' => 'Entri backup MikroTik TXT #' . $id . ' dihapus dari mikrotik.sqlite.'];
         }
     } catch (Throwable $e) {
         $_SESSION['backup_flash'] = ['type' => 'danger', 'msg' => $e->getMessage()];
@@ -332,6 +446,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $cfg          = backupGetConfig();
 $syncCfg      = storageSyncGetConfig();
 $syncIsOwner  = storageSyncIsUploaderAllowed($syncCfg);
+mtBackupEnsureSchema();
+$mtTxtList    = mtBackupList(20);
 $dbs          = backupListDatabases();
 $localArcs    = backupListLocalArchives();
 $logs         = backupListLogs(12);
@@ -341,7 +457,7 @@ $totalDbBytes = array_sum(array_map(static fn(array $d): int => (int) $d['size']
 $cronUrl      = $scheme . '://' . $hostHdr . $rootUrl . '/cron_backup.php?key=' . rawurlencode($cfg['backup_cron_key']) . '&force=1';
 $cliCronCmd   = '0 0 * * * php ' . str_replace('\\', '/', backupRootDir()) . '/cron_backup.php --force';
 $syncUrl      = $scheme . '://' . $hostHdr . $rootUrl . '/sync_storage.php?key=' . rawurlencode($syncCfg['sync_cron_key']);
-$syncCronCmd  = '*/2 * * * * php ' . str_replace('\\', '/', backupRootDir()) . '/sync_storage.php';
+$syncCronCmd  = '5 0 * * * php ' . str_replace('\\', '/', backupRootDir()) . '/sync_storage.php';
 $syncWatchCmd = 'php ' . str_replace('\\', '/', backupRootDir()) . '/sync_storage.php --watch';
 
 $pageTitle = 'Backup & Restore Database';
@@ -472,8 +588,98 @@ include __DIR__ . '/../../../partials/layout.php';
     </div>
 
     <div class="row">
-        <!-- KOLOM KIRI: RESTORE + ARSIP LOKAL + FILE MIKROTIK -->
+        <!-- KOLOM KIRI: DOWNLOAD FILE STORAGE + MIKROTIK TXT DB + RESTORE + ARSIP LOKAL -->
         <div class="col-lg-6">
+            <div class="bkp-card">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <h6 class="m-0">🗄️ File Database <code>storage/</code> (Download untuk Restore / Edit)</h6>
+                    <small class="text-muted"><?= count($dbs) ?> file</small>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm mb-0" style="font-size:12.5px;">
+                        <thead>
+                            <tr>
+                                <th>File SQLite</th>
+                                <th>Ukuran</th>
+                                <th class="text-right">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($dbs as $dbItem): ?>
+                                <tr>
+                                    <td>
+                                        <b style="font-family:monospace;"><?= bkpEsc($dbItem['name']) ?></b>
+                                        <small class="d-block text-muted"><?= bkpEsc($dbItem['modified']) ?> WIB</small>
+                                    </td>
+                                    <td class="text-nowrap"><?= bkpEsc(backupFormatBytes((int) $dbItem['size'])) ?></td>
+                                    <td class="text-right text-nowrap">
+                                        <a href="<?= bkpEsc(URL_BACKUP . '?download_storage=' . rawurlencode($dbItem['name'])) ?>" class="btn btn-outline-primary btn-sm py-0 px-2 font-weight-bold" title="Download file SQLite untuk edit atau restore">⬇️ Download</a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="bkp-card" style="border-left:4px solid #0ea5e9;">
+                <div class="d-flex flex-wrap align-items-center justify-content-between mb-2" style="gap:8px;">
+                    <div>
+                        <h6 class="m-0">📄 Backup MikroTik (.txt) → <code>storage/mikrotik.sqlite</code></h6>
+                        <small class="text-muted">Otomatis 1× sehari (00:00 WIB) &amp; ikut di-backup ke GitHub Private.</small>
+                    </div>
+                    <form method="post" class="d-inline">
+                        <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                        <input type="hidden" name="action" value="mt_txt_capture">
+                        <button type="submit" class="btn btn-info btn-sm font-weight-bold" style="border-radius:9px;">🛰️ Backup MikroTik (.txt)</button>
+                    </form>
+                </div>
+
+                <form method="post" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center mb-3 p-2" style="gap:6px;background:var(--th-card2,#f8fafc);border:1px dashed var(--th-border,#cbd5e1);border-radius:10px;">
+                    <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                    <input type="hidden" name="action" value="mt_txt_upload">
+                    <input type="file" name="mt_txt_file" accept=".txt,.rsc,.cfg" class="form-control-file form-control-sm" style="flex:1;min-width:160px;font-size:12px;" required>
+                    <button type="submit" class="btn btn-outline-secondary btn-sm py-1 px-2 font-weight-bold">⬆️ Simpan .txt ke DB</button>
+                </form>
+
+                <div class="table-responsive">
+                    <table class="table table-sm mb-0" style="font-size:12.5px;">
+                        <thead>
+                            <tr>
+                                <th>File TXT / Router</th>
+                                <th>Ukuran</th>
+                                <th class="text-right">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if ($mtTxtList === []): ?>
+                                <tr><td colspan="3" class="text-center text-muted py-3">Belum ada backup MikroTik .txt di <code>mikrotik.sqlite</code>. Klik tombol <b>🛰️ Backup MikroTik (.txt)</b> di atas.</td></tr>
+                            <?php else: ?>
+                                <?php foreach ($mtTxtList as $mtb): ?>
+                                    <tr>
+                                        <td>
+                                            <b style="word-break:break-all;"><?= bkpEsc($mtb['filename']) ?></b>
+                                            <small class="d-block text-muted"><?= bkpEsc($mtb['router_name']) ?> · <?= bkpEsc($mtb['created_at']) ?> WIB</small>
+                                        </td>
+                                        <td class="text-nowrap"><?= bkpEsc(backupFormatBytes((int) $mtb['size_bytes'])) ?></td>
+                                        <td class="text-right text-nowrap">
+                                            <a href="<?= bkpEsc(URL_BACKUP . '?download_mt_txt=' . (int) $mtb['id']) ?>" class="btn btn-outline-primary btn-sm py-0 px-2" title="Download .txt">⬇️</a>
+                                            <button type="button" class="btn btn-outline-info btn-sm py-0 px-2" onclick="openMtTxtEditor(<?= (int) $mtb['id'] ?>)" title="Lihat / Edit Teks">✏️</button>
+                                            <form method="post" class="d-inline" onsubmit="return confirm('Hapus backup TXT <?= bkpEsc($mtb['filename']) ?>?');">
+                                                <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                                                <input type="hidden" name="action" value="mt_txt_delete">
+                                                <input type="hidden" name="mt_txt_id" value="<?= (int) $mtb['id'] ?>">
+                                                <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="Hapus">🗑️</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <div class="bkp-card">
                 <h6>⬆️ Restore / Upload Database</h6>
                 <form method="post" enctype="multipart/form-data" class="bkp-drop" onsubmit="return confirm('Yakin ingin me-restore database dari file ini? Snapshot pengaman (pre-restore) akan dibuat otomatis terlebih dahulu.');">
@@ -807,6 +1013,10 @@ include __DIR__ . '/../../../partials/layout.php';
                     </div>
 
                     <div class="custom-control custom-switch mb-1">
+                        <input type="checkbox" class="custom-control-input" id="sw-sync-daily" name="sync_daily_only" value="1" <?= ($syncCfg['sync_daily_only'] ?? '1') === '1' ? 'checked' : '' ?>>
+                        <label class="custom-control-label small font-weight-bold" for="sw-sync-daily">Cukup 1× sehari (ikut jadwal harian 00:00 WIB &amp; hanya jika <code>storage/</code> berubah)</label>
+                    </div>
+                    <div class="custom-control custom-switch mb-1">
                         <input type="checkbox" class="custom-control-input" id="sw-sync-enc" name="sync_encrypt" value="1" <?= $syncCfg['sync_encrypt'] === '1' ? 'checked' : '' ?>>
                         <label class="custom-control-label small" for="sw-sync-enc">Enkripsi isi <code>storage/</code> dengan AES-256-GCM (<code>.dwenc</code> — tidak bisa dibuka orang lain)</label>
                     </div>
@@ -846,22 +1056,19 @@ include __DIR__ . '/../../../partials/layout.php';
             </div>
 
             <div class="col-lg-6 mt-3 mt-lg-0">
-                <div class="small font-weight-bold mb-1">1. Perintah Cron di Server (Linux / Docker / cPanel · cek perubahan tiap 2 menit):</div>
+                <div class="small font-weight-bold mb-1">1. Perintah Cron di Server (1× sehari pukul 00:05 WIB · ikut <code>mikrotik.sqlite</code>):</div>
                 <div class="bkp-code mb-2"><?= bkpEsc($syncCronCmd) ?></div>
 
-                <div class="small font-weight-bold mb-1">2. Perintah Daemon Watcher Real-Time di Server (cek perubahan tiap 30 detik, tanpa .bat):</div>
-                <div class="bkp-code mb-2"><?= bkpEsc($syncWatchCmd) ?></div>
-
-                <div class="small font-weight-bold mb-1">3. URL Pemicu Server Tersembunyi (tanpa kunci = 404 untuk publik, tidak bisa di-download):</div>
+                <div class="small font-weight-bold mb-1">2. URL Pemicu Server Tersembunyi (tanpa kunci = 404 untuk publik, tidak bisa di-download):</div>
                 <div class="bkp-code mb-2"><?= bkpEsc($syncUrl) ?></div>
 
-                <form method="post" class="mt-2" onsubmit="return confirm('Pasang /system/scheduler di MikroTik agar otomatis memicu cek perubahan storage/ di server tiap 5 menit?');">
+                <form method="post" class="mt-2" onsubmit="return confirm('Pasang /system/scheduler di MikroTik agar otomatis memicu backup GitHub Private 1× sehari pukul 00:05 WIB?');">
                     <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
                     <input type="hidden" name="action" value="sync_install_mt_scheduler">
-                    <button type="submit" class="btn btn-outline-dark btn-sm font-weight-bold" style="border-radius:9px;">⏰ Pasang Scheduler Sync (Tiap 5 Menit) di MikroTik</button>
+                    <button type="submit" class="btn btn-outline-dark btn-sm font-weight-bold" style="border-radius:9px;">⏰ Pasang Scheduler GitHub Sync (1× Sehari 00:05) di MikroTik</button>
                 </form>
                 <small class="text-muted d-block mt-2">
-                    🔒 Folder <code>storage/</code> sudah dikunci dari akses publik (403/404 via <code>.htaccess</code> &amp; <code>index.php</code>). Saat panel terbuka, server juga otomatis memeriksa perubahan <code>storage/</code> di latar belakang setiap 2 menit.
+                    🔒 Folder <code>storage/</code> sudah dikunci dari akses publik (403/404 via <code>.htaccess</code> &amp; <code>index.php</code>). Seluruh database (<code>app.sqlite</code>, <code>order.sqlite</code>, <code>mikrotik.sqlite</code>) otomatis ikut ter-backup 1× sehari.
                 </small>
             </div>
         </div>
@@ -914,6 +1121,56 @@ include __DIR__ . '/../../../partials/layout.php';
     </div>
 </div>
 
+<!-- MODAL EDITOR BACKUP MIKROTIK (.txt) -->
+<div class="modal fade" id="mtTxtModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+        <form method="post" class="modal-content">
+            <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+            <input type="hidden" name="action" value="mt_txt_save">
+            <input type="hidden" name="mt_txt_id" id="mtTxtId" value="0">
+            <div class="modal-header py-2">
+                <h6 class="modal-title font-weight-bold">📄 Lihat / Edit Backup MikroTik (.txt)</h6>
+                <button type="button" class="close" data-dismiss="modal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <div class="form-group col-md-7">
+                        <label class="small font-weight-bold">Nama File</label>
+                        <input type="text" name="mt_txt_filename" id="mtTxtFilename" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="form-group col-md-5">
+                        <label class="small font-weight-bold">Catatan</label>
+                        <input type="text" name="mt_txt_notes" id="mtTxtNotes" class="form-control form-control-sm">
+                    </div>
+                </div>
+                <div class="form-group mb-0">
+                    <label class="small font-weight-bold">Isi Script / Konfigurasi MikroTik (.txt)</label>
+                    <textarea name="mt_txt_content" id="mtTxtContent" rows="15" class="form-control form-control-sm" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;" required></textarea>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-light btn-sm" data-dismiss="modal">Tutup</button>
+                <button type="submit" class="btn btn-primary btn-sm font-weight-bold">💾 Simpan ke mikrotik.sqlite</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 </div><!-- /#main-content -->
+<script>
+function openMtTxtEditor(id) {
+    fetch(<?= json_encode(URL_BACKUP) ?> + '?ajax=mt_txt_get&id=' + encodeURIComponent(id), { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            if (!d || !d.ok || !d.item) { alert((d && d.message) || 'Gagal memuat file.'); return; }
+            document.getElementById('mtTxtId').value = d.item.id || 0;
+            document.getElementById('mtTxtFilename').value = d.item.filename || 'mikrotik.txt';
+            document.getElementById('mtTxtNotes').value = d.item.notes || '';
+            document.getElementById('mtTxtContent').value = d.item.content || '';
+            $('#mtTxtModal').modal('show');
+        })
+        .catch(function () { alert('Gagal memuat data backup TXT.'); });
+}
+</script>
 </body>
 </html>
