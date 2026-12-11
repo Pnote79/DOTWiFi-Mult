@@ -107,6 +107,8 @@ function settlePaid(
                 $generatedVoucher = settleInvoice($order);
             } elseif ($kind === 'buy') {
                 $generatedVoucher = settleBuy($order);
+            } elseif ($kind === 'topup') {
+                $generatedVoucher = settleSellerTopup($order, $paidAmount);
             } else {
                 throw new RuntimeException(
                     'Jenis order tidak dikenal: ' . $kind
@@ -245,9 +247,6 @@ function settleInvoice(array $order): string
     return $voucher;
 }
 
-/**
- * Settlement order pembelian paket baru.
- */
 function settleBuy(array $order): string
 {
     $jenis = strtolower((string) ($order['jenis'] ?? 'hotspot'));
@@ -452,4 +451,100 @@ function paketDurationSeconds(array $paket): int
 function allocateClientIp(): string
 {
     return '';
+}
+
+function settleSellerTopup(array $order, int $paidAmount): string
+{
+    $orderId  = trim((string) ($order['order_id'] ?? ''));
+    $clientId = (int) preg_replace('/\D+/', '', (string) ($order['client_id'] ?? ''));
+    $uname    = trim((string) ($order['client_name'] ?? ''));
+    $baseAmt  = (int) preg_replace('/\D+/', '', (string) ($order['price'] ?? ''));
+    $credit   = $baseAmt >= 1000 ? $baseAmt : ($paidAmount > 0 ? $paidAmount : (int) ($order['total'] ?? 0));
+
+    if ($credit < 1000) {
+        throw new RuntimeException('Nominal top up seller tidak valid.');
+    }
+
+    if (function_exists('db')) {
+        $appPdo = db();
+    } else {
+        $dbPath = __DIR__ . '/../storage/app.sqlite';
+        $appPdo = new PDO('sqlite:' . $dbPath);
+        $appPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $appPdo->exec('PRAGMA busy_timeout = 5000');
+        $appPdo->exec('PRAGMA journal_mode = WAL');
+    }
+
+    $appPdo->exec("
+        CREATE TABLE IF NOT EXISTS topup_logs (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id       INTEGER NOT NULL,
+            seller_name   TEXT NOT NULL DEFAULT '',
+            amount        INTEGER NOT NULL DEFAULT 0,
+            balance_after INTEGER NOT NULL DEFAULT 0,
+            message       TEXT NOT NULL DEFAULT '',
+            is_read       INTEGER NOT NULL DEFAULT 0,
+            created_at    DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+        )
+    ");
+
+    $appPdo->exec('BEGIN IMMEDIATE');
+    try {
+        $user = null;
+        if ($clientId > 0) {
+            $st = $appPdo->prepare('SELECT id, username, balance FROM users WHERE id = :id LIMIT 1');
+            $st->execute([':id' => $clientId]);
+            $user = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+        }
+        if ($user === null && $uname !== '') {
+            $st = $appPdo->prepare('SELECT id, username, balance FROM users WHERE LOWER(username) = LOWER(:u) LIMIT 1');
+            $st->execute([':u' => $uname]);
+            $user = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+        }
+        if ($user === null) {
+            throw new RuntimeException('Akun seller tidak ditemukan untuk top up: ' . ($uname ?: (string) $clientId));
+        }
+
+        $uid        = (int) $user['id'];
+        $sellerName = (string) $user['username'];
+
+        // Cegah kredit ganda bila order_id sudah pernah dicatat di topup_logs
+        if ($orderId !== '') {
+            $stDup = $appPdo->prepare('SELECT id FROM topup_logs WHERE user_id = :uid AND message LIKE :tag LIMIT 1');
+            $stDup->execute([':uid' => $uid, ':tag' => '%' . $orderId . '%']);
+            if ($stDup->fetchColumn()) {
+                $appPdo->exec('COMMIT');
+                return 'SALDO+' . number_format($credit, 0, ',', '.');
+            }
+        }
+
+        $newBal = (int) $user['balance'] + $credit;
+        $appPdo->prepare('UPDATE users SET balance = :b WHERE id = :id')
+            ->execute([':b' => $newBal, ':id' => $uid]);
+
+        $msg = sprintf(
+            'Top Up QRIS Otomatis (%s · Bayar Rp %s)',
+            $orderId !== '' ? $orderId : 'QRIS',
+            number_format($paidAmount > 0 ? $paidAmount : (int) ($order['total'] ?? $credit), 0, ',', '.')
+        );
+        $appPdo->prepare(
+            'INSERT INTO topup_logs (user_id, seller_name, amount, balance_after, message, is_read, created_at)
+             VALUES (:uid, :sname, :amt, :baft, :msg, 0, :cat)'
+        )->execute([
+            ':uid'   => $uid,
+            ':sname' => $sellerName,
+            ':amt'   => $credit,
+            ':baft'  => $newBal,
+            ':msg'   => $msg,
+            ':cat'   => date('Y-m-d H:i:s'),
+        ]);
+
+        $appPdo->exec('COMMIT');
+        return 'SALDO+' . number_format($credit, 0, ',', '.');
+    } catch (Throwable $e) {
+        if ($appPdo->inTransaction()) {
+            $appPdo->exec('ROLLBACK');
+        }
+        throw $e;
+    }
 }

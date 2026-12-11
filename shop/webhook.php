@@ -185,7 +185,7 @@ if ($order === null) {
         if (
             is_string($value) &&
             preg_match(
-                '/\b(?:KWH|BUY)-[A-Za-z0-9_-]+\b/',
+                '/\b(?:KWH|BUY|TOP)-[A-Za-z0-9_-]+\b/',
                 $value,
                 $matches
             ) === 1

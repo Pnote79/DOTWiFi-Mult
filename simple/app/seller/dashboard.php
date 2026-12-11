@@ -36,35 +36,38 @@ if (!in_array($initialTab, ['generate', 'billing', 'vouchers', 'stats', 'profile
     $initialTab = 'generate';
 }
 
+$sellerMedia = ['favicon' => '', 'logo' => ''];
+$sellerRoot  = defined('ROOT_URL') ? rtrim((string) ROOT_URL, '/') : '';
+try {
+    require_once dirname(__DIR__, 3) . '/db/media.php';
+    $sellerMedia = mediaPublicConfig($sellerRoot);
+} catch (Throwable) {
+    $sellerMedia = ['favicon' => '', 'logo' => ''];
+}
+
 $bootPayload = [
-    'csrf'       => $csrf,
-    'username'   => $username,
-    'role'       => $role,
-    'phone'      => $phone,
-    'balance'    => $balance,
+    'csrf'        => $csrf,
+    'username'    => $username,
+    'role'        => $role,
+    'phone'       => $phone,
+    'balance'     => $balance,
     'brand'       => $brandName,
     'brand_dn'    => $brandParts['dn'],
     'brand_ns'    => $brandParts['ns'],
     'dns'         => $dnsName,
     'voucher_tpl' => sellerVoucherTemplateConfig(),
-    'api_url'    => URL_SELLER_API,
-    'logout_url' => URL_LOGOUT,
-    'packages'   => $packages,
-    'stats'      => $stats,
-    'vouchers'   => $vouchers,
-    'topups'     => $topups,
-    'billings'   => $billings,
-    'unread'     => $unread,
-    'initialTab' => $initialTab,
+    'api_url'     => URL_SELLER_API,
+    'logout_url'  => URL_LOGOUT,
+    'sw_url'      => $sellerRoot . '/sw-notif.js',
+    'app_icon'    => (string) ($sellerMedia['favicon'] ?: $sellerMedia['logo'] ?: ''),
+    'packages'    => $packages,
+    'stats'       => $stats,
+    'vouchers'    => $vouchers,
+    'topups'      => $topups,
+    'billings'    => $billings,
+    'unread'      => $unread,
+    'initialTab'  => $initialTab,
 ];
-$sellerMedia = ['favicon' => '', 'logo' => ''];
-try {
-    require_once dirname(__DIR__, 3) . '/db/media.php';
-    $sellerRoot  = defined('ROOT_URL') ? rtrim((string) ROOT_URL, '/') : '';
-    $sellerMedia = mediaPublicConfig($sellerRoot);
-} catch (Throwable) {
-    $sellerMedia = ['favicon' => '', 'logo' => ''];
-}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -123,11 +126,22 @@ try {
             <span class="bal-user-pill">👤 <?= sellerEsc($username) ?></span>
         </div>
         <div class="bal-actions">
-            <button type="button" class="bal-btn white" onclick="openTopUpModal()">➕ Top Up</button>
+            <button type="button" class="bal-btn white" onclick="openTopUpModal()">⚡ Top Up QRIS</button>
             <button type="button" class="bal-btn glass" onclick="openDepositModal()">📥 Request Deposit</button>
             <button type="button" class="bal-btn glass" onclick="syncState(true)">🔄 Refresh</button>
         </div>
     </section>
+
+    <div class="notif-perm-bar" id="notif-perm-bar" hidden>
+        <div class="notif-perm-txt">
+            <strong>🔔 Notifikasi Windows &amp; Android</strong>
+            <span>Aktifkan agar saldo masuk &amp; notifikasi baru langsung tampil di layar perangkat Anda.</span>
+        </div>
+        <div class="notif-perm-act">
+            <button type="button" class="btn-notif-enable" onclick="enableDeviceNotifications()">Aktifkan</button>
+            <button type="button" class="btn-notif-dismiss" onclick="dismissNotifBanner()" aria-label="Tutup">&times;</button>
+        </div>
+    </div>
 
     <!-- ==================== DESKTOP & MOBILE TABS ==================== -->
     <nav class="nav-tabs-bar" role="tablist">
@@ -460,32 +474,93 @@ try {
     </div>
 </div>
 
-<!-- ==================== MODAL 2: TOP UP SALDO ==================== -->
+<!-- ==================== MODAL 2: TOP UP SALDO (QRIS OTOMATIS + MANUAL WA) ==================== -->
 <div class="modal-overlay" id="topup-modal" role="dialog" aria-modal="true">
     <div class="modal-box">
-        <button type="button" class="modal-close" onclick="closeModal('topup-modal')">&times;</button>
-        <h2 style="margin:0 34px 6px 0;font-size:19px;">➕ Top Up Saldo Seller</h2>
-        <p style="margin:0 0 14px;font-size:13px;color:var(--muted);">Transfer ke rekening berikut lalu konfirmasi ke WhatsApp Admin.</p>
+        <button type="button" class="modal-close" onclick="closeTopUpModal()">&times;</button>
+        <h2 style="margin:0 34px 6px 0;font-size:19px;">⚡ Top Up Saldo Seller</h2>
+        <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted);">Pilih <b>QRIS Otomatis</b> agar saldo masuk instan, atau transfer manual via WhatsApp.</p>
 
-        <div class="field">
-            <label for="tu-amount">Nominal Top Up</label>
-            <select id="tu-amount">
-                <option value="20000">Rp 20.000</option>
-                <option value="50000" selected>Rp 50.000</option>
-                <option value="100000">Rp 100.000</option>
-                <option value="200000">Rp 200.000</option>
-                <option value="500000">Rp 500.000</option>
-            </select>
+        <div class="tu-mode-tabs" role="tablist">
+            <button type="button" class="tu-mode-btn active" data-tu-mode="qris" onclick="switchTopUpMode('qris')">⚡ QRIS Otomatis</button>
+            <button type="button" class="tu-mode-btn" data-tu-mode="manual" onclick="switchTopUpMode('manual')">🏦 Transfer Manual</button>
         </div>
-        <div class="field">
-            <label for="tu-method">Rekening Tujuan</label>
-            <select id="tu-method">
-                <option value="DANA (0813-2896-9125 a.n. SURATNA)">DANA — 0813-2896-9125 (a.n. SURATNA)</option>
-                <option value="BRI (7061 01019771530 a.n. SURATNA)">BRI — 7061 01019771530 (a.n. SURATNA)</option>
-                <option value="GoPay (0813-2896-9125 a.n. SURATNA)">GoPay — 0813-2896-9125 (a.n. SURATNA)</option>
-            </select>
+
+        <div id="tu-pane-qris">
+            <div id="tu-qris-form">
+                <div class="tu-chip-grid">
+                    <button type="button" class="tu-chip" data-amt="20000" onclick="pickTopUpAmount(20000)">Rp 20rb</button>
+                    <button type="button" class="tu-chip active" data-amt="50000" onclick="pickTopUpAmount(50000)">Rp 50rb</button>
+                    <button type="button" class="tu-chip" data-amt="100000" onclick="pickTopUpAmount(100000)">Rp 100rb</button>
+                    <button type="button" class="tu-chip" data-amt="200000" onclick="pickTopUpAmount(200000)">Rp 200rb</button>
+                    <button type="button" class="tu-chip" data-amt="500000" onclick="pickTopUpAmount(500000)">Rp 500rb</button>
+                </div>
+                <div class="field" style="margin-top:12px;">
+                    <label for="tu-qris-amount">Nominal Top Up (min. Rp 10.000)</label>
+                    <input type="number" id="tu-qris-amount" value="50000" min="10000" max="10000000" step="1000" inputmode="numeric" placeholder="50000">
+                </div>
+                <div class="saldo-warn" id="tu-qris-err" style="margin:0 0 12px;"></div>
+                <button type="button" class="btn-primary-big" id="btn-create-qris" onclick="createTopUpQris()">⚡ Buat QRIS Pembayaran</button>
+            </div>
+
+            <div id="tu-qris-stage" hidden>
+                <div class="tu-qris-box">
+                    <div class="tu-qris-head">
+                        <span id="tu-qris-merchant" style="font-weight:800;">QRIS</span>
+                        <span class="tu-timer-pill" id="tu-qris-timer">⏳ 15:00</span>
+                    </div>
+                    <div class="tu-qris-img-wrap">
+                        <img id="tu-qris-img" src="" alt="QRIS Top Up Saldo">
+                    </div>
+                    <div class="tu-qris-amount-box">
+                        <div class="tu-amt-lbl">Bayar Tepat (Termasuk Kode Unik)</div>
+                        <div class="tu-amt-val" id="tu-qris-total">Rp 0</div>
+                        <button type="button" class="btn-copy" style="margin-top:6px;" onclick="copyTopUpUniqueAmount()">📋 Salin Nominal Unik</button>
+                    </div>
+                    <div class="tu-qris-meta">
+                        <div><span>Saldo Masuk</span><strong id="tu-qris-base">Rp 0</strong></div>
+                        <div><span>Order ID</span><strong id="tu-qris-oid" style="font-family:var(--font-mono);font-size:11.5px;">-</strong></div>
+                    </div>
+                    <div class="tu-status-pill" id="tu-qris-status">🔄 Menunggu pembayaran otomatis...</div>
+                    <div class="tu-qris-actions">
+                        <button type="button" class="btn-secondary" id="btn-check-qris" onclick="checkTopUpQrisStatus(true)">🔄 Cek Status</button>
+                        <a class="btn-copy" id="btn-dl-qris" href="#" download="qris-topup.png" target="_blank" rel="noopener">⬇️ Simpan QRIS</a>
+                        <button type="button" class="btn-copy" onclick="resetTopUpQris()">← Ganti Nominal</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="tu-qris-done" hidden>
+                <div class="tu-qris-done">
+                    <div style="font-size:40px;line-height:1;">✅</div>
+                    <h3>Top Up QRIS Berhasil!</h3>
+                    <p id="tu-qris-done-msg">Saldo otomatis ditambahkan ke akun Anda.</p>
+                    <button type="button" class="btn-primary-big" onclick="closeTopUpModal()">Selesai</button>
+                </div>
+            </div>
         </div>
-        <button type="button" class="btn-primary-big" onclick="sendTopUpWA()">💬 Konfirmasi Transfer via WhatsApp</button>
+
+        <div id="tu-pane-manual" hidden>
+            <div class="field">
+                <label for="tu-amount">Nominal Top Up</label>
+                <select id="tu-amount">
+                    <option value="20000">Rp 20.000</option>
+                    <option value="50000" selected>Rp 50.000</option>
+                    <option value="100000">Rp 100.000</option>
+                    <option value="200000">Rp 200.000</option>
+                    <option value="500000">Rp 500.000</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="tu-method">Rekening Tujuan</label>
+                <select id="tu-method">
+                    <option value="DANA (0813-2896-9125 a.n. SURATNA)">DANA — 0813-2896-9125 (a.n. SURATNA)</option>
+                    <option value="BRI (7061 01019771530 a.n. SURATNA)">BRI — 7061 01019771530 (a.n. SURATNA)</option>
+                    <option value="GoPay (0813-2896-9125 a.n. SURATNA)">GoPay — 0813-2896-9125 (a.n. SURATNA)</option>
+                </select>
+            </div>
+            <button type="button" class="btn-primary-big" onclick="sendTopUpWA()">💬 Konfirmasi Transfer via WhatsApp</button>
+        </div>
     </div>
 </div>
 
@@ -525,6 +600,13 @@ try {
     <div class="modal-box">
         <button type="button" class="modal-close" onclick="closeModal('notif-modal')">&times;</button>
         <h2 style="margin:0 34px 6px 0;font-size:19px;">🔔 Notifikasi Saldo Masuk</h2>
+        <div class="notif-ctrl-bar" id="notif-ctrl-bar">
+            <span id="notif-perm-status">Notif Windows/Android: mengecek...</span>
+            <div style="display:flex;gap:6px;">
+                <button type="button" class="btn-copy" id="btn-notif-action" onclick="enableDeviceNotifications()">🔔 Aktifkan</button>
+                <button type="button" class="btn-copy" id="btn-notif-test" onclick="testDeviceNotification()" hidden>🧪 Tes Notif</button>
+            </div>
+        </div>
         <div id="notif-list" style="margin-top:12px;display:grid;gap:10px;"></div>
     </div>
 </div>

@@ -330,7 +330,22 @@ function shopNotifyOrderNew(array $order): array
         $gateway  = strtoupper(trim((string) ($order['gateway'] ?? 'QRIS')));
         $waktu    = date('Y-m-d H:i:s');
 
-        if ($kind === 'invoice') {
+        if ($kind === 'topup') {
+            $baseAmt = (int) preg_replace('/\D+/', '', (string) ($order['price'] ?? ''));
+            $title   = '💳 <b>TOP UP SALDO SELLER (QRIS) — ' . shopTgEsc($brand) . '</b>';
+            $lines   = [
+                $title,
+                '━━━━━━━━━━━━━━━━━━━━',
+                '🆔 Order: <code>' . shopTgEsc($orderId) . '</code>',
+                '👤 Seller: <b>' . shopTgEsc($name) . '</b>',
+                ($wa !== '' ? '📱 WhatsApp: <code>' . shopTgEsc($wa) . '</code>' : ''),
+                ($baseAmt > 0 ? '💵 Saldo Masuk: <b>Rp ' . number_format($baseAmt, 0, ',', '.') . '</b>' : ''),
+                '💰 Nominal QRIS: <b>Rp ' . number_format($total, 0, ',', '.') . '</b>',
+                '💳 Gateway: <b>' . shopTgEsc($gateway) . '</b>',
+                '⏳ Status: <b>Menunggu Pembayaran</b>',
+                '🕒 Waktu: <code>' . $waktu . '</code>',
+            ];
+        } elseif ($kind === 'invoice') {
             $title = '🧾 <b>BAYAR TAGIHAN BARU — ' . shopTgEsc($brand) . '</b>';
             $lines = [
                 $title,
@@ -396,7 +411,27 @@ function shopNotifyOrderPaid(array $order, string $voucher, int $paidAmount, str
         $gateway  = strtoupper(trim((string) ($order['gateway'] ?? 'QRIS')));
         $waktu    = date('Y-m-d H:i:s');
 
-        if ($kind === 'invoice') {
+        if ($kind === 'topup') {
+            $baseAmt = (int) preg_replace('/\D+/', '', (string) ($order['price'] ?? ''));
+            $credit  = $baseAmt >= 1000 ? $baseAmt : $amount;
+            $title   = '✅ <b>TOP UP SALDO SELLER LUNAS — ' . shopTgEsc($brand) . '</b>';
+            $lines   = [
+                $title,
+                '━━━━━━━━━━━━━━━━━━━━',
+                '🆔 Order: <code>' . shopTgEsc($orderId) . '</code>',
+                '👤 Seller: <b>' . shopTgEsc($name) . '</b>',
+                ($wa !== '' ? '📱 WhatsApp: <code>' . shopTgEsc($wa) . '</code>' : ''),
+                '💰 Dibayar QRIS: <b>Rp ' . number_format($amount, 0, ',', '.') . '</b>',
+                '💵 Saldo Ditambahkan: <b>+Rp ' . number_format($credit, 0, ',', '.') . '</b>',
+                '⚡ Verifikasi: <b>' . shopTgEsc($source) . '</b> (' . shopTgEsc($gateway) . ')',
+                '🕒 Waktu: <code>' . $waktu . '</code>',
+            ];
+            $waText = "*{$brand} — Top Up Saldo Berhasil*\n"
+                . "Seller: {$name}\n"
+                . 'Saldo Masuk: +Rp ' . number_format($credit, 0, ',', '.') . "\n"
+                . 'Order ID: ' . $orderId . "\n"
+                . 'Saldo sudah otomatis masuk ke akun Anda.';
+        } elseif ($kind === 'invoice') {
             $title = '✅ <b>TAGIHAN LUNAS — ' . shopTgEsc($brand) . '</b>';
             $lines = [
                 $title,

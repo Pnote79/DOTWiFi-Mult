@@ -152,48 +152,61 @@ try {
         }
 
         if ($action === 'mark_paid') {
-            $sets = ["status = 'paid'"];
-            if (isset($cols['paid_at'])) {
-                $sets[] = "paid_at = datetime('now', '+7 hours')";
-            }
-            if (isset($cols['paid_amount'])) {
-                $sets[] = 'paid_amount = CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END';
-            }
-            if (isset($cols['settle_source'])) {
-                $sets[] = "settle_source = 'admin_manual'";
-            }
-            if (isset($cols['updated_at'])) {
-                $sets[] = "updated_at = datetime('now', '+7 hours')";
-            }
+            $stChk = $pdo->prepare("SELECT * FROM orders WHERE order_id = :id AND router_id = :rid AND LOWER(status) = 'pending' LIMIT 1");
+            $stChk->execute([':id' => $orderId, ':rid' => $activeRouterId]);
+            $pendingRow = $stChk->fetch(PDO::FETCH_ASSOC) ?: null;
 
-            $st = $pdo->prepare(
-                'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND router_id = :rid AND LOWER(status) = 'pending'"
-            );
-            $st->execute([':id' => $orderId, ':rid' => $activeRouterId]);
-            if ($st->rowCount() > 0) {
-                // Hapus otomatis notifikasi Telegram pending jika ada
-                $tgFile = dirname(__DIR__, 4) . '/shop/telegram.php';
-                if (is_file($tgFile) && isset($cols['tg_pending_msgs'])) {
-                    try {
-                        require_once $tgFile;
-                        $stMsg = $pdo->prepare('SELECT tg_pending_msgs FROM orders WHERE order_id = :id LIMIT 1');
-                        $stMsg->execute([':id' => $orderId]);
-                        $rawTg = trim((string) ($stMsg->fetchColumn() ?: ''));
-                        if ($rawTg !== '') {
-                            shopTgDeletePendingOrderMessages([
-                                'order_id'        => $orderId,
-                                'tg_pending_msgs' => $rawTg,
-                            ]);
-                            $pdo->prepare("UPDATE orders SET tg_pending_msgs = '' WHERE order_id = :id")
-                                ->execute([':id' => $orderId]);
-                        }
-                    } catch (Throwable $e) {
-                        error_log('[admin/order] delete pending tg msg error: ' . $e->getMessage());
-                    }
+            if ($pendingRow !== null && strtolower((string) ($pendingRow['kind'] ?? '')) === 'topup') {
+                require_once dirname(__DIR__, 4) . '/shop/settle.php';
+                $resSettle = settlePaid($pendingRow, (int) ($pendingRow['total'] ?? 0), 'admin_manual');
+                if (!empty($resSettle['ok'])) {
+                    $message = "Top Up Seller {$orderId} berhasil ditandai PAID & saldo seller otomatis ditambahkan.";
+                } else {
+                    throw new RuntimeException((string) ($resSettle['error'] ?? $resSettle['message'] ?? 'Gagal memproses top up seller.'));
                 }
-                $message = "Order {$orderId} berhasil ditandai PAID.";
             } else {
-                $message = "Order {$orderId} tidak ditemukan atau bukan berstatus pending.";
+                $sets = ["status = 'paid'"];
+                if (isset($cols['paid_at'])) {
+                    $sets[] = "paid_at = datetime('now', '+7 hours')";
+                }
+                if (isset($cols['paid_amount'])) {
+                    $sets[] = 'paid_amount = CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END';
+                }
+                if (isset($cols['settle_source'])) {
+                    $sets[] = "settle_source = 'admin_manual'";
+                }
+                if (isset($cols['updated_at'])) {
+                    $sets[] = "updated_at = datetime('now', '+7 hours')";
+                }
+
+                $st = $pdo->prepare(
+                    'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND router_id = :rid AND LOWER(status) = 'pending'"
+                );
+                $st->execute([':id' => $orderId, ':rid' => $activeRouterId]);
+                if ($st->rowCount() > 0) {
+                    $tgFile = dirname(__DIR__, 4) . '/shop/telegram.php';
+                    if (is_file($tgFile) && isset($cols['tg_pending_msgs'])) {
+                        try {
+                            require_once $tgFile;
+                            $stMsg = $pdo->prepare('SELECT tg_pending_msgs FROM orders WHERE order_id = :id LIMIT 1');
+                            $stMsg->execute([':id' => $orderId]);
+                            $rawTg = trim((string) ($stMsg->fetchColumn() ?: ''));
+                            if ($rawTg !== '') {
+                                shopTgDeletePendingOrderMessages([
+                                    'order_id'        => $orderId,
+                                    'tg_pending_msgs' => $rawTg,
+                                ]);
+                                $pdo->prepare("UPDATE orders SET tg_pending_msgs = '' WHERE order_id = :id")
+                                    ->execute([':id' => $orderId]);
+                            }
+                        } catch (Throwable $e) {
+                            error_log('[admin/order] delete pending tg msg error: ' . $e->getMessage());
+                        }
+                    }
+                    $message = "Order {$orderId} berhasil ditandai PAID.";
+                } else {
+                    $message = "Order {$orderId} tidak ditemukan atau bukan berstatus pending.";
+                }
             }
         } elseif ($action === 'mark_expired') {
             $sets = ["status = 'expired'"];

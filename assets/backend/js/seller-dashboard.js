@@ -1199,6 +1199,200 @@
         });
     }
 
+    /* ---------- NOTIFIKASI WINDOWS & ANDROID (SERVICE WORKER + WEB AUDIO) ---------- */
+    let swRegistration = null;
+    const NOTIF_LAST_KEY = `seller_last_topup_id_${BOOT.username || 'u'}`;
+    const NOTIF_DISMISS_KEY = 'seller_notif_dismissed';
+
+    function getStoredLastTopupId() {
+        const raw = Number(localStorage.getItem(NOTIF_LAST_KEY) || 0);
+        if (raw > 0) return raw;
+        // Inisialisasi dari topup terbaca agar tidak spam riwayat lama saat pertama kali buka
+        const maxRead = (state.topups || [])
+            .filter(t => Number(t.is_read) === 1)
+            .reduce((m, t) => Math.max(m, Number(t.id) || 0), 0);
+        if (maxRead > 0) {
+            try { localStorage.setItem(NOTIF_LAST_KEY, String(maxRead)); } catch (_) {}
+        }
+        return maxRead;
+    }
+
+    function setStoredLastTopupId(id) {
+        const n = Number(id) || 0;
+        if (n > 0) {
+            try { localStorage.setItem(NOTIF_LAST_KEY, String(n)); } catch (_) {}
+        }
+    }
+
+    function playNotifSound() {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            const now = ctx.currentTime;
+            [[880, 0, 0.14], [1174.66, 0.13, 0.22]].forEach(([freq, start, dur]) => {
+                const osc  = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + start);
+                gain.gain.setValueAtTime(0.001, now + start);
+                gain.gain.exponentialRampToValueAtTime(0.16, now + start + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now + start);
+                osc.stop(now + start + dur + 0.02);
+            });
+            setTimeout(() => { try { ctx.close(); } catch (_) {} }, 500);
+        } catch (_) {}
+    }
+
+    async function registerNotifWorker() {
+        if (!('serviceWorker' in navigator) || !BOOT.sw_url) return null;
+        try {
+            const reg = await navigator.serviceWorker.register(BOOT.sw_url);
+            swRegistration = reg;
+            return reg;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function refreshNotifUI() {
+        const bar    = $('notif-perm-bar');
+        const stEl   = $('notif-perm-status');
+        const actBtn = $('btn-notif-action');
+        const tstBtn = $('btn-notif-test');
+        const supported = ('Notification' in window);
+        const perm = supported ? Notification.permission : 'unsupported';
+
+        if (bar) {
+            const dismissed = localStorage.getItem(NOTIF_DISMISS_KEY) === '1';
+            bar.hidden = !(supported && perm === 'default' && !dismissed);
+        }
+        if (stEl) {
+            if (!supported) {
+                stEl.textContent = 'ℹ️ Browser tidak mendukung notifikasi perangkat.';
+            } else if (perm === 'granted') {
+                stEl.textContent = '✅ Notif Windows & Android aktif';
+            } else if (perm === 'denied') {
+                stEl.textContent = '🚫 Notif diblokir di pengaturan browser.';
+            } else {
+                stEl.textContent = '⚠️ Notif Windows & Android belum aktif';
+            }
+        }
+        if (actBtn) actBtn.hidden = (!supported || perm === 'granted' || perm === 'denied');
+        if (tstBtn) tstBtn.hidden = !(supported && perm === 'granted');
+    }
+
+    async function pushDeviceNotification(title, body, tag = 'seller-notif') {
+        playNotifSound();
+        if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+
+        const icon = BOOT.app_icon || '';
+        const opts = {
+            body: body,
+            tag: tag,
+            renotify: true,
+            vibrate: [200, 100, 200],
+            data: { url: window.location.href }
+        };
+        if (icon) {
+            opts.icon  = icon;
+            opts.badge = icon;
+        }
+
+        try {
+            const reg = swRegistration || (await registerNotifWorker()) || (await navigator.serviceWorker?.ready);
+            if (reg && typeof reg.showNotification === 'function') {
+                await reg.showNotification(title, opts);
+                return true;
+            }
+        } catch (_) {}
+
+        try {
+            const n = new Notification(title, opts);
+            n.onclick = () => {
+                window.focus();
+                n.close();
+                window.openNotifModal();
+            };
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    window.enableDeviceNotifications = async function () {
+        if (!('Notification' in window)) {
+            showToast('Browser Anda belum mendukung notifikasi perangkat.', 'error');
+            return;
+        }
+        if (window.isSecureContext === false && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+            showToast('Notifikasi Windows/Android memerlukan akses HTTPS.', 'error');
+            return;
+        }
+        try {
+            await registerNotifWorker();
+            const res = await Notification.requestPermission();
+            refreshNotifUI();
+            if (res === 'granted') {
+                showToast('🔔 Notifikasi Windows & Android berhasil diaktifkan!', 'success');
+                pushDeviceNotification(
+                    `🔔 Notifikasi Aktif — ${getBrandName()}`,
+                    'Notifikasi saldo masuk & top up QRIS akan tampil otomatis di perangkat Anda.',
+                    'seller-notif-welcome'
+                );
+            } else if (res === 'denied') {
+                showToast('Izin notifikasi ditolak. Aktifkan lewat pengaturan izin situs di browser.', 'error');
+            }
+        } catch (err) {
+            showToast('Gagal mengaktifkan notifikasi: ' + (err.message || err), 'error');
+        }
+    };
+
+    window.dismissNotifBanner = function () {
+        try { localStorage.setItem(NOTIF_DISMISS_KEY, '1'); } catch (_) {}
+        refreshNotifUI();
+    };
+
+    window.testDeviceNotification = function () {
+        pushDeviceNotification(
+            `🔔 Tes Notifikasi — ${getBrandName()}`,
+            `Notifikasi Windows & Android berfungsi normal · Saldo saat ini: ${rp(state.balance)}`,
+            'seller-notif-test-' + Date.now()
+        );
+        showToast('Notifikasi tes dikirim ke perangkat Anda.', 'info');
+    };
+
+    function notifyNewTopups(topups, balanceDelta) {
+        const lastId = getStoredLastTopupId();
+        const newest = (Array.isArray(topups) ? topups : [])
+            .filter(t => (Number(t.id) || 0) > lastId)
+            .sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+
+        if (newest.length) {
+            const maxId = newest.reduce((m, t) => Math.max(m, Number(t.id) || 0), lastId);
+            setStoredLastTopupId(maxId);
+            const latest = newest[newest.length - 1];
+            const title  = newest.length > 1
+                ? `💰 ${newest.length} Notif Saldo Baru — ${getBrandName()}`
+                : `💰 Saldo Masuk +${rp(latest.amount)} — ${getBrandName()}`;
+            const body   = `${latest.message || 'Top Up Saldo Seller'} · Saldo: ${rp(latest.balance_after)}`;
+            pushDeviceNotification(title, body, `seller-topup-${latest.id}`);
+            return true;
+        }
+        if (balanceDelta > 0) {
+            pushDeviceNotification(
+                `💰 Saldo Masuk +${rp(balanceDelta)} — ${getBrandName()}`,
+                `Saldo seller Anda sekarang: ${rp(state.balance)}`,
+                `seller-bal-${Date.now()}`
+            );
+            return true;
+        }
+        return false;
+    }
+
     /* ---------- SYNC REAL-TIME SALDO ---------- */
     window.syncState = async function syncState(manual = false) {
         try {
@@ -1224,8 +1418,13 @@
             renderBillingHistory();
             if (state.billResults.length) renderBillResults();
 
-            if (state.balance > oldBal) {
-                showToast(`💰 Saldo masuk! +${rp(state.balance - oldBal)}`, 'success');
+            const delta = state.balance - oldBal;
+            const alerted = notifyNewTopups(state.topups, delta);
+
+            if (delta > 0) {
+                showToast(`💰 Saldo masuk! +${rp(delta)}`, 'success');
+            } else if (alerted) {
+                showToast('🔔 Ada notifikasi saldo baru!', 'success');
             } else if (manual) {
                 showToast('Saldo & data berhasil diperbarui.', 'info');
             }
@@ -1234,8 +1433,217 @@
         }
     };
 
-    /* ---------- TOP UP, DEPOSIT & NOTIFIKASI ---------- */
-    window.openTopUpModal   = () => window.openModal('topup-modal');
+    /* ---------- TOP UP QRIS OTOMATIS, DEPOSIT & NOTIFIKASI ---------- */
+    const qrisState = {
+        orderId: '',
+        baseAmount: 0,
+        total: 0,
+        expiresTs: 0,
+        pollTimer: null,
+        tickTimer: null
+    };
+
+    function stopTopUpTimers() {
+        if (qrisState.pollTimer) { clearInterval(qrisState.pollTimer); qrisState.pollTimer = null; }
+        if (qrisState.tickTimer) { clearInterval(qrisState.tickTimer); qrisState.tickTimer = null; }
+    }
+
+    function updateTopUpCountdown() {
+        const el = $('tu-qris-timer');
+        if (!el || !qrisState.expiresTs) return;
+        const left = Math.max(0, Math.floor((qrisState.expiresTs - Date.now()) / 1000));
+        const mm = String(Math.floor(left / 60)).padStart(2, '0');
+        const ss = String(left % 60).padStart(2, '0');
+        el.textContent = left > 0 ? `⏳ ${mm}:${ss}` : '⌛ Kedaluwarsa';
+        if (left <= 0) {
+            const stEl = $('tu-qris-status');
+            if (stEl) {
+                stEl.textContent = '⌛ Waktu pembayaran habis. Silakan buat QRIS baru.';
+                stEl.classList.add('expired');
+            }
+            stopTopUpTimers();
+        }
+    }
+
+    window.switchTopUpMode = function (mode) {
+        const isQris = mode !== 'manual';
+        document.querySelectorAll('.tu-mode-btn').forEach(b =>
+            b.classList.toggle('active', b.dataset.tuMode === (isQris ? 'qris' : 'manual'))
+        );
+        if ($('tu-pane-qris'))   $('tu-pane-qris').hidden   = !isQris;
+        if ($('tu-pane-manual')) $('tu-pane-manual').hidden = isQris;
+    };
+
+    window.pickTopUpAmount = function (amt) {
+        const val = Math.max(10000, Number(amt) || 50000);
+        if ($('tu-qris-amount')) $('tu-qris-amount').value = String(val);
+        document.querySelectorAll('.tu-chip').forEach(c =>
+            c.classList.toggle('active', Number(c.dataset.amt) === val)
+        );
+    };
+
+    if ($('tu-qris-amount')) {
+        $('tu-qris-amount').addEventListener('input', () => {
+            const val = Number($('tu-qris-amount').value) || 0;
+            document.querySelectorAll('.tu-chip').forEach(c =>
+                c.classList.toggle('active', Number(c.dataset.amt) === val)
+            );
+        });
+    }
+
+    window.resetTopUpQris = function () {
+        stopTopUpTimers();
+        qrisState.orderId   = '';
+        qrisState.expiresTs = 0;
+        if ($('tu-qris-form'))  $('tu-qris-form').hidden  = false;
+        if ($('tu-qris-stage')) $('tu-qris-stage').hidden = true;
+        if ($('tu-qris-done'))  $('tu-qris-done').hidden  = true;
+        const errEl = $('tu-qris-err');
+        if (errEl) { errEl.textContent = ''; errEl.classList.remove('show'); }
+    };
+
+    window.openTopUpModal = function () {
+        window.switchTopUpMode('qris');
+        if (qrisState.orderId && qrisState.expiresTs > Date.now()) {
+            if ($('tu-qris-form'))  $('tu-qris-form').hidden  = true;
+            if ($('tu-qris-stage')) $('tu-qris-stage').hidden = false;
+            if ($('tu-qris-done'))  $('tu-qris-done').hidden  = true;
+            if (!qrisState.pollTimer) {
+                qrisState.pollTimer = setInterval(() => window.checkTopUpQrisStatus(false), 3000);
+            }
+            if (!qrisState.tickTimer) {
+                qrisState.tickTimer = setInterval(updateTopUpCountdown, 1000);
+            }
+        } else {
+            window.resetTopUpQris();
+        }
+        window.openModal('topup-modal');
+    };
+
+    window.closeTopUpModal = function () {
+        if ($('tu-qris-done') && !$('tu-qris-done').hidden) {
+            window.resetTopUpQris();
+        } else {
+            stopTopUpTimers();
+        }
+        window.closeModal('topup-modal');
+    };
+
+    window.copyTopUpUniqueAmount = function () {
+        if (!qrisState.total) return;
+        window.copyText(String(qrisState.total));
+    };
+
+    window.createTopUpQris = async function () {
+        const amt   = Math.round(Number($('tu-qris-amount')?.value || 0));
+        const errEl = $('tu-qris-err');
+        const btn   = $('btn-create-qris');
+        if (errEl) { errEl.textContent = ''; errEl.classList.remove('show'); }
+
+        if (amt < 10000) {
+            if (errEl) { errEl.textContent = '⚠️ Minimal Top Up QRIS adalah Rp 10.000.'; errEl.classList.add('show'); }
+            return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = '⏳ Membuat QRIS...';
+        try {
+            const res = await fetch(`${BOOT.api_url}?action=topup_qris`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': BOOT.csrf },
+                body: JSON.stringify({ action: 'topup_qris', csrf: BOOT.csrf, amount: amt })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                throw new Error(data.message || `Gagal membuat QRIS (HTTP ${res.status}).`);
+            }
+
+            qrisState.orderId    = data.order_id;
+            qrisState.baseAmount = Number(data.base_amount) || amt;
+            qrisState.total      = Number(data.total) || amt;
+            qrisState.expiresTs  = Date.now() + ((Number(data.ttl_seconds) || 900) * 1000);
+
+            if ($('tu-qris-merchant')) $('tu-qris-merchant').textContent = `QRIS · ${data.merchant || getBrandName()}`;
+            if ($('tu-qris-img'))      $('tu-qris-img').src              = data.qr_image || '';
+            if ($('btn-dl-qris'))      $('btn-dl-qris').href             = data.qr_image || '#';
+            if ($('tu-qris-total'))    $('tu-qris-total').textContent    = rp(qrisState.total);
+            if ($('tu-qris-base'))     $('tu-qris-base').textContent     = rp(qrisState.baseAmount);
+            if ($('tu-qris-oid'))      $('tu-qris-oid').textContent      = qrisState.orderId;
+
+            const stEl = $('tu-qris-status');
+            if (stEl) {
+                stEl.textContent = '🔄 Menunggu pembayaran otomatis...';
+                stEl.classList.remove('expired');
+            }
+
+            $('tu-qris-form').hidden  = true;
+            $('tu-qris-stage').hidden = false;
+            $('tu-qris-done').hidden  = true;
+
+            stopTopUpTimers();
+            updateTopUpCountdown();
+            qrisState.tickTimer = setInterval(updateTopUpCountdown, 1000);
+            qrisState.pollTimer = setInterval(() => window.checkTopUpQrisStatus(false), 3000);
+            showToast('QRIS siap! Scan & bayar sesuai nominal unik.', 'info');
+        } catch (err) {
+            if (errEl) { errEl.textContent = '⚠️ ' + (err.message || 'Gagal membuat QRIS.'); errEl.classList.add('show'); }
+            showToast(err.message || 'Gagal membuat QRIS.', 'error');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '⚡ Buat QRIS Pembayaran';
+        }
+    };
+
+    window.checkTopUpQrisStatus = async function (manual = false) {
+        if (!qrisState.orderId) return;
+        const btn = $('btn-check-qris');
+        if (manual && btn) { btn.disabled = true; btn.textContent = '⏳ Mengecek...'; }
+        try {
+            const res  = await fetch(`${BOOT.api_url}?action=topup_qris_status&order_id=${encodeURIComponent(qrisState.orderId)}`, { cache: 'no-store' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) return;
+
+            if (data.status === 'paid') {
+                stopTopUpTimers();
+                const credit = Number(data.base_amount) || qrisState.baseAmount;
+                if (typeof data.balance === 'number') state.balance = data.balance;
+                if (data.stats) state.stats = data.stats;
+                if (Array.isArray(data.topups)) state.topups = data.topups;
+                if (typeof data.unread === 'number') state.unread = data.unread;
+
+                renderHeaderStats();
+                renderPackages();
+                renderTopupTable();
+
+                if ($('tu-qris-done-msg')) {
+                    $('tu-qris-done-msg').innerHTML =
+                        `Saldo <b>+${rp(credit)}</b> berhasil masuk otomatis.<br>Saldo sekarang: <b>${rp(state.balance)}</b>`;
+                }
+                $('tu-qris-form').hidden  = true;
+                $('tu-qris-stage').hidden = true;
+                $('tu-qris-done').hidden  = false;
+
+                notifyNewTopups(state.topups, credit);
+                showToast(`✅ Top Up QRIS +${rp(credit)} berhasil!`, 'success');
+                qrisState.orderId = '';
+            } else if (data.status === 'expired' || data.status === 'failed') {
+                stopTopUpTimers();
+                const stEl = $('tu-qris-status');
+                if (stEl) {
+                    stEl.textContent = '⌛ Tagihan QRIS kedaluwarsa. Silakan buat QRIS baru.';
+                    stEl.classList.add('expired');
+                }
+                if (manual) showToast('Tagihan QRIS sudah kedaluwarsa.', 'error');
+            } else if (manual) {
+                showToast('Pembayaran belum terdeteksi. Pastikan nominal unik sesuai.', 'info');
+            }
+        } catch {
+            if (manual) showToast('Gagal mengecek status pembayaran.', 'error');
+        } finally {
+            if (manual && btn) { btn.disabled = false; btn.textContent = '🔄 Cek Status'; }
+        }
+    };
+
     window.openDepositModal = () => {
         const errBox = $('dep-error');
         if (errBox) { errBox.textContent = ''; errBox.classList.remove('show'); }
@@ -1301,6 +1709,7 @@
     });
 
     window.openNotifModal = async function () {
+        refreshNotifUI();
         const list = $('notif-list');
         list.innerHTML = state.topups.length
             ? state.topups.slice(0, 10).map(t => `
@@ -1360,10 +1769,18 @@
     };
 
     document.querySelectorAll('.modal-overlay').forEach(ov =>
-        ov.addEventListener('click', (e) => { if (e.target === ov) ov.classList.remove('show'); })
+        ov.addEventListener('click', (e) => {
+            if (e.target === ov) {
+                if (ov.id === 'topup-modal') window.closeTopUpModal();
+                else ov.classList.remove('show');
+            }
+        })
     );
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.show').forEach(m => m.classList.remove('show'));
+        if (e.key === 'Escape') {
+            stopTopUpTimers();
+            document.querySelectorAll('.modal-overlay.show').forEach(m => m.classList.remove('show'));
+        }
     });
 
     /* ---------- START ---------- */
@@ -1374,6 +1791,25 @@
     renderBillingHistory();
     window.switchTab(BOOT.initialTab || 'generate');
     window.loadMikrotikVouchers(false);
+
+    registerNotifWorker();
+    refreshNotifUI();
+    notifyNewTopups(state.topups, 0);
+
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('message', (ev) => {
+            if (ev.data && ev.data.type === 'doit_notif_click') {
+                window.openNotifModal();
+            }
+        });
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            window.syncState(false);
+            if (qrisState.orderId) window.checkTopUpQrisStatus(false);
+        }
+    });
 
     window.addEventListener('afterprint', () => {
         document.body.classList.remove('print-receipt', 'print-voucher', 'print-thermal');

@@ -10,6 +10,8 @@
  *   - GET/POST action=bill_search    : cek tagihan bulanan pelanggan (Simple Queue MikroTik)
  *   - POST action=bill_pay           : bayar tagihan bulanan potong saldo seller & terbitkan kwitansi
  *   - POST action=mark_read          : tandai notifikasi topup sudah dibaca
+ *   - GET  action=topup_qris_status  : cek status real-time top up saldo via QRIS
+ *   - POST action=topup_qris         : buat tagihan QRIS top up saldo seller otomatis
  *   - POST action=deposit            : catat permintaan deposit ke Dashboard Admin & kirim notif Telegram
  *   - POST action=update_profile     : ubah No. WA / password seller
  */
@@ -256,6 +258,64 @@ if ($action === 'bill_search') {
         'items'   => $matches,
         'balance' => (int) $seller['balance'],
     ]);
+}
+
+/* ============================================================================
+ * 1d. GET topup_qris_status — Cek status pembayaran QRIS Top Up Saldo Seller
+ * ============================================================================ */
+if ($action === 'topup_qris_status') {
+    $orderId = trim((string) ($_GET['order_id'] ?? $in['order_id'] ?? ''));
+    if ($orderId === '') {
+        sellerJsonOut(['ok' => false, 'message' => 'Order ID tidak valid.'], 400);
+    }
+
+    require_once __DIR__ . '/../../../shop/store.php';
+    $order = orderFindById($orderId);
+    if (
+        $order === null
+        || strtolower((string) ($order['kind'] ?? '')) !== 'topup'
+        || (int) ($order['client_id'] ?? 0) !== (int) $seller['id']
+    ) {
+        sellerJsonOut(['ok' => false, 'message' => 'Order top up tidak ditemukan.'], 404);
+    }
+
+    $status    = strtolower(trim((string) ($order['status'] ?? 'pending')));
+    $expiresAt = trim((string) ($order['expires_at'] ?? ''));
+    $remainSec = $expiresAt !== '' ? max(0, (int) strtotime($expiresAt) - time()) : 0;
+
+    if ($status === 'pending' && $expiresAt !== '' && $remainSec <= 0) {
+        $status = 'expired';
+        try {
+            orderUpdate($orderId, ['status' => 'expired']);
+        } catch (Throwable) {
+        }
+    }
+
+    $uid = (int) $seller['id'];
+    $resp = [
+        'ok'             => true,
+        'order_id'       => $orderId,
+        'status'         => $status,
+        'base_amount'    => (int) preg_replace('/\D+/', '', (string) ($order['price'] ?? '0')),
+        'total'          => (int) ($order['total'] ?? 0),
+        'paid_amount'    => (int) ($order['paid_amount'] ?? 0),
+        'paid_at'        => (string) ($order['paid_at'] ?? ''),
+        'expires_at'     => $expiresAt,
+        'remain_seconds' => $remainSec,
+    ];
+
+    if ($status === 'paid') {
+        $stBal = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
+        $stBal->execute([':id' => $uid]);
+        $freshBal = (int) $stBal->fetchColumn();
+        $topups   = sellerGetTopupLogs($pdo, $uid, 15);
+        $resp['balance'] = $freshBal;
+        $resp['stats']   = sellerGetStats($pdo, $uid);
+        $resp['topups']  = $topups;
+        $resp['unread']  = count(array_filter($topups, static fn($r) => (int) ($r['is_read'] ?? 1) === 0));
+    }
+
+    sellerJsonOut($resp);
 }
 
 if ($method !== 'POST') {
@@ -601,6 +661,96 @@ if ($action === 'bill_pay') {
         ],
         'billings'       => sellerGetRecentBillings($pdo, $userId, 30),
     ]);
+}
+
+/* ============================================================================
+ * 4a. POST topup_qris — Buat QRIS Otomatis untuk Top Up Saldo Seller
+ * ============================================================================ */
+if ($action === 'topup_qris') {
+    $amount = (int) preg_replace('/\D+/', '', (string) ($in['amount'] ?? '0'));
+    if ($amount < 10000) {
+        sellerJsonOut(['ok' => false, 'message' => 'Minimal Top Up QRIS adalah Rp 10.000.'], 400);
+    }
+    if ($amount > 10000000) {
+        sellerJsonOut(['ok' => false, 'message' => 'Maksimal Top Up QRIS per transaksi Rp 10.000.000.'], 400);
+    }
+
+    require_once __DIR__ . '/../../../shop/store.php';
+    require_once __DIR__ . '/../../../shop/gateway.php';
+    require_once __DIR__ . '/../../../shop/telegram.php';
+
+    $gw = makeGateway();
+    if ($gw === null) {
+        sellerJsonOut([
+            'ok'      => false,
+            'message' => 'Gateway QRIS belum aktif atau QRIS statis belum dikonfigurasi oleh Admin.',
+        ], 503);
+    }
+
+    $uid        = (int) $seller['id'];
+    $uname      = (string) $seller['username'];
+    $phone      = (string) ($seller['phone'] ?? '');
+    $routerId   = defined('ROUTER_ID') && (int) ROUTER_ID > 0
+        ? (int) ROUTER_ID
+        : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 1);
+    $routerSlug = defined('ROUTER_SLUG') ? trim((string) ROUTER_SLUG) : '';
+    $ttl        = 900;
+
+    try {
+        // Batalkan order topup pending lama milik seller ini agar tidak menumpuk
+        $ordPdo = getDbConnection();
+        $stOld  = $ordPdo->prepare("SELECT order_id, tg_pending_msgs FROM orders WHERE kind = 'topup' AND client_id = :cid AND LOWER(status) = 'pending'");
+        $stOld->execute([':cid' => (string) $uid]);
+        foreach ($stOld->fetchAll(PDO::FETCH_ASSOC) as $oldRow) {
+            $oldId = (string) ($oldRow['order_id'] ?? '');
+            if ($oldId !== '') {
+                orderUpdate($oldId, ['status' => 'expired']);
+                if (!empty($oldRow['tg_pending_msgs'])) {
+                    shopTgDeletePendingOrderMessages($oldRow);
+                }
+            }
+        }
+
+        $orderId = 'TOP-' . date('YmdHis') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+        $qr      = $gw->createQris($orderId, $amount, 'Top Up ' . $uname, $ttl);
+
+        orderCreate([
+            'order_id'    => $orderId,
+            'kind'        => 'topup',
+            'jenis'       => 'seller_topup',
+            'client_id'   => (string) $uid,
+            'client_name' => $uname,
+            'nowa'        => $phone,
+            'price'       => (string) $amount,
+            'total'       => (int) $qr['amount'],
+            'status'      => 'pending',
+            'gateway'     => $gw->name(),
+            'qr_string'   => (string) $qr['qr_string'],
+            'qr_image'    => (string) $qr['qr_image'],
+            'expires_at'  => (string) $qr['expired_at'],
+            'router_id'   => $routerId,
+            'router_slug' => $routerSlug,
+        ]);
+
+        sellerJsonOut([
+            'ok'          => true,
+            'order_id'    => $orderId,
+            'base_amount' => $amount,
+            'total'       => (int) $qr['amount'],
+            'merchant'    => (string) ($qr['merchant'] ?? sellerBrandName()),
+            'qr_image'    => (string) $qr['qr_image'],
+            'qr_string'   => (string) $qr['qr_string'],
+            'expires_at'  => (string) $qr['expired_at'],
+            'ttl_seconds' => $ttl,
+            'instructions'=> (string) ($qr['instructions'] ?? ''),
+        ]);
+    } catch (Throwable $e) {
+        error_log('[seller topup_qris] ' . $e->getMessage());
+        sellerJsonOut([
+            'ok'      => false,
+            'message' => 'Gagal membuat QRIS: ' . $e->getMessage(),
+        ], 500);
+    }
 }
 
 /* ============================================================================
