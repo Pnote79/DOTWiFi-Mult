@@ -175,12 +175,19 @@ $(if chap-id)
 <script type="text/javascript" src="md5.js"></script>
 <script type="text/javascript">
 function doChapLogin() {
+    if (typeof hexMD5 !== 'function' || !document.forms.sendin) {
+        return true;
+    }
+    var act = document.forms.sendin.getAttribute('action') || '';
+    if (!act || act.indexOf('$(link-login-only)') !== -1) {
+        return true;
+    }
     document.sendin.username.value = document.login.username.value;
     document.sendin.password.value = hexMD5('$(chap-id)' + document.login.password.value + '$(chap-challenge)');
     document.sendin.submit();
     return false;
 }
-window.doLogin = doChapLogin;
+window.doChapLogin = doChapLogin;
 </script>
 $(endif)
 

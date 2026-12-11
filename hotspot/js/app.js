@@ -130,6 +130,20 @@ function kodevoucher() {
     username.value = code;
     password.value = code;
 
+    const rawAct = (form.getAttribute("action") || "").trim();
+    if (!rawAct || rawAct === "#" || rawAct.indexOf("$(link-login-only)") !== -1) {
+        const params = new URLSearchParams(window.location.search || "");
+        const qUrl = params.get("login_url") || params.get("link_login") || params.get("link-login-only") || "";
+        if (qUrl) {
+            form.action = qUrl;
+        } else {
+            const mtDns = HS_CFG.mtDns && String(HS_CFG.mtDns).indexOf("{{") === -1
+                ? String(HS_CFG.mtDns).trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "")
+                : "hotspot.local";
+            form.action = "http://" + mtDns + "/login";
+        }
+    }
+
     return true;
 }
 
@@ -462,7 +476,7 @@ function showVoucherPopup(code) {
         countdownInterval = null;
     }
 
-    let timeLeft = 30;
+    let timeLeft = 10;
     const countdownEl = getElement("countdownText");
 
     if (countdownEl) {
@@ -473,7 +487,7 @@ function showVoucherPopup(code) {
     countdownInterval = setInterval(function () {
         timeLeft--;
         if (countdownEl) {
-            countdownEl.textContent = `Auto-login dalam ${timeLeft} detik...`;
+            countdownEl.textContent = timeLeft > 0 ? `Auto-login dalam ${timeLeft} detik...` : "Sedang login...";
         }
         if (timeLeft <= 0) {
             clearInterval(countdownInterval);
@@ -481,7 +495,7 @@ function showVoucherPopup(code) {
         }
     }, 1000);
 
-    // Login otomatis setelah 30 detik.
+    // Login otomatis setelah 10 detik.
     autoLoginTimer = setTimeout(function () {
         autoLoginTimer = null;
         if (countdownInterval) {
@@ -489,7 +503,7 @@ function showVoucherPopup(code) {
             countdownInterval = null;
         }
         autoLogin(code);
-    }, 30000);
+    }, 10000);
 }
 
 function closeVoucherPopup() {
@@ -662,19 +676,23 @@ function startCheckingStatus(orderId) {
                 clearInterval(checkStatusInterval);
                 checkStatusInterval = null;
 
-                const status = getElement("payStatus");
-
-                if (status) {
-                    status.textContent = "LUNAS!";
-                    status.style.background = "#dff6e6";
-                    status.style.color = "#14753a";
-                }
-
                 const voucherCode = String(data.voucher || "").trim();
 
                 if (voucherCode) {
+                    // Langsung tutup modal & hilangkan gambar QRIS begitu pembayaran lunas
+                    const qrWrapper = getElement("qrImageWrapper");
+                    const qrisContainer = getElement("qrisContainer");
+                    if (qrWrapper) qrWrapper.replaceChildren();
+                    if (qrisContainer) qrisContainer.style.display = "none";
+                    closeBuyModal();
                     showVoucherPopup(voucherCode);
                 } else {
+                    const status = getElement("payStatus");
+                    if (status) {
+                        status.textContent = "LUNAS!";
+                        status.style.background = "#dff6e6";
+                        status.style.color = "#14753a";
+                    }
                     showBuyError(
                         "Pembayaran lunas, tetapi kode voucher belum tersedia. Hubungi pengelola hotspot."
                     );
@@ -717,7 +735,10 @@ function autoLogin(code) {
         return;
     }
 
-    // Jika form CHAP MikroTik aktif (sendin + doLogin), gunakan login CHAP agar kompatibel
+    closeVoucherPopup();
+    closeBuyModal();
+
+    // Jika form CHAP MikroTik aktif (sendin + doChapLogin + hexMD5), gunakan login CHAP
     const hotspotForm = document.forms.login;
     if (hotspotForm) {
         const uEl = hotspotForm.elements.namedItem("username");
@@ -725,28 +746,33 @@ function autoLogin(code) {
         if (uEl && pEl) {
             uEl.value = voucherCode;
             pEl.value = voucherCode;
-            if (typeof window.doLogin === "function" && document.forms.sendin) {
-                window.doLogin();
-                return;
+            if (typeof window.doChapLogin === "function" && typeof window.hexMD5 === "function" && document.forms.sendin) {
+                const sAct = document.forms.sendin.getAttribute("action") || "";
+                if (sAct && sAct.indexOf("$(link-login-only)") === -1) {
+                    window.doChapLogin();
+                    return;
+                }
             }
         }
     }
 
-    // Ambil parameter login_url dari URL browser
+    // Ambil parameter login_url dari URL browser atau action form hotspot / MT_DNS
     const params = new URLSearchParams(window.location.search);
-    let loginUrl = params.get("login_url");
+    let loginUrl = params.get("login_url") || params.get("link_login") || params.get("link-login-only") || "";
 
-    // FALLBACK: Jika login_url tidak ada, gunakan action dari form hotspot atau halaman saat ini
     if (!loginUrl) {
-        if (hotspotForm && hotspotForm.action && hotspotForm.action.indexOf("$(link-login-only)") === -1) {
-            loginUrl = hotspotForm.action;
+        const rawAct = hotspotForm ? (hotspotForm.getAttribute("action") || "").trim() : "";
+        if (rawAct && rawAct !== "#" && rawAct.indexOf("$(link-login-only)") === -1) {
+            loginUrl = rawAct;
         } else {
-            loginUrl = window.location.href;
+            const mtDns = HS_CFG.mtDns && String(HS_CFG.mtDns).indexOf("{{") === -1
+                ? String(HS_CFG.mtDns).trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "")
+                : "hotspot.local";
+            loginUrl = "http://" + mtDns + "/login";
         }
     }
 
     let targetUrl;
-
     try {
         targetUrl = new URL(loginUrl, window.location.href);
     } catch (error) {
@@ -755,7 +781,6 @@ function autoLogin(code) {
         return;
     }
 
-    // Buat form baru menuju router hotspot.
     const form = document.createElement("form");
     form.method = "post";
     form.action = targetUrl.href;
@@ -780,6 +805,9 @@ function autoLogin(code) {
 }
 
 function doLogin() {
+    if (typeof window.doChapLogin === "function") {
+        return kodevoucher() && window.doChapLogin();
+    }
     return kodevoucher();
 }
 

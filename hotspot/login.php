@@ -66,14 +66,14 @@ $isDownload = !empty($_GET['dl']);
 // Jika mode preview di browser (bukan file upload ke MikroTik), bersihkan tag $(if ...)/$(endif) agar preview rapi
 $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
-$mtFormAction   = $isDownload ? '$(link-login-only)' : '#';
-$mtFormOnsubmit = $isDownload ? '$(if chap-id) onSubmit="return doLogin()" $(endif)' : 'onsubmit="return false"';
+$mtFormAction   = $isDownload ? '$(link-login-only)' : ('http://' . $mtDns . '/login');
+$mtFormOnsubmit = 'onsubmit="return handleLoginSubmit(event)"';
 $mtDstVal       = $isDownload ? '$(link-orig)' : '';
 $mtErrorBlock   = $isDownload
     ? "\$(if error)\n<div class=\"hs-err\" id=\"infoError\">\$(error)</div>\n\$(endif)"
     : '';
 $mtChapBlock    = $isDownload
-    ? "\$(if chap-id)\n<form name=\"sendin\" action=\"\$(link-login-only)\" method=\"post\">\n  <input type=\"hidden\" name=\"username\" />\n  <input type=\"hidden\" name=\"password\" />\n  <input type=\"hidden\" name=\"dst\" value=\"\$(link-orig)\" />\n  <input type=\"hidden\" name=\"popup\" value=\"false\" />\n</form>\n<script type=\"text/javascript\" src=\"md5.js\"></script>\n<script type=\"text/javascript\">\nfunction doLogin() {\n  document.sendin.username.value = document.login.username.value;\n  document.sendin.password.value = hexMD5('\$(chap-id)' + document.login.password.value + '\$(chap-challenge)');\n  document.sendin.submit();\n  return false;\n}\n</script>\n\$(endif)"
+    ? "\$(if chap-id)\n<form name=\"sendin\" action=\"\$(link-login-only)\" method=\"post\" style=\"display:none\">\n  <input type=\"hidden\" name=\"username\" />\n  <input type=\"hidden\" name=\"password\" />\n  <input type=\"hidden\" name=\"dst\" value=\"\$(link-orig)\" />\n  <input type=\"hidden\" name=\"popup\" value=\"false\" />\n</form>\n<script type=\"text/javascript\" src=\"md5.js\"></script>\n<script type=\"text/javascript\">\nfunction doChapLogin() {\n  if (typeof hexMD5 !== 'function' || !document.forms['sendin']) return true;\n  document.sendin.username.value = document.login.username.value;\n  document.sendin.password.value = hexMD5('\$(chap-id)' + document.login.password.value + '\$(chap-challenge)');\n  document.sendin.submit();\n  return false;\n}\n</script>\n\$(endif)"
     : '';
 
 header('Content-Type: text/html; charset=utf-8');
@@ -206,7 +206,7 @@ body{margin:0;min-height:100vh;padding:16px 12px 28px;font-family:system-ui,-app
       <div id="payStatus" style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:#fef3c7;color:#92400e;">⏳ Menunggu Pembayaran...</div>
       <div id="payTotal" style="font-size:20px;font-weight:900;margin:8px 0 6px;color:#0f172a;"></div>
       <div id="qrImgWrap"></div>
-      <p style="font-size:11.5px;color:#64748b;margin:8px 0 0;">Scan QRIS &amp; bayar sesuai nominal unik. Voucher langsung aktif otomatis.</p>
+      <p id="qrScanHint" style="font-size:11.5px;color:#64748b;margin:8px 0 0;">Scan QRIS &amp; bayar sesuai nominal unik. Voucher langsung aktif otomatis.</p>
       <div id="vcResult" class="vc-ok"></div>
     </div>
   </div>
@@ -216,7 +216,10 @@ body{margin:0;min-height:100vh;padding:16px 12px 28px;font-family:system-ui,-app
 
 <script>
 var API_BASE = <?= json_encode($apiBase, JSON_UNESCAPED_SLASHES) ?>;
+var MT_DNS   = <?= json_encode($mtDns, JSON_UNESCAPED_SLASHES) ?>;
 var pollTimer = null;
+var autoLoginTimer = null;
+var countdownTimer = null;
 var cachedPaket = [];
 var mode = 'voucher';
 
@@ -227,6 +230,57 @@ function syncPass() {
   if (mode === 'voucher') {
     document.getElementById('password').value = document.getElementById('username').value;
   }
+}
+function clearAutoLoginTimers() {
+  if (autoLoginTimer) { clearTimeout(autoLoginTimer); autoLoginTimer = null; }
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+}
+function resolveHotspotLoginUrl() {
+  try {
+    var sp = new URLSearchParams(window.location.search || '');
+    var qUrl = sp.get('login_url') || sp.get('link_login') || sp.get('link-login-only') || '';
+    if (qUrl) return qUrl;
+  } catch (e) {}
+  var form = document.forms['login'];
+  if (form) {
+    var act = (form.getAttribute('action') || '').trim();
+    if (act && act !== '#' && act.indexOf('$(link-login-only)') === -1) return act;
+  }
+  var host = String(MT_DNS || 'hotspot.local').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  return 'http://' + host + '/login';
+}
+function handleLoginSubmit(e) {
+  var uEl = document.getElementById('username');
+  var pEl = document.getElementById('password');
+  var uVal = (uEl.value || '').trim();
+  if (!uVal) {
+    uEl.focus();
+    if (e && e.preventDefault) e.preventDefault();
+    return false;
+  }
+  uEl.value = uVal;
+  if (mode === 'voucher') {
+    pEl.value = uVal;
+  }
+  if (typeof doChapLogin === 'function' && document.forms['sendin'] && typeof hexMD5 === 'function') {
+    var sAct = (document.forms['sendin'].getAttribute('action') || '');
+    if (sAct && sAct.indexOf('$(link-login-only)') === -1) {
+      return doChapLogin();
+    }
+  }
+  var form = document.forms['login'];
+  if (form) {
+    var target = resolveHotspotLoginUrl();
+    form.action = target;
+    try {
+      var sp = new URLSearchParams(window.location.search || '');
+      var dstEl = form.elements['dst'];
+      if (dstEl && (!dstEl.value || dstEl.value.indexOf('$(link-orig)') !== -1)) {
+        dstEl.value = sp.get('dst') || '';
+      }
+    } catch (ex) {}
+  }
+  return true;
 }
 function setMode(m) {
   mode = m;
@@ -290,9 +344,21 @@ function loadPaket(preselectId) {
 }
 
 function openBuyModal(paketId) {
+  clearAutoLoginTimers();
   document.getElementById('formBuy').style.display = 'block';
   document.getElementById('qrisBox').style.display = 'none';
   document.getElementById('vcResult').style.display = 'none';
+  document.getElementById('payTotal').style.display = 'block';
+  document.getElementById('qrImgWrap').style.display = 'block';
+  document.getElementById('qrImgWrap').innerHTML = '';
+  var hint = document.getElementById('qrScanHint');
+  if (hint) hint.style.display = 'block';
+  var ps = document.getElementById('payStatus');
+  if (ps) {
+    ps.textContent = '⏳ Menunggu Pembayaran...';
+    ps.style.background = '#fef3c7';
+    ps.style.color = '#92400e';
+  }
   document.getElementById('modalBuy').classList.add('open');
   if (cachedPaket.length) {
     if (paketId) document.getElementById('buyPaket').value = String(paketId);
@@ -302,7 +368,8 @@ function openBuyModal(paketId) {
 }
 function closeBuyModal() {
   document.getElementById('modalBuy').classList.remove('open');
-  if (pollTimer) clearInterval(pollTimer);
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  clearAutoLoginTimers();
 }
 function processBuy(e) {
   e.preventDefault();
@@ -325,6 +392,10 @@ function processBuy(e) {
     if (!res.ok) { alert(res.message || 'Gagal membuat QRIS'); return; }
     document.getElementById('formBuy').style.display = 'none';
     document.getElementById('qrisBox').style.display = 'block';
+    document.getElementById('payTotal').style.display = 'block';
+    document.getElementById('qrImgWrap').style.display = 'block';
+    var hint = document.getElementById('qrScanHint');
+    if (hint) hint.style.display = 'block';
     document.getElementById('payTotal').textContent = 'Rp ' + Number(res.total).toLocaleString('id-ID');
     var qrSrc = res.qr_image || ('https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=' + encodeURIComponent(res.qr_string || ''));
     document.getElementById('qrImgWrap').innerHTML = '<img src="' + qrSrc + '" alt="QRIS">';
@@ -335,16 +406,40 @@ function processBuy(e) {
         .then(function(st){
           if (st.status === 'paid' || st.paid) {
             clearInterval(pollTimer);
+            pollTimer = null;
+            // Langsung hilangkan QRIS begitu pembayaran terverifikasi lunas
+            document.getElementById('qrImgWrap').innerHTML = '';
+            document.getElementById('qrImgWrap').style.display = 'none';
+            document.getElementById('payTotal').style.display = 'none';
+            var h = document.getElementById('qrScanHint');
+            if (h) h.style.display = 'none';
+
             var ps = document.getElementById('payStatus');
             ps.textContent = '✅ PEMBAYARAN LUNAS!';
             ps.style.background = '#dcfce7';
             ps.style.color = '#166534';
-            var vc = String(st.voucher || '');
+            var vc = String(st.voucher || '').trim();
             var box = document.getElementById('vcResult');
             box.style.display = 'block';
             box.innerHTML = '<div style="font-size:12px;font-weight:700;color:#166534;">Kode Voucher Aktif:</div>'
               + '<div class="vc-code">' + vc.replace(/</g,'&lt;') + '</div>'
+              + '<div id="autoLoginCd" style="font-size:12px;font-weight:800;color:#15803d;margin:6px 0 8px;">Auto-login dalam 10 detik...</div>'
               + '<button type="button" class="btn btn-grn" onclick="autoLogin(\'' + vc.replace(/'/g,"\\'") + '\')">🚀 Langsung Login Sekarang</button>';
+
+            if (vc) {
+              clearAutoLoginTimers();
+              var left = 10;
+              countdownTimer = setInterval(function(){
+                left--;
+                var cdEl = document.getElementById('autoLoginCd');
+                if (cdEl) cdEl.textContent = left > 0 ? ('Auto-login dalam ' + left + ' detik...') : 'Sedang login...';
+                if (left <= 0) { clearInterval(countdownTimer); countdownTimer = null; }
+              }, 1000);
+              autoLoginTimer = setTimeout(function(){
+                clearAutoLoginTimers();
+                autoLogin(vc);
+              }, 10000);
+            }
           }
         }).catch(function(){});
     }, 3000);
@@ -356,15 +451,24 @@ function processBuy(e) {
   });
 }
 function autoLogin(code) {
+  var vc = String(code || '').trim();
+  if (!vc) return;
   closeBuyModal();
   setMode('voucher');
-  document.getElementById('username').value = code;
-  document.getElementById('password').value = code;
-  if (typeof doLogin === 'function' && document.forms['sendin']) {
-    doLogin();
-    return;
+  document.getElementById('username').value = vc;
+  document.getElementById('password').value = vc;
+  if (typeof doChapLogin === 'function' && document.forms['sendin'] && typeof hexMD5 === 'function') {
+    var sAct = (document.forms['sendin'].getAttribute('action') || '');
+    if (sAct && sAct.indexOf('$(link-login-only)') === -1) {
+      doChapLogin();
+      return;
+    }
   }
-  document.forms['login'].submit();
+  var form = document.forms['login'];
+  if (form) {
+    form.action = resolveHotspotLoginUrl();
+    form.submit();
+  }
 }
 loadPaket();
 </script>
