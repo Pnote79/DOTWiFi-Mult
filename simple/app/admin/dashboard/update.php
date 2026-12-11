@@ -16,6 +16,7 @@ date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
 require_once __DIR__ . '/../../../../db/db.php';
+require_once __DIR__ . '/../../../../db/routers.php';
 
 session_ensure();
 
@@ -27,6 +28,17 @@ if (($_SESSION['role'] ?? '') !== 'admin') {
         exit;
     }
     header('Location: ' . URL_LOGIN);
+    exit;
+}
+
+if (!routerIsCurrentUserSuperAdmin()) {
+    if (!empty($_GET['ajax']) || !empty($_POST['ajax'])) {
+        http_response_code(403);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => 'Hanya Super Admin yang dapat mengelola pembaruan sistem.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    header('Location: ' . URL_HOME);
     exit;
 }
 

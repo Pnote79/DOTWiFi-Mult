@@ -227,12 +227,14 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_SETTINGS ?>">⚙️ Settings</a>
             </li>
+            <?php if ($sidebarIsSuperAdmin): ?>
             <li class="nav-item">
                 <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_UPDATE ?>">
                     <span>🔄 Update GitHub</span>
                     <span id="sidebar-update-badge" class="badge badge-warning badge-pill" style="display:none;font-size:10px;">NEW</span>
                 </a>
             </li>
+            <?php endif; ?>
         </ul>
     </div>
 
@@ -264,7 +266,7 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;
-window.DOIT_UPDATE_URL = <?= json_encode(URL_UPDATE) ?>;
+window.DOIT_UPDATE_URL = <?= $sidebarIsSuperAdmin ? json_encode(URL_UPDATE) : 'null' ?>;
 <?php if ($sidebarIsSuperAdmin && $sidebarRouterCsrf !== ''): ?>
 (function () {
     var sw = document.getElementById('sidebar-router-switcher');
