@@ -270,7 +270,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= incEsc(URL_INCOME_LIST) ?>" class="inc-pill">📋 Tagihan Bulanan</a>
         <a href="<?= incEsc(URL_INCOME_LIST) ?>?open=add" class="inc-pill add-btn">➕ Tambah Pelanggan</a>
         <a href="<?= incEsc(URL_INCOME_LIST) ?>?open=parent" class="inc-pill parent-btn">🗂️ Kelola Parent</a>
-        <button type="button" class="inc-pill" id="btn-theme" onclick="toggleIncTheme()">🌙 Mode</button>
     </div>
 </header>
 

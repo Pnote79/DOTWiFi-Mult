@@ -18,7 +18,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     window.openWifiModal = function (id, serial, ssid) {
         document.getElementById('wfDeviceId').value = id;

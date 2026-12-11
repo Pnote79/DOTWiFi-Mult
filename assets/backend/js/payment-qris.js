@@ -15,7 +15,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     /* ======================================================================
      * UTILITAS EMVCo QRIS (CRC16 CCITT-FALSE, PARSER TLV, KONVERTER DINAMIS)

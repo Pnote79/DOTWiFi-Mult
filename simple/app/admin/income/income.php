@@ -288,7 +288,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= incEsc(URL_INVOICE . '?settings=1') ?>" class="inc-pill">🎨 Tema Invoice &amp; Voucher</a>
         <button type="button" class="inc-pill add-btn" onclick="openCustomerModal('add')">➕ Tambah Pelanggan</button>
         <button type="button" class="inc-pill parent-btn" onclick="openParentModal()">🗂️ Kelola Parent (<?= $dbSavedCount ?> DB)</button>
-        <button type="button" class="inc-pill" id="btn-theme" onclick="toggleIncTheme()">🌙 Mode</button>
     </div>
 </header>
 

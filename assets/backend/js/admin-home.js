@@ -19,25 +19,15 @@
         logs:     false
     };
 
-    /* ---------- TEMA (sinkron dengan body.light di layout.php, tanpa reload) ---------- */
+    /* ---------- TEMA (dikendalikan penuh oleh DoitTheme di theme.js) ---------- */
     function isDarkMode() {
-        return !document.body.classList.contains('light');
+        return (document.documentElement.getAttribute('data-theme') || 'light') !== 'light';
     }
 
-    function applyTheme(mode) {
-        const dark = mode === 'dark';
-        document.body.classList.toggle('light', !dark);
-        $('#btn-theme').text(dark ? '☀️ Terang' : '🌙 Gelap');
-        updateChartTheme();
+    if (typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => { updateChartTheme(); })
+            .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     }
-
-    window.toggleTheme = function toggleTheme() {
-        const next = isDarkMode() ? 'light' : 'dark';
-        localStorage.setItem('theme', next);
-        applyTheme(next);
-    };
-
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     /* ---------- HELPERS ---------- */
     function formatRupiah(n) {

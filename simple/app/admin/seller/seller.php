@@ -405,7 +405,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <button type="button" class="sl-pill active" id="tabBtnSellers" onclick="switchTab('sellers')">👥 Seller (<?= $totalSellers ?>)</button>
         <button type="button" class="sl-pill" id="tabBtnLogs" onclick="switchTab('logs')">📜 Riwayat Top Up (<?= count($topupLogs) ?>)</button>
         <button type="button" class="sl-pill primary" onclick="openAddModal()">＋ Tambah Seller</button>
-        <button type="button" class="sl-pill" id="btn-theme" onclick="toggleSlTheme()">🌙 Gelap</button>
     </div>
 </header>
 

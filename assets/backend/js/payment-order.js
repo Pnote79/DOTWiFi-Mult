@@ -12,7 +12,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     window.openOrderDetail = function (d) {
         document.getElementById('mdOid').textContent    = d.order_id || '-';

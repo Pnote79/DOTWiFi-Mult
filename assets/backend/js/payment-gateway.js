@@ -23,7 +23,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     function selectGateway(gw) {
         gwInput.value = gw;

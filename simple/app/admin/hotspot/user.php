@@ -414,7 +414,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= hsEsc(URL_HOTSPOT_BINDING) ?>" class="hs-pill">🔗 Binding</a>
         <button type="button" class="hs-pill primary" onclick="$('#modalAddUser').modal('show')">＋ Tambah User</button>
         <button type="button" class="hs-pill" onclick="location.reload()">🔄</button>
-        <button type="button" class="hs-pill" id="btn-theme" onclick="toggleHsTheme()">🌙 Gelap</button>
     </div>
 </header>
 

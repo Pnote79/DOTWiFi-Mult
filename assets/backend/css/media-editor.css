@@ -48,16 +48,16 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 16px;
-    background: #ffffff;
+    background: var(--th-card, #ffffff);
     padding: 8px;
     border-radius: 14px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 4px 14px -8px rgba(15, 23, 42, .08);
+    border: 1px solid var(--th-border, #e2e8f0);
+    box-shadow: var(--th-shadow, 0 4px 14px -8px rgba(15, 23, 42, .08));
 }
 .me-tab-btn {
     border: 0;
     background: transparent;
-    color: #475569;
+    color: var(--th-muted, #475569);
     font-weight: 700;
     font-size: 13px;
     padding: 9px 16px;
@@ -69,11 +69,11 @@
     transition: all .15s ease;
 }
 .me-tab-btn:hover {
-    background: #f1f5f9;
-    color: #0f172a;
+    background: var(--th-card2, #f1f5f9);
+    color: var(--th-text, #0f172a);
 }
 .me-tab-btn.active {
-    background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    background: linear-gradient(135deg, var(--th-accent, #2563eb), var(--th-accent2, #0ea5e9));
     color: #ffffff;
     box-shadow: 0 6px 14px -6px rgba(37, 99, 235, .55);
 }
@@ -82,12 +82,13 @@
 
 /* CARDS */
 .me-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
+    background: var(--th-card, #ffffff);
+    border: 1px solid var(--th-border, #e2e8f0);
     border-radius: 16px;
     padding: 18px;
-    box-shadow: 0 8px 24px -16px rgba(15, 23, 42, .14);
+    box-shadow: var(--th-shadow, 0 8px 24px -16px rgba(15, 23, 42, .14));
     height: 100%;
+    color: var(--th-text, #0f172a);
 }
 .me-card-head {
     display: flex;
@@ -99,12 +100,12 @@
 .me-card-title {
     font-size: 15px;
     font-weight: 800;
-    color: #0f172a;
+    color: var(--th-text, #0f172a);
     margin: 0;
 }
 .me-card-sub {
     font-size: 12px;
-    color: #64748b;
+    color: var(--th-muted, #64748b);
     margin: 2px 0 0;
 }
 

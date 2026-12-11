@@ -18,7 +18,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     window.openAddBinding = function () {
         document.getElementById('bindModalTitle').textContent = '➕ Tambah IP Binding Baru';

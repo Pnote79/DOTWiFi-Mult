@@ -31,7 +31,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     window.toggleCreateMode = function () {
         const isAuto = document.getElementById('createMode').value === 'auto';

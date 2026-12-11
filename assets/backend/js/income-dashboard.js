@@ -7,26 +7,17 @@
     const monthlyData  = CFG.monthlyData || [];
     let chartInst      = null;
 
-    function applyTheme(mode) {
-        const dark = mode === 'dark';
-        document.body.classList.toggle('light', !dark);
-        const btn = document.getElementById('btn-theme');
-        if (btn) btn.textContent = dark ? '☀️ Terang' : '🌙 Gelap';
-        renderChart();
+    if (typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => { renderChart(); })
+            .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     }
-
-    window.toggleIncTheme = function () {
-        const next = document.body.classList.contains('light') ? 'dark' : 'light';
-        localStorage.setItem('theme', next);
-        applyTheme(next);
-    };
 
     function renderChart() {
         const canvas = document.getElementById('incomeDailyChart');
         if (!canvas || typeof Chart === 'undefined') return;
         if (chartInst) chartInst.destroy();
 
-        const dark = !document.body.classList.contains('light');
+        const dark = (document.documentElement.getAttribute('data-theme') || 'light') !== 'light';
         const grid = dark ? '#26303d' : '#e2e8f0';
         const tick = dark ? '#94a3b8' : '#64748b';
 
@@ -71,5 +62,5 @@
         });
     });
 
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
+    renderChart();
 })();

@@ -24,7 +24,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     window.setStatusFilter = function (st) {
         activeStatus = st;

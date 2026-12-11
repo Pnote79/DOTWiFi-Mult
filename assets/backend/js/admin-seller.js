@@ -23,7 +23,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     window.switchTab = function (tab) {
         const isSellers = tab === 'sellers';

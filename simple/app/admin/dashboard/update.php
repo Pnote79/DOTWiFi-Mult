@@ -1535,18 +1535,19 @@ require_once __DIR__ . '/../../../partials/layout.php';
     font-weight: 700;
 }
 .upd-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
+    background: var(--th-card, #ffffff);
+    border: 1px solid var(--th-border, #e2e8f0);
     border-radius: 15px;
-    box-shadow: 0 8px 22px -14px rgba(15, 23, 42, .14);
+    color: var(--th-text, #0f172a);
+    box-shadow: var(--th-shadow, 0 8px 22px -14px rgba(15, 23, 42, .14));
 }
 .upd-details-toggle {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: #f1f5f9;
-    border: 1px solid #cbd5e1;
-    color: #334155;
+    background: var(--th-card2, #f1f5f9);
+    border: 1px solid var(--th-border, #cbd5e1);
+    color: var(--th-text, #334155);
     padding: 6px 12px;
     border-radius: 9px;
     font-size: 12px;
@@ -1559,18 +1560,18 @@ require_once __DIR__ . '/../../../partials/layout.php';
     justify-content: space-between;
     gap: 10px;
     padding: 7px 12px;
-    border-bottom: 1px solid #f1f5f9;
+    border-bottom: 1px solid var(--th-border, #f1f5f9);
     font-size: 12.5px;
 }
 .upd-file-row:last-child { border-bottom: 0; }
-.upd-file-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #0f172a; word-break: break-all; }
+.upd-file-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--th-text, #0f172a); word-break: break-all; }
 .upd-badge-new { background: #dbeafe; color: #1d4ed8; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
 .upd-badge-mod { background: #fef3c7; color: #92400e; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
-.upd-commit-item { padding: 8px 0; border-bottom: 1px dashed #e2e8f0; font-size: 12.5px; }
+.upd-commit-item { padding: 8px 0; border-bottom: 1px dashed var(--th-border, #e2e8f0); font-size: 12.5px; }
 .upd-commit-item:last-child { border-bottom: 0; }
 </style>
 
-<div class="container-fluid py-3">
+<div class="container-fluid py-3 upd-wrap">
     <!-- HERO STATUS UPDATE (GAYA APP PRO) -->
     <section class="upd-hero" id="upd-hero-card">
         <div class="upd-hero-top">

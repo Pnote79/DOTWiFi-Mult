@@ -68,7 +68,6 @@ include __DIR__ . '/../../../partials/layout.php';
         </span>
         <span class="status-pill">🕒 <span id="clock">--:--:--</span></span>
         <button type="button" onclick="refreshAll()" class="btn-dash" id="btn-refresh" title="Muat ulang data">🔄 Refresh</button>
-        <button type="button" onclick="toggleTheme()" class="btn-dash" id="btn-theme">🌗 Mode</button>
     </div>
 </header>
 

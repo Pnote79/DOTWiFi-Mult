@@ -576,7 +576,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= hsEsc(URL_HOTSPOT_HOST) ?>" class="hs-pill">🖥️ Host</a>
         <a href="<?= hsEsc(URL_HOTSPOT_BINDING) ?>" class="hs-pill">🔗 Binding</a>
         <button type="button" class="hs-pill primary" onclick="openAddProfile()">＋ Tambah Profil</button>
-        <button type="button" class="hs-pill" id="btn-theme" onclick="toggleHsTheme()">🌙 Gelap</button>
     </div>
 </header>
 

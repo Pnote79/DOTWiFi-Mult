@@ -123,7 +123,6 @@ require_once __DIR__ . '/../../../partials/layout.php';
         <a href="<?= qrisEsc(URL_ORDER) ?>" class="py-pill">🧾 Order</a>
         <a href="<?= qrisEsc(URL_GATEWAY) ?>" class="py-pill">💳 Payment Gateway</a>
         <a href="<?= qrisEsc(URL_QRIS_TOOL) ?>" class="py-pill active">📷 QRIS Converter</a>
-        <button type="button" class="py-pill" id="btn-theme" onclick="toggleQrisTheme()">🌙 Gelap</button>
     </div>
 </header>
 

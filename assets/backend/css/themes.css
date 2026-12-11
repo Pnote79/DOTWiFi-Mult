@@ -252,3 +252,107 @@
 .doit-theme-dot[data-th="ocean"]   { background: linear-gradient(135deg, #0c2440, #06b6d4); }
 .doit-theme-dot[data-th="emerald"] { background: linear-gradient(135deg, #0d2821, #10b981); }
 .doit-theme-dot[data-th="royal"]   { background: linear-gradient(135deg, #1d1738, #8b5cf6); }
+
+/* Penyatuan penuh variabel CSS seluruh modul admin ke 5 tema global */
+:root[data-theme] body,
+:root[data-theme] body.light,
+:root[data-theme] body.dark {
+    --bg-body: var(--th-bg);
+    --bg-card: var(--th-card);
+    --bg-card-2: var(--th-card2);
+    --bg-header: var(--th-head);
+    --text-main: var(--th-text);
+    --text-muted: var(--th-muted);
+    --border-color: var(--th-border);
+    --border: var(--th-border);
+    --accent: var(--th-accent);
+    --shadow: var(--th-shadow);
+
+    --hs-bg: var(--th-bg);
+    --hs-card: var(--th-card);
+    --hs-soft: var(--th-card2);
+    --hs-text: var(--th-text);
+    --hs-muted: var(--th-muted);
+    --hs-border: var(--th-border);
+    --hs-shadow: var(--th-shadow);
+
+    --mk-bg: var(--th-bg);
+    --mk-card: var(--th-card);
+    --mk-soft: var(--th-card2);
+    --mk-text: var(--th-text);
+    --mk-muted: var(--th-muted);
+    --mk-border: var(--th-border);
+    --mk-shadow: var(--th-shadow);
+
+    --py-bg: var(--th-bg);
+    --py-card: var(--th-card);
+    --py-soft: var(--th-card2);
+    --py-text: var(--th-text);
+    --py-muted: var(--th-muted);
+    --py-border: var(--th-border);
+    --py-shadow: var(--th-shadow);
+
+    --inc-bg: var(--th-bg);
+    --inc-card: var(--th-card);
+    --inc-soft: var(--th-card2);
+    --inc-text: var(--th-text);
+    --inc-muted: var(--th-muted);
+    --inc-border: var(--th-border);
+    --inc-shadow: var(--th-shadow);
+
+    --sl-bg: var(--th-bg);
+    --sl-card: var(--th-card);
+    --sl-soft: var(--th-card2);
+    --sl-text: var(--th-text);
+    --sl-muted: var(--th-muted);
+    --sl-border: var(--th-border);
+    --sl-shadow: var(--th-shadow);
+
+    background-color: var(--th-bg);
+    color: var(--th-text);
+}
+
+:root[data-theme="dark"] .card,
+:root[data-theme="ocean"] .card,
+:root[data-theme="emerald"] .card,
+:root[data-theme="royal"] .card,
+:root[data-theme="dark"] .alert-light,
+:root[data-theme="ocean"] .alert-light,
+:root[data-theme="emerald"] .alert-light,
+:root[data-theme="royal"] .alert-light {
+    background-color: var(--th-card) !important;
+    color: var(--th-text) !important;
+    border-color: var(--th-border) !important;
+}
+
+:root[data-theme="dark"] .modal-header,
+:root[data-theme="ocean"] .modal-header,
+:root[data-theme="emerald"] .modal-header,
+:root[data-theme="royal"] .modal-header,
+:root[data-theme="dark"] .modal-footer,
+:root[data-theme="ocean"] .modal-footer,
+:root[data-theme="emerald"] .modal-footer,
+:root[data-theme="royal"] .modal-footer {
+    border-color: var(--th-border);
+}
+
+:root[data-theme="dark"] .close,
+:root[data-theme="ocean"] .close,
+:root[data-theme="emerald"] .close,
+:root[data-theme="royal"] .close {
+    color: var(--th-text);
+    text-shadow: none;
+}
+
+/* Ruang aman tombol menu ☰ pada halaman tanpa sticky topbar di layar HP */
+@media (max-width: 991.98px) {
+    .ag-wrap,
+    .bkp-wrap,
+    .upd-wrap,
+    .rt-wrap,
+    .me-wrap,
+    .tk-wrap,
+    .about-card {
+        padding-top: 56px !important;
+    }
+}

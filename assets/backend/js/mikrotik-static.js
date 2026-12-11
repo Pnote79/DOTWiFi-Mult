@@ -19,7 +19,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     function applyAutoState(enabled) {
         const btn = document.getElementById('btn-auto');

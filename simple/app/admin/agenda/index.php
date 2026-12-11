@@ -224,31 +224,31 @@ $bodyClass = 'light';
 $extraHead = <<<'CSS'
 .ag-wrap { padding: 18px 20px 36px; max-width: 1360px; margin: 0 auto; }
 .ag-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:18px; }
-.ag-head h2 { margin:0; font-size:1.35rem; font-weight:800; color:#0f172a; }
-.ag-head small { color:#64748b; }
+.ag-head h2 { margin:0; font-size:1.35rem; font-weight:800; color:var(--th-text, #0f172a); }
+.ag-head small { color:var(--th-muted, #64748b); }
 .ag-kpis { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; margin-bottom:18px; }
 @media (max-width:900px){ .ag-kpis { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @media (max-width:480px){ .ag-kpis { grid-template-columns:1fr; } }
-.ag-kpi { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:15px 16px; box-shadow:0 4px 14px rgba(15,23,42,.04); }
-.ag-kpi .k-lbl { font-size:12px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:.4px; }
-.ag-kpi .k-val { font-size:26px; font-weight:900; color:#0f172a; margin:4px 0 2px; line-height:1.1; }
-.ag-kpi .k-sub { font-size:12px; color:#64748b; }
+.ag-kpi { background:var(--th-card, #fff); border:1px solid var(--th-border, #e2e8f0); border-radius:14px; padding:15px 16px; box-shadow:var(--th-shadow, 0 4px 14px rgba(15,23,42,.04)); }
+.ag-kpi .k-lbl { font-size:12px; font-weight:700; color:var(--th-muted, #64748b); text-transform:uppercase; letter-spacing:.4px; }
+.ag-kpi .k-val { font-size:26px; font-weight:900; color:var(--th-text, #0f172a); margin:4px 0 2px; line-height:1.1; }
+.ag-kpi .k-sub { font-size:12px; color:var(--th-muted, #64748b); }
 .ag-kpi.psb { border-left:4px solid #10b981; }
 .ag-kpi.trb { border-left:4px solid #ef4444; }
 .ag-kpi.done { border-left:4px solid #2563eb; }
 .ag-kpi.all { border-left:4px solid #f59e0b; }
 
-.ag-card { background:#fff; border:1px solid #e2e8f0; border-radius:16px; overflow:hidden; box-shadow:0 6px 20px rgba(15,23,42,.05); }
-.ag-bar { padding:14px 16px; border-bottom:1px solid #e2e8f0; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:#f8fafc; }
+.ag-card { background:var(--th-card, #fff); border:1px solid var(--th-border, #e2e8f0); border-radius:16px; overflow:hidden; box-shadow:var(--th-shadow, 0 6px 20px rgba(15,23,42,.05)); }
+.ag-bar { padding:14px 16px; border-bottom:1px solid var(--th-border, #e2e8f0); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:var(--th-card2, #f8fafc); }
 .ag-tabs { display:flex; gap:6px; flex-wrap:wrap; }
-.ag-tab { padding:7px 13px; border-radius:10px; font-size:13px; font-weight:700; color:#475569; background:#e2e8f0; text-decoration:none !important; }
-.ag-tab.active { background:#0f172a; color:#fff; }
-.ag-tab.psb.active { background:#059669; color:#fff; }
-.ag-tab.trb.active { background:#dc2626; color:#fff; }
-.ag-tab.dep.active { background:#d97706; color:#fff; }
+.ag-tab { padding:7px 13px; border-radius:10px; font-size:13px; font-weight:700; color:var(--th-muted, #475569); background:var(--th-card, #e2e8f0); border:1px solid var(--th-border, #e2e8f0); text-decoration:none !important; }
+.ag-tab.active { background:var(--th-accent, #2563eb); border-color:transparent; color:#fff; }
+.ag-tab.psb.active { background:#059669; border-color:transparent; color:#fff; }
+.ag-tab.trb.active { background:#dc2626; border-color:transparent; color:#fff; }
+.ag-tab.dep.active { background:#d97706; border-color:transparent; color:#fff; }
 
-.ag-table th { font-size:11.5px; text-transform:uppercase; letter-spacing:.4px; color:#64748b; background:#f8fafc; border-top:0 !important; white-space:nowrap; }
-.ag-table td { vertical-align:middle !important; font-size:13px; }
+.ag-table th { font-size:11.5px; text-transform:uppercase; letter-spacing:.4px; color:var(--th-muted, #64748b); background:var(--th-card2, #f8fafc); border-top:0 !important; white-space:nowrap; }
+.ag-table td { vertical-align:middle !important; font-size:13px; color:var(--th-text, #0f172a); border-color:var(--th-border, #e2e8f0); }
 .badge-type-psb { background:#dcfce7; color:#15803d; font-weight:800; padding:4px 9px; border-radius:999px; font-size:11px; }
 .badge-type-trouble { background:#fee2e2; color:#b91c1c; font-weight:800; padding:4px 9px; border-radius:999px; font-size:11px; }
 .badge-type-deposit { background:#fef3c7; color:#b45309; font-weight:800; padding:4px 9px; border-radius:999px; font-size:11px; }

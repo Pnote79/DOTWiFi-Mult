@@ -103,12 +103,12 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
     <link rel="preconnect" href="https://code.jquery.com" crossorigin>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
-    <link rel="stylesheet" href="<?= htmlspecialchars(backend_asset('css/themes.css'), ENT_QUOTES, 'UTF-8') ?>">
     <link rel="stylesheet" href="<?= htmlspecialchars($backendCssUrl, ENT_QUOTES, 'UTF-8') ?>">
-    <script src="<?= htmlspecialchars(backend_asset('js/theme.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
     <?php foreach ($pageCss as $cssRel): ?>
     <link rel="stylesheet" href="<?= htmlspecialchars(backend_asset((string) $cssRel), ENT_QUOTES, 'UTF-8') ?>">
     <?php endforeach; ?>
+    <link rel="stylesheet" href="<?= htmlspecialchars(backend_asset('css/themes.css'), ENT_QUOTES, 'UTF-8') ?>">
+    <script src="<?= htmlspecialchars(backend_asset('js/theme.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
     <?php if ($extraHead !== ''): ?>
     <style>
         <?= $extraHead ?>

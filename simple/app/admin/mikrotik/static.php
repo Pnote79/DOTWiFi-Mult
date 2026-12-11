@@ -303,7 +303,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= mtEsc(URL_ACS) ?>" class="mk-pill">🛰️ ACS</a>
         <button type="button" class="mk-pill" id="btn-auto" onclick="toggleAutoRefresh()">⏱ Auto 30s</button>
         <button type="button" class="mk-pill" onclick="location.reload()">🔄 Refresh</button>
-        <button type="button" class="mk-pill" id="btn-theme" onclick="toggleMkTheme()">🌙 Gelap</button>
     </div>
 </header>
 

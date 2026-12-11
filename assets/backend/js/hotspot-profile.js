@@ -17,7 +17,6 @@
         localStorage.setItem('theme', next);
         applyTheme(next);
     };
-    applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 
     function updateProfitPreview() {
         const sell = parseInt(document.getElementById('f_price').value || '0', 10);

@@ -237,7 +237,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= hsEsc(URL_HOTSPOT_BINDING) ?>" class="hs-pill">🔗 Binding</a>
         <button type="button" class="hs-pill" id="btn-auto" onclick="toggleAutoRefresh()">⏱ Auto 30s</button>
         <button type="button" class="hs-pill" onclick="location.reload()">🔄</button>
-        <button type="button" class="hs-pill" id="btn-theme" onclick="toggleHsTheme()">🌙 Gelap</button>
     </div>
 </header>
 

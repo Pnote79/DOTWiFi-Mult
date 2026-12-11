@@ -275,7 +275,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= hsEsc(URL_HOTSPOT_HOST) ?>" class="hs-pill">🖥️ Host</a>
         <a href="<?= hsEsc(URL_HOTSPOT_BINDING) ?>" class="hs-pill active">🔗 Binding</a>
         <button type="button" class="hs-pill primary" onclick="openAddBinding()">＋ Tambah Binding</button>
-        <button type="button" class="hs-pill" id="btn-theme" onclick="toggleHsTheme()">🌙 Gelap</button>
     </div>
 </header>
 

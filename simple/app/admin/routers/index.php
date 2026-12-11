@@ -288,8 +288,8 @@ require_once __DIR__ . '/../../../partials/layout.php';
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
-    background: #fff;
-    border: 1px solid #e2e8f0;
+    background: var(--th-card, #fff);
+    border: 1px solid var(--th-border, #e2e8f0);
     border-radius: 14px;
     padding: 8px;
     margin-bottom: 16px;
@@ -297,7 +297,7 @@ require_once __DIR__ . '/../../../partials/layout.php';
 .mr-tab-btn {
     border: 0;
     background: transparent;
-    color: #475569;
+    color: var(--th-muted, #475569);
     font-weight: 700;
     font-size: 13px;
     padding: 9px 16px;
@@ -305,7 +305,7 @@ require_once __DIR__ . '/../../../partials/layout.php';
     cursor: pointer;
 }
 .mr-tab-btn.active {
-    background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    background: linear-gradient(135deg, var(--th-accent, #2563eb), var(--th-accent2, #0ea5e9));
     color: #fff;
 }
 .mr-pane { display: none; }
@@ -316,32 +316,33 @@ require_once __DIR__ . '/../../../partials/layout.php';
     gap: 14px;
 }
 .mr-card {
-    background: #fff;
-    border: 1px solid #e2e8f0;
+    background: var(--th-card, #fff);
+    border: 1px solid var(--th-border, #e2e8f0);
     border-radius: 16px;
     padding: 16px;
-    box-shadow: 0 8px 22px -14px rgba(15, 23, 42, .14);
+    color: var(--th-text, #0f172a);
+    box-shadow: var(--th-shadow, 0 8px 22px -14px rgba(15, 23, 42, .14));
     display: flex;
     flex-direction: column;
     gap: 10px;
 }
 .mr-card.is-current {
-    border: 2px solid #2563eb;
+    border: 2px solid var(--th-accent, #2563eb);
     box-shadow: 0 12px 28px -14px rgba(37, 99, 235, .35);
 }
-.mr-brand { font-size: 1.08rem; font-weight: 900; line-height: 1.2; }
+.mr-brand { font-size: 1.08rem; font-weight: 900; line-height: 1.2; color: var(--th-text, #0f172a); }
 .mr-meta-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 6px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
+    background: var(--th-card2, #f8fafc);
+    border: 1px solid var(--th-border, #e2e8f0);
     border-radius: 10px;
     padding: 9px 10px;
     font-size: 11.5px;
 }
-.mr-meta-grid span { color: #64748b; display: block; font-size: 10.5px; }
-.mr-meta-grid strong { color: #0f172a; word-break: break-all; }
+.mr-meta-grid span { color: var(--th-muted, #64748b); display: block; font-size: 10.5px; }
+.mr-meta-grid strong { color: var(--th-text, #0f172a); word-break: break-all; }
 .mr-links-stack {
     display: flex;
     flex-direction: column;

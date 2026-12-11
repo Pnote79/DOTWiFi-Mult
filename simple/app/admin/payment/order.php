@@ -359,7 +359,6 @@ require_once __DIR__ . '/../../../partials/layout.php';
         <a href="<?= payEsc(URL_GATEWAY) ?>" class="py-pill">💳 Payment Gateway</a>
         <a href="<?= payEsc(URL_QRIS_TOOL) ?>" class="py-pill">📷 QRIS Converter</a>
         <button type="button" class="py-pill" onclick="location.reload()">🔄 Refresh</button>
-        <button type="button" class="py-pill" id="btn-theme" onclick="togglePayTheme()">🌙 Gelap</button>
     </div>
 </header>
 

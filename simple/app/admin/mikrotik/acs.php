@@ -511,7 +511,6 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= acsEsc(URL_STATIC_AP) ?>" class="mk-pill">📡 Static / AP</a>
         <a href="<?= acsEsc(URL_ACS) ?>" class="mk-pill active">🛰️ ACS</a>
         <button type="button" class="mk-pill" onclick="location.reload()">🔄 Refresh</button>
-        <button type="button" class="mk-pill" id="btn-theme" onclick="toggleMkTheme()">🌙 Gelap</button>
     </div>
 </header>
 
