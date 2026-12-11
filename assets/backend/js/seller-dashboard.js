@@ -125,12 +125,7 @@
         return arr;
     }
 
-    let SHUFFLED_GRADIENTS = shuffleGradients();
-
-    window.shuffleVoucherColors = function () {
-        SHUFFLED_GRADIENTS = shuffleGradients();
-        renderPackages();
-    };
+    const SHUFFLED_GRADIENTS = shuffleGradients();
 
     function getSelectedPkg() {
         return state.packages.find(p => Number(p.id) === Number(state.selectedPkgId)) || null;

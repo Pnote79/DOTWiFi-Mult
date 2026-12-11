@@ -161,7 +161,6 @@ $bootPayload = [
                     <h2>🎟️ Pilih Paket Hotspot</h2>
                     <p>Ketuk kartu voucher untuk langsung generate dengan saldo Anda.</p>
                 </div>
-                <button type="button" class="btn-shuffle-color" onclick="shuffleVoucherColors()" title="Acak Warna Kartu Voucher">🎨 Acak Warna</button>
             </div>
             <div class="pkg-grid" id="pkg-grid"></div>
         </div>
