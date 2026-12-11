@@ -259,9 +259,14 @@ function updIsProtectedPath(string $relPath): bool
         || str_starts_with($low, 'uploads/')
         || str_starts_with($low, '.git/')
         || str_starts_with($low, 'backups/')
+        || str_starts_with($low, 'assets/media/')
+        || str_starts_with($low, 'assets/uploads/')
+        || str_starts_with($low, '.well-known/')
         || str_contains($low, 'coffee_check')
-        || str_contains($low, 'upload-github')
         || $low === '.env'
+        || $low === '.user.ini'
+        || $low === 'php.ini'
+        || $low === 'error_log'
         || $low === 'config/local.php'
         || $low === 'storage'
         || $low === 'uploads'
@@ -740,6 +745,7 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
     $hiddenCnt    = 0;
     $sameCount    = 0;
     $remoteVerPhp = '';
+    $remoteMap    = [];
 
     try {
         updIterateZipEntries($zipPath, static function (string $entryName, string $raw) use (
@@ -748,7 +754,8 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
             &$modulesMap,
             &$hiddenCnt,
             &$sameCount,
-            &$remoteVerPhp
+            &$remoteVerPhp,
+            &$remoteMap
         ): void {
             $slashPos = strpos($entryName, '/');
             if ($slashPos === false) {
@@ -758,6 +765,7 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
             if ($rel === null) {
                 return;
             }
+            $remoteMap[strtolower($rel)] = true;
             if (updIsProtectedPath($rel) || updIsHiddenRepoPath($rel)) {
                 $hiddenCnt++;
                 return;
@@ -796,6 +804,13 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
     } catch (Throwable $zipErr) {
         @unlink($zipPath);
         throw $zipErr;
+    }
+
+    // Deteksi file lokal usang di server yang sudah tidak ada lagi di GitHub (termasuk upload-github.bat)
+    foreach (updFindObsoleteLocalFiles($projectRoot, $remoteMap) as $obs) {
+        $cat = (string) $obs['category'];
+        $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
+        $changed[] = $obs;
     }
 
     usort($changed, static fn(array $a, array $b): int => strcmp($a['path'], $b['path']));
@@ -936,6 +951,7 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
     $modulesMap = [];
     $hiddenCnt  = 0;
     $sameCount  = 0;
+    $remoteMap  = [];
 
     foreach ($tree as $item) {
         if (($item['type'] ?? '') !== 'blob') {
@@ -945,6 +961,7 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
         if ($rel === null) {
             continue;
         }
+        $remoteMap[strtolower($rel)] = true;
         if (updIsProtectedPath($rel) || updIsHiddenRepoPath($rel)) {
             $hiddenCnt++;
             continue;
@@ -976,6 +993,12 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
         } else {
             $sameCount++;
         }
+    }
+
+    foreach (updFindObsoleteLocalFiles($projectRoot, $remoteMap) as $obs) {
+        $cat = (string) $obs['category'];
+        $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
+        $changed[] = $obs;
     }
 
     usort($changed, static fn(array $a, array $b): int => strcmp($a['path'], $b['path']));
@@ -1053,6 +1076,93 @@ function updListBackups(string $backupBase): array
         ];
     }
     return $out;
+}
+
+function updFindObsoleteLocalFiles(string $projectRoot, array $remotePathsLower): array
+{
+    // Pengaman: jangan pernah menghapus file lokal bila daftar remote tidak lengkap
+    if (count($remotePathsLower) < 30 || !is_dir($projectRoot)) {
+        return [];
+    }
+
+    $skipDirs = [
+        '.git', 'storage', 'uploads', 'backups', 'node_modules', 'vendor',
+        '.well-known', 'cgi-bin', '.vscode', '.idea',
+    ];
+    $skipSubPrefixes = ['assets/media/', 'assets/uploads/'];
+    $obsolete        = [];
+
+    try {
+        $dirIt = new RecursiveDirectoryIterator($projectRoot, FilesystemIterator::SKIP_DOTS);
+        $filter = new RecursiveCallbackFilterIterator(
+            $dirIt,
+            static function (SplFileInfo $current) use ($projectRoot, $skipDirs, $skipSubPrefixes): bool {
+                $abs = str_replace('\\', '/', $current->getPathname());
+                $pre = rtrim(str_replace('\\', '/', $projectRoot), '/') . '/';
+                if (!str_starts_with($abs, $pre)) {
+                    return false;
+                }
+                $rel = ltrim(substr($abs, strlen($pre)), '/');
+                $low = strtolower($rel);
+                if ($current->isDir()) {
+                    $first = explode('/', $low, 2)[0];
+                    if (in_array($first, $skipDirs, true) || str_starts_with($first, '.')) {
+                        return false;
+                    }
+                    foreach ($skipSubPrefixes as $sp) {
+                        if (str_starts_with($low . '/', $sp)) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+        );
+        $it = new RecursiveIteratorIterator($filter, RecursiveIteratorIterator::LEAVES_ONLY);
+        $pre = rtrim(str_replace('\\', '/', $projectRoot), '/') . '/';
+
+        foreach ($it as $file) {
+            if (!$file->isFile()) {
+                continue;
+            }
+            $abs = str_replace('\\', '/', $file->getPathname());
+            if (!str_starts_with($abs, $pre)) {
+                continue;
+            }
+            $rel = updCleanRelPath(substr($abs, strlen($pre)));
+            if ($rel === null) {
+                continue;
+            }
+            $low = strtolower($rel);
+            if (isset($remotePathsLower[$low])) {
+                continue;
+            }
+            if (updIsProtectedPath($rel)) {
+                continue;
+            }
+            // Jangan hapus dotfile server (.htaccess, .gitignore) atau dokumentasi lain kecuali upload-github*
+            $base = basename($low);
+            $isUploadBat = str_starts_with($base, 'upload-github');
+            if (!$isUploadBat && updIsHiddenRepoPath($rel)) {
+                continue;
+            }
+            if ($base === '.htaccess' || $base === 'error_log') {
+                continue;
+            }
+
+            $obsolete[] = [
+                'path'     => $rel,
+                'status'   => 'deleted',
+                'size'     => (int) (@$file->getSize() ?: 0),
+                'sha'      => '',
+                'category' => '🧹 Pembersihan File Usang',
+            ];
+        }
+    } catch (Throwable) {
+        return [];
+    }
+
+    return $obsolete;
 }
 
 function updRemoveDirRecursive(string $dir): void
@@ -1361,24 +1471,31 @@ if ($ajaxAct !== '') {
             if (is_array($selectedInput) && count($selectedInput) > 0) {
                 foreach ($selectedInput as $p) {
                     $clean = updCleanRelPath((string) $p);
-                    if ($clean !== null && !updIsProtectedPath($clean) && !updIsHiddenRepoPath($clean)) {
+                    if ($clean !== null && !updIsProtectedPath($clean)) {
                         $wantedMap[$clean] = true;
                     }
                 }
             }
 
-            $targets = [];
+            $writeTargets  = [];
+            $deleteTargets = [];
             foreach ($check['changed_files'] as $cf) {
-                $p = (string) $cf['path'];
+                $p  = (string) $cf['path'];
+                $st = (string) ($cf['status'] ?? 'modified');
                 if ($wantedMap !== [] && !isset($wantedMap[$p])) {
                     continue;
                 }
-                if (!updIsProtectedPath($p) && !updIsHiddenRepoPath($p)) {
-                    $targets[$p] = $cf;
+                if (updIsProtectedPath($p)) {
+                    continue;
+                }
+                if ($st === 'deleted') {
+                    $deleteTargets[$p] = $cf;
+                } elseif (!updIsHiddenRepoPath($p)) {
+                    $writeTargets[$p] = $cf;
                 }
             }
 
-            if (empty($targets)) {
+            if (empty($writeTargets) && empty($deleteTargets)) {
                 updJsonOut(['ok' => false, 'message' => 'Sistem sudah versi terbaru. Tidak ada pembaruan untuk dipasang.'], 400);
             }
 
@@ -1391,12 +1508,13 @@ if ($ajaxAct !== '') {
                 throw new RuntimeException('Gagal membuat folder backup ' . $bkId);
             }
 
+            $targets      = $writeTargets;
             $fileContents = [];
             $usedZip      = false;
 
             // Prioritas 1: Baca langsung dari cache ZIP codeload (0 request tambahan ke GitHub, tanpa butuh ZipArchive!)
             $cachedZip = (string) ($check['zip_cache'] ?? '');
-            if (updCanReadZip() && $cachedZip !== '' && is_file($cachedZip)) {
+            if (!empty($targets) && updCanReadZip() && $cachedZip !== '' && is_file($cachedZip)) {
                 try {
                     updIterateZipEntries($cachedZip, static function (string $entryName, string $raw) use ($targets, &$fileContents): void {
                         $slashPos = strpos($entryName, '/');
@@ -1415,7 +1533,7 @@ if ($ajaxAct !== '') {
             }
 
             // Prioritas 2: Unduh ZIP (codeload bila tanpa token, zipball API bila dengan token)
-            if (!$usedZip && updCanReadZip() && count($targets) > 2) {
+            if (!empty($targets) && !$usedZip && updCanReadZip() && count($targets) > 2) {
                 $zipUrl = $token !== ''
                     ? "https://api.github.com/repos/{$owner}/{$repo}/zipball/" . rawurlencode($sha)
                     : 'https://codeload.github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/zip/' . rawurlencode($sha);
@@ -1443,7 +1561,7 @@ if ($ajaxAct !== '') {
                 }
             }
 
-            if (!$usedZip) {
+            if (!empty($targets) && !$usedZip) {
                 foreach ($targets as $rel => $cf) {
                     if (isset($fileContents[$rel])) {
                         continue;
@@ -1470,6 +1588,7 @@ if ($ajaxAct !== '') {
             $backedUp = [];
             $added    = [];
             $updated  = [];
+            $deleted  = [];
             $failed   = [];
 
             foreach ($targets as $rel => $cf) {
@@ -1502,6 +1621,39 @@ if ($ajaxAct !== '') {
                 $updated[] = $rel;
             }
 
+            // Hapus file usang yang sudah tidak ada di GitHub (dengan backup otomatis ke $bkDir agar bisa Rollback)
+            $rootReal = realpath($projectRoot) ?: $projectRoot;
+            foreach ($deleteTargets as $rel => $cf) {
+                $absTarget = $projectRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
+                if (!is_file($absTarget)) {
+                    continue;
+                }
+                $bkFile = $bkDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
+                if (!is_dir(dirname($bkFile))) {
+                    @mkdir(dirname($bkFile), 0750, true);
+                }
+                @copy($absTarget, $bkFile);
+                $backedUp[] = $rel;
+
+                if (@unlink($absTarget)) {
+                    $deleted[] = $rel;
+                    // Hapus folder induk bila sekarang kosong
+                    $parent = dirname($absTarget);
+                    while ($parent !== '' && $parent !== $rootReal && str_starts_with($parent, $rootReal)) {
+                        $items = @scandir($parent);
+                        if (!is_array($items) || count($items) > 2) {
+                            break;
+                        }
+                        if (!@rmdir($parent)) {
+                            break;
+                        }
+                        $parent = dirname($parent);
+                    }
+                } else {
+                    $failed[] = $rel;
+                }
+            }
+
             file_put_contents(
                 $bkDir . DIRECTORY_SEPARATOR . 'manifest.json',
                 (string) json_encode([
@@ -1514,16 +1666,18 @@ if ($ajaxAct !== '') {
                     'backed_up'  => $backedUp,
                     'added'      => $added,
                     'updated'    => $updated,
+                    'deleted'    => $deleted,
                     'failed'     => $failed,
                 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             );
 
-            $remainCnt = max(0, count($check['changed_files']) - count($updated));
+            $doneCnt   = count($updated) + count($deleted);
+            $remainCnt = max(0, count($check['changed_files']) - $doneCnt);
             updSaveConfig([
                 'gh_last_sha'      => $sha,
                 'gh_last_msg'      => substr($check['latest_msg'], 0, 180),
                 'gh_last_updated'  => date('Y-m-d H:i:s') . ' WIB',
-                'gh_last_file_cnt' => (string) count($updated),
+                'gh_last_file_cnt' => (string) $doneCnt,
                 'gh_auto_ts'       => (string) time(),
                 'gh_auto_cnt'      => (string) $remainCnt,
             ]);
@@ -1532,16 +1686,24 @@ if ($ajaxAct !== '') {
                 @opcache_reset();
             }
 
-            $msg = 'Pembaruan berhasil dipasang! (' . count($updated) . ' komponen diperbarui, backup otomatis: ' . $bkId . ').';
+            $msgParts = [];
+            if (!empty($updated)) {
+                $msgParts[] = count($updated) . ' file diperbarui';
+            }
+            if (!empty($deleted)) {
+                $msgParts[] = count($deleted) . ' file usang dihapus';
+            }
+            $msg = 'Pembaruan berhasil dipasang! (' . implode(', ', $msgParts ?: ['selesai']) . ', backup otomatis: ' . $bkId . ').';
             if (!empty($failed)) {
-                $msg .= ' ' . count($failed) . ' gagal ditulis (cek izin folder).';
+                $msg .= ' ' . count($failed) . ' gagal diproses (cek izin folder).';
             }
 
             updJsonOut([
-                'ok'        => empty($failed) || !empty($updated),
+                'ok'        => empty($failed) || !empty($updated) || !empty($deleted),
                 'message'   => $msg,
                 'backup_id' => $bkId,
                 'updated'   => $updated,
+                'deleted'   => $deleted,
                 'failed'    => $failed,
                 'backups'   => updListBackups($backupBase),
             ]);
@@ -1702,6 +1864,7 @@ require_once __DIR__ . '/../../../partials/layout.php';
 .upd-file-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--th-text, #0f172a); word-break: break-all; }
 .upd-badge-new { background: #dbeafe; color: #1d4ed8; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
 .upd-badge-mod { background: #fef3c7; color: #92400e; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
+.upd-badge-del { background: #fee2e2; color: #b91c1c; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
 .upd-commit-item { padding: 8px 0; border-bottom: 1px dashed var(--th-border, #e2e8f0); font-size: 12.5px; }
 .upd-commit-item:last-child { border-bottom: 0; }
 </style>
@@ -1959,7 +2122,7 @@ async function checkGitHubUpdate() {
                     </div>
                     <div class="d-flex align-items-center text-nowrap" style="gap:6px;">
                         <small class="text-muted">${fmtBytes(f.size)}</small>
-                        <span class="${f.status === 'new' ? 'upd-badge-new' : 'upd-badge-mod'}">${f.status === 'new' ? 'BARU' : 'UPDATE'}</span>
+                        <span class="${f.status === 'new' ? 'upd-badge-new' : (f.status === 'deleted' ? 'upd-badge-del' : 'upd-badge-mod')}">${f.status === 'new' ? 'BARU' : (f.status === 'deleted' ? 'HAPUS' : 'UPDATE')}</span>
                     </div>
                 </label>
             `).join('');
