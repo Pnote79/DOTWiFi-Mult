@@ -51,6 +51,7 @@ if (!function_exists('panelRoutes')) {
             'admin/map'      => ['file' => 'app/admin/map/index.php',        'auth' => 'admin'],
             'admin/teknisi'  => ['file' => 'app/admin/teknisi/manage.php',   'auth' => 'admin'],
             'admin/settings' => ['file' => 'app/admin/dashboard/index.php',  'auth' => 'admin'],
+            'admin/routers'  => ['file' => 'app/admin/routers/index.php',    'auth' => 'admin'],
             'admin/media'    => ['file' => 'app/admin/media/index.php',      'auth' => 'admin'],
             'admin/update'   => ['file' => 'app/admin/dashboard/update.php', 'auth' => 'admin'],
             'admin/about'    => ['file' => 'app/admin/dashboard/about.php',  'auth' => 'admin'],
@@ -106,6 +107,7 @@ if (!defined('URL_TEKNISI'))       define('URL_TEKNISI',       BASE_URL . '/tekn
 if (!defined('URL_TEKNISI_API'))   define('URL_TEKNISI_API',   BASE_URL . '/teknisi/api');
 if (!defined('URL_API_MAP'))       define('URL_API_MAP',       BASE_URL . '/rpc/map');
 if (!defined('URL_SETTINGS'))      define('URL_SETTINGS',      BASE_URL . '/admin/settings');
+if (!defined('URL_ROUTERS'))       define('URL_ROUTERS',       BASE_URL . '/admin/routers');
 if (!defined('URL_MEDIA'))         define('URL_MEDIA',         BASE_URL . '/admin/media');
 if (!defined('URL_UPDATE'))        define('URL_UPDATE',        BASE_URL . '/admin/update');
 if (!defined('URL_ABOUT'))         define('URL_ABOUT',         BASE_URL . '/admin/about');

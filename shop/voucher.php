@@ -63,11 +63,15 @@ function normalizeRouterDate(?string $value): string
 
 function hotspotProfileFromPaket(array $paket): string
 {
+    $ctxProfile = function_exists('routerContextVal')
+        ? routerContextVal('hotspot_profile', defined('HOTSPOT_PROFILE') ? (string) HOTSPOT_PROFILE : '')
+        : (defined('HOTSPOT_PROFILE') ? (string) HOTSPOT_PROFILE : '');
+
     return trim((string)(
         $paket['profile']
         ?? $paket['name']
         ?? $paket['nama']
-        ?? HOTSPOT_PROFILE
+        ?? ($ctxProfile !== '' ? $ctxProfile : null)
         ?? 'default'
     )) ?: 'default';
 }
@@ -415,11 +419,14 @@ function redeemMemberVoucher(string $queueId, string $code): array
 
     // Pastikan queue benar-benar milik parent yang diizinkan.
     $queue = null;
+    $activeParent = function_exists('routerContextVal')
+        ? routerContextVal('queue_parent', defined('QUEUE_PARENT') ? (string) QUEUE_PARENT : '')
+        : (defined('QUEUE_PARENT') ? (string) QUEUE_PARENT : '');
 
     foreach (api('/queue/simple/print') as $candidate) {
         if (
             (string)($candidate['.id'] ?? '') === $queueId &&
-            (string)($candidate['parent'] ?? '') === (string)QUEUE_PARENT
+            (string)($candidate['parent'] ?? '') === $activeParent
         ) {
             $queue = $candidate;
             break;

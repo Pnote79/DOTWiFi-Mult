@@ -8,6 +8,7 @@ if (!defined('BASE_URL')) {
     define('BASE_URL', rtrim($base, '/'));
 }
 require_once __DIR__ . '/helpers.php';
+session_ensure();
 require_once __DIR__ . '/../../config/router-config.php';
 require_once __DIR__ . '/../../config/router-api.php';
 
@@ -60,23 +61,44 @@ private const ROUTES = [
         session_regenerate_id(true);
 
         $role = (string) ($user['role'] ?? 'seller');
+        $assignedRouterId = (int) ($user['router_id'] ?? 0);
+        $isSuperAdmin     = ($role === 'admin') && (((int) ($user['is_superadmin'] ?? 0)) === 1 || $assignedRouterId === 0);
 
-        $_SESSION['sell']     = $user['username'];
-        $_SESSION['username'] = $user['username'];
-        $_SESSION['user_id']  = (int) $user['id'];
-        $_SESSION['role']     = $role;
+        $_SESSION['sell']               = $user['username'];
+        $_SESSION['username']           = $user['username'];
+        $_SESSION['user_id']            = (int) $user['id'];
+        $_SESSION['role']               = $role;
+        $_SESSION['is_superadmin']      = $isSuperAdmin ? 1 : 0;
+        $_SESSION['assigned_router_id'] = $assignedRouterId;
 
-        // Cek router MikroTik
+        // Pilih router sesuai penugasan admin/seller/teknisi (Multi-Router Tenant)
+        $targetRouter = [];
+        if (function_exists('routerFindById') && $assignedRouterId > 0) {
+            $targetRouter = routerFindById($assignedRouterId) ?? [];
+        }
+        if (empty($targetRouter) && function_exists('routerResolveActive')) {
+            $targetRouter = routerResolveActive();
+        }
+
+        $rId   = (int) ($targetRouter['id'] ?? ROUTER_ID);
+        $rHost = trim((string) ($targetRouter['host'] ?? ROUTER_HOST));
+        $rPort = (int) ($targetRouter['port'] ?? ROUTER_PORT ?: 8728);
+        $rUser = (string) ($targetRouter['username'] ?? ROUTER_USER);
+        $rPass = (string) ($targetRouter['password'] ?? ROUTER_PASS);
+
+        // Cek router MikroTik milik tenant/user ini
         $online = false;
-        if (ROUTER_HOST !== '' && ROUTER_USER !== '' && ROUTER_PASS !== '') {
-            $_SESSION['router_id']   = ROUTER_ID;
-            $_SESSION['router_ip']   = ROUTER_HOST;
-            $_SESSION['router_port'] = ROUTER_PORT;
-            $_SESSION['router_user'] = ROUTER_USER;
-            $_SESSION['router_pass'] = ROUTER_PASS;
-            $online = self::isRouterOnline(ROUTER_HOST, ROUTER_PORT);
+        if ($rHost !== '' && $rUser !== '' && $rPass !== '') {
+            $_SESSION['active_router_id'] = $rId;
+            $_SESSION['router_id']        = $rId;
+            $_SESSION['router_ip']        = $rHost;
+            $_SESSION['router_port']      = $rPort;
+            $_SESSION['router_user']      = $rUser;
+            $_SESSION['router_pass']      = $rPass;
+            $online = self::isRouterOnline($rHost, $rPort);
         } else {
-            $_SESSION['router_ip'] = null;
+            $_SESSION['active_router_id'] = $rId;
+            $_SESSION['router_ip']        = null;
         }
         $_SESSION['mt_status'] = $online ? 'online' : 'offline';
 
@@ -119,8 +141,11 @@ private const ROUTES = [
 
     private static function findUser(string $username): ?array
     {
+        if (function_exists('routerEnsureSchema')) {
+            routerEnsureSchema();
+        }
         $stmt = db()->prepare(
-            'SELECT id, username, password_hash, role, is_active
+            'SELECT id, username, password_hash, role, is_active, router_id, is_superadmin
              FROM users
              WHERE username = :username
              LIMIT 1'

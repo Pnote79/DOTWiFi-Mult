@@ -54,12 +54,15 @@
         return v >= 1000 ? `${(v / 1000).toFixed(2)} km` : `${Math.round(v)} m`;
     }
 
-    function buildPinIcon(node, liveInfo) {
+    function buildPinIcon(node, liveInfo, isMoving = false) {
         const meta = TYPE_META[node.type] || TYPE_META.odp;
         const effStatus = liveInfo ? liveInfo.live_state : (node.status || 'aktif');
         const stCls = effStatus && effStatus !== 'aktif' ? ` s-${effStatus}` : '';
+        const mvCls = isMoving ? ' is-moving' : '';
         let tag = '';
-        if ((node.type === 'odp' || node.type === 'odc') && Number(node.capacity) > 0) {
+        if (isMoving) {
+            tag = '<span class="nm-pin-tag" style="background:#f59e0b;color:#fff;">GESER</span>';
+        } else if ((node.type === 'odp' || node.type === 'odc') && Number(node.capacity) > 0) {
             tag = `<span class="nm-pin-tag">${Number(node.used_ports) || 0}/${Number(node.capacity)}</span>`;
         } else if (liveInfo) {
             if (liveInfo.live_state === 'aktif') {
@@ -70,7 +73,7 @@
         }
         return L.divIcon({
             className: 'nm-pin-wrap',
-            html: `<div class="nm-pin t-${esc(node.type)}${stCls}"><span class="ico">${meta.ico}</span>${tag}</div>`,
+            html: `<div class="nm-pin t-${esc(node.type)}${stCls}${mvCls}"><span class="ico">${meta.ico}</span>${tag}</div>`,
             iconSize: [34, 34],
             iconAnchor: [17, 34],
             popupAnchor: [0, -34]
@@ -90,12 +93,14 @@
             nodes: [],
             links: [],
             summary: {},
-            mode: 'view', // 'view' | 'add_node' | 'draw_link'
+            mode: 'view', // 'view' | 'add_node' | 'draw_link' | 'move_node'
             addType: 'odp',
             drawType: 'distribusi',
             drawPoints: [],
             drawFromId: null,
             drawToId: null,
+            movingNodeId: 0,
+            movingDraft: null,
             pendingPrefill: null,
             filters: { server: true, odc: true, odp: true, tiang: true, ap: true, pelanggan: true, links: true },
             listTab: 'nodes',
@@ -104,6 +109,7 @@
             mtCounts: {},
             mtSource: 'all',
             mtUnmappedOnly: false,
+            qpSource: 'all',
             liveByNode: {},
             liveSummary: null,
             liveCheckedAt: '',
@@ -189,14 +195,24 @@
                 <form data-form="node">
                     <input type="hidden" name="id" value="0">
                     <div class="nm-quick-pick" data-el="quick-pick-box">
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
-                            <strong style="font-size:11.5px;color:#1e3a8a;">⚡ Isi Cepat dari PPPoE Secret / Netwatch MikroTik</strong>
-                            <button type="button" class="nm-btn" style="padding:3px 8px;font-size:11px;" data-act="qp-load">🔄 Muat Daftar</button>
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+                            <strong style="font-size:12.5px;color:#1e3a8a;">⚡ Isi Cepat dari PPPoE Secret (Name) / Netwatch (Comment)</strong>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <div class="nm-qp-tabs" data-el="qp-tabs">
+                                    <button type="button" class="nm-qp-tab active" data-qpsrc="all">Semua</button>
+                                    <button type="button" class="nm-qp-tab" data-qpsrc="pppoe">🔑 PPPoE</button>
+                                    <button type="button" class="nm-qp-tab" data-qpsrc="netwatch">📡 Netwatch</button>
+                                    <button type="button" class="nm-qp-tab" data-qpsrc="queue">📋 Queue</button>
+                                </div>
+                                <button type="button" class="nm-btn" style="padding:4px 9px;font-size:11.5px;" data-act="qp-load">🔄 Muat</button>
+                            </div>
                         </div>
-                        <div style="display:flex;gap:6px;">
-                            <input type="text" class="nm-input" style="width:38%;padding:5px 8px;font-size:12px;" placeholder="Filter nama/IP..." data-el="qp-filter">
-                            <select class="nm-select" style="flex:1;padding:5px 8px;font-size:12px;" data-el="qp-select">
-                                <option value="">— Pilih PPPoE Secret atau Host Netwatch —</option>
+                        <div class="nm-qp-controls">
+                            <div class="nm-qp-search-row">
+                                <input type="text" class="nm-input" placeholder="🔍 Cari Name PPPoE, Comment Netwatch, IP Address, atau Profil..." data-el="qp-filter" autocomplete="off">
+                            </div>
+                            <select class="nm-qp-select" data-el="qp-select">
+                                <option value="">— Pilih PPPoE Secret (Name) atau Host Netwatch (Comment) —</option>
                             </select>
                         </div>
                     </div>
@@ -286,6 +302,7 @@
                         </div>
                     </div>
                     <div class="nm-modal-ft">
+                        <button type="button" class="nm-btn" data-act="start-move-node" style="margin-right:auto;background:#fef3c7;border-color:#f59e0b;color:#92400e;display:none;" title="Buka kunci pin & geser posisi titik ini di peta">✋ Geser Titik di Peta</button>
                         <button type="button" class="nm-btn" data-close="node">Batal</button>
                         <button type="submit" class="nm-btn nm-btn-primary">💾 Simpan Titik</button>
                     </div>
@@ -358,7 +375,7 @@
 
         <!-- MODAL IMPORT PELANGGAN PPPOE & NETWATCH MIKROTIK -->
         <div class="nm-modal-bg" data-modal="mt">
-            <div class="nm-modal" style="max-width:640px;">
+            <div class="nm-modal" style="max-width:760px;">
                 <div class="nm-modal-hd">
                     <h3>⚡ Tambah dari PPPoE Secret &amp; Tool Netwatch</h3>
                     <button type="button" class="nm-close" data-close="mt">×</button>
@@ -426,6 +443,9 @@
         const gpsLayer  = L.layerGroup().addTo(map);
 
         let editingLinkPoints = [];
+        let activeMovingMarker = null;
+        let activeMovingAttached = [];
+        let renderedLinksRef = [];
 
         async function apiCall(action, method = 'GET', body = null) {
             const url = `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}action=${encodeURIComponent(action)}`;
@@ -457,6 +477,14 @@
                 drawLayer.clearLayers();
             }
 
+            if (mode !== 'move_node' && state.movingNodeId > 0) {
+                state.movingNodeId = 0;
+                state.movingDraft  = null;
+                activeMovingMarker = null;
+                activeMovingAttached = [];
+                renderAll();
+            }
+
             if (mode === 'add_node') {
                 const tm = TYPE_META[state.addType] || TYPE_META.odp;
                 const extra = state.pendingPrefill && state.pendingPrefill.name
@@ -477,6 +505,19 @@
                 bActs.innerHTML = `
                     <button type="button" class="nm-btn" data-bact="undo">↩ Undo</button>
                     <button type="button" class="nm-btn nm-btn-success" data-bact="finish-link">✅ Selesai &amp; Simpan</button>
+                    <button type="button" class="nm-btn" data-bact="cancel">✖ Batal</button>
+                `;
+                q('[data-el="map"]').style.cursor = 'crosshair';
+            } else if (mode === 'move_node') {
+                const mvNode = state.nodes.find((x) => Number(x.id) === Number(state.movingNodeId));
+                const coordTxt = state.movingDraft
+                    ? ` (<code>${state.movingDraft[0].toFixed(6)}, ${state.movingDraft[1].toFixed(6)}</code>)`
+                    : '';
+                banner.className = 'nm-mode-banner show move';
+                bText.innerHTML = `✋ Mode Geser Titik: <b>${esc(mvNode ? mvNode.name : '')}</b>${coordTxt} — Seret pin kuning atau klik lokasi baru di peta. Jalur kabel otomatis ikut bergeser.`;
+                bActs.innerHTML = `
+                    <button type="button" class="nm-btn nm-btn-primary" data-bact="gps-move">📍 GPS Saya</button>
+                    <button type="button" class="nm-btn nm-btn-success" data-bact="save-move">💾 Simpan Posisi</button>
                     <button type="button" class="nm-btn" data-bact="cancel">✖ Batal</button>
                 `;
                 q('[data-el="map"]').style.cursor = 'crosshair';
@@ -550,8 +591,13 @@
             const autoRow = q('[data-el="auto-link-row"]');
             if (autoRow) autoRow.style.display = isEdit ? 'none' : '';
 
+            const moveBtn = q('[data-act="start-move-node"]');
+            if (moveBtn) moveBtn.style.display = isEdit ? '' : 'none';
+
+            const qpFilterEl = q('[data-el="qp-filter"]');
+            if (qpFilterEl) qpFilterEl.value = '';
             populateQuickPicker();
-            if (!state.mtClients.length && !isEdit) {
+            if (!state.mtClients.length) {
                 fetchMikrotikSnapshotList('', false);
             }
 
@@ -618,6 +664,9 @@
             linkLayer.clearLayers();
 
             const bounds = [];
+            const renderedLinks = [];
+            activeMovingMarker = null;
+            activeMovingAttached = [];
 
             // Render Jalur Kabel
             if (state.filters.links) {
@@ -631,6 +680,7 @@
                         opacity: 0.9,
                         dashArray: lk.status === 'gangguan' ? '8, 6' : lm.dash
                     }).addTo(linkLayer);
+                    renderedLinks.push({ lk, poly });
                     lk.points.forEach((pt) => bounds.push(pt));
 
                     const popHtml = `
@@ -660,14 +710,64 @@
             }
 
             // Render Titik / Marker
+            renderedLinksRef = renderedLinks;
+            function collectAttachedLinks(nodeObj) {
+                const oldLat = Number(nodeObj.lat);
+                const oldLng = Number(nodeObj.lng);
+                const tol = 0.00003;
+                const list = [];
+                renderedLinks.forEach(({ lk, poly }) => {
+                    if (!Array.isArray(lk.points) || lk.points.length < 2) return;
+                    const lastIdx = lk.points.length - 1;
+                    const fromId = Number(lk.from_node_id || 0);
+                    const toId   = Number(lk.to_node_id || 0);
+                    const firstNear = Math.abs(Number(lk.points[0][0]) - oldLat) <= tol
+                        && Math.abs(Number(lk.points[0][1]) - oldLng) <= tol;
+                    const lastNear = Math.abs(Number(lk.points[lastIdx][0]) - oldLat) <= tol
+                        && Math.abs(Number(lk.points[lastIdx][1]) - oldLng) <= tol;
+                    const moveStart = (fromId === Number(nodeObj.id)) || (fromId === 0 && firstNear);
+                    const moveEnd   = (toId === Number(nodeObj.id)) || (toId === 0 && lastNear);
+                    if (moveStart || moveEnd) {
+                        list.push({
+                            poly,
+                            moveStart,
+                            moveEnd,
+                            pts: lk.points.map((p) => [Number(p[0]), Number(p[1])])
+                        });
+                    }
+                });
+                return list;
+            }
+
             state.nodes.forEach((n) => {
                 if (!state.filters[n.type]) return;
-                const pos = [Number(n.lat), Number(n.lng)];
+                const isMoving = state.mode === 'move_node' && Number(state.movingNodeId) === Number(n.id);
+                const pos = (isMoving && state.movingDraft)
+                    ? [Number(state.movingDraft[0]), Number(state.movingDraft[1])]
+                    : [Number(n.lat), Number(n.lng)];
                 bounds.push(pos);
                 const tm = TYPE_META[n.type] || TYPE_META.odp;
                 const lv = state.liveByNode[String(n.id)] || null;
                 const effStatus = lv ? lv.live_state : (n.status || 'aktif');
-                const mk = L.marker(pos, { icon: buildPinIcon(n, lv), draggable: true }).addTo(nodeLayer);
+                // Pin terkunci (draggable: false) secara default agar tidak tergeser tanpa sengaja;
+                // hanya titik yang dipilih dari menu Edit (Mode Geser) yang bisa diseret.
+                const mk = L.marker(pos, {
+                    icon: buildPinIcon(n, lv, isMoving),
+                    draggable: isMoving,
+                    zIndexOffset: isMoving ? 1000 : 0
+                }).addTo(nodeLayer);
+
+                if (isMoving) {
+                    activeMovingMarker = mk;
+                    activeMovingAttached = collectAttachedLinks(n);
+                    if (state.movingDraft) {
+                        activeMovingAttached.forEach((item) => {
+                            if (item.moveStart) item.pts[0] = pos;
+                            if (item.moveEnd)   item.pts[item.pts.length - 1] = pos;
+                            item.poly.setLatLngs(item.pts);
+                        });
+                    }
+                }
 
                 mk.on('click', () => {
                     if (state.mode === 'draw_link') {
@@ -678,17 +778,24 @@
                     }
                 });
 
-                mk.on('dragend', async (ev) => {
-                    const ll = ev.target.getLatLng();
-                    try {
-                        const res = await apiCall('move_node', 'POST', { id: n.id, lat: ll.lat, lng: ll.lng });
-                        applyMapData(res);
-                        toast(`Koordinat ${n.name} disimpan.`);
-                    } catch (err) {
-                        toast(err.message, 'err');
-                        renderAll();
-                    }
-                });
+                if (isMoving) {
+                    mk.on('drag', (ev) => {
+                        const ll = ev.target.getLatLng();
+                        const curPt = [ll.lat, ll.lng];
+                        state.movingDraft = curPt;
+                        activeMovingAttached.forEach((item) => {
+                            if (item.moveStart) item.pts[0] = curPt;
+                            if (item.moveEnd)   item.pts[item.pts.length - 1] = curPt;
+                            item.poly.setLatLngs(item.pts);
+                        });
+                    });
+
+                    mk.on('dragend', (ev) => {
+                        const ll = ev.target.getLatLng();
+                        state.movingDraft = [ll.lat, ll.lng];
+                        setMode('move_node');
+                    });
+                }
 
                 const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${pos[0]},${pos[1]}`;
                 const waDigits = String(n.phone || '').replace(/\D+/g, '').replace(/^0/, '62');
@@ -928,6 +1035,33 @@
             );
         }
 
+        function updateMovingPreview(lat, lng) {
+            const pt = [Number(lat), Number(lng)];
+            state.movingDraft = pt;
+            if (activeMovingMarker) {
+                activeMovingMarker.setLatLng(pt);
+            }
+            activeMovingAttached.forEach((item) => {
+                if (item.moveStart) item.pts[0] = pt;
+                if (item.moveEnd)   item.pts[item.pts.length - 1] = pt;
+                item.poly.setLatLngs(item.pts);
+            });
+            setMode('move_node');
+        }
+
+        function startMoveNodeById(nodeId) {
+            const target = state.nodes.find((x) => Number(x.id) === Number(nodeId));
+            if (!target) return;
+            q('[data-modal="node"]').classList.remove('open');
+            map.closePopup();
+            state.movingNodeId = Number(target.id);
+            state.movingDraft  = [Number(target.lat), Number(target.lng)];
+            setMode('move_node');
+            renderAll();
+            map.panTo([Number(target.lat), Number(target.lng)]);
+            toast(`Pin "${target.name}" dibuka. Seret pin kuning atau klik lokasi baru, lalu klik Simpan Posisi.`);
+        }
+
         // Map Click Listener
         map.on('click', (ev) => {
             if (state.mode === 'add_node') {
@@ -936,6 +1070,8 @@
             } else if (state.mode === 'draw_link') {
                 state.drawPoints.push([Number(ev.latlng.lat.toFixed(7)), Number(ev.latlng.lng.toFixed(7))]);
                 redrawTempLine();
+            } else if (state.mode === 'move_node' && state.movingNodeId > 0) {
+                updateMovingPreview(ev.latlng.lat, ev.latlng.lng);
             }
         });
 
@@ -962,7 +1098,7 @@
             else toast('Belum ada titik di peta.', 'err');
         });
 
-        q('[data-el="banner-actions"]').addEventListener('click', (e) => {
+        q('[data-el="banner-actions"]').addEventListener('click', async (e) => {
             const act = e.target.closest('[data-bact]')?.dataset.bact;
             if (!act) return;
             if (act === 'cancel') setMode('view');
@@ -982,6 +1118,31 @@
                     const pre = Object.assign({ type: state.addType, lat, lng }, state.pendingPrefill || {});
                     openNodeModal(pre);
                 });
+            }
+            if (act === 'gps-move') {
+                locateMe((lat, lng) => {
+                    updateMovingPreview(lat, lng);
+                });
+            }
+            if (act === 'save-move') {
+                if (state.movingNodeId <= 0 || !state.movingDraft) return;
+                const mvNode = state.nodes.find((x) => Number(x.id) === Number(state.movingNodeId));
+                try {
+                    const res = await apiCall('move_node', 'POST', {
+                        id: state.movingNodeId,
+                        lat: state.movingDraft[0],
+                        lng: state.movingDraft[1]
+                    });
+                    state.movingNodeId = 0;
+                    state.movingDraft  = null;
+                    activeMovingMarker = null;
+                    activeMovingAttached = [];
+                    setMode('view');
+                    applyMapData(res);
+                    toast(`Posisi ${mvNode ? mvNode.name : 'titik'} & jalur kabel berhasil disimpan.`);
+                } catch (err) {
+                    toast(err.message, 'err');
+                }
             }
         });
 
@@ -1009,6 +1170,12 @@
 
         root.querySelectorAll('[data-close]').forEach((btn) => {
             btn.addEventListener('click', () => q(`[data-modal="${btn.dataset.close}"]`).classList.remove('open'));
+        });
+
+        q('[data-act="start-move-node"]').addEventListener('click', () => {
+            const form = q('[data-form="node"]');
+            const nid  = Number(form.elements.id.value || 0);
+            if (nid > 0) startMoveNodeById(nid);
         });
 
         q('[data-act="fill-gps"]').addEventListener('click', () => {
@@ -1069,18 +1236,39 @@
             return parts.join(' | ');
         }
 
+        function getClientDisplayLabel(c) {
+            if (c.source === 'pppoe') {
+                return (c.username || c.name || '').trim();
+            }
+            if (c.source === 'netwatch') {
+                return (c.comment || c.name || c.ip || '').trim();
+            }
+            return (c.name || c.username || c.ip || '').trim();
+        }
+
         function populateQuickPicker() {
             const sel = q('[data-el="qp-select"]');
             if (!sel) return;
             const flt = (q('[data-el="qp-filter"]')?.value || '').trim().toLowerCase();
-            const opts = ['<option value="">— Pilih PPPoE Secret atau Host Netwatch —</option>'];
+            const matched = [];
             state.mtClients.forEach((c, idx) => {
+                if (state.qpSource !== 'all' && c.source !== state.qpSource) return;
                 const hay = `${c.name} ${c.username} ${c.ip} ${c.source} ${c.profile} ${c.comment}`.toLowerCase();
                 if (flt && !hay.includes(flt)) return;
-                const srcTag = c.source === 'pppoe' ? '🔑 PPPoE' : (c.source === 'netwatch' ? '📡 NW' : '📋 SQ');
+                matched.push({ c, idx });
+            });
+            const opts = [`<option value="">— Pilih dari ${matched.length} data PPPoE (Name) / Netwatch (Comment) —</option>`];
+            matched.forEach(({ c, idx }) => {
+                const srcTag = c.source === 'pppoe' ? 'PPPoE' : (c.source === 'netwatch' ? 'Netwatch' : 'Queue');
                 const stDot  = c.is_active ? '🟢' : (c.status === 'nonaktif' ? '⚪' : '🔴');
                 const mapTag = c.mapped ? ' [Di Peta]' : '';
-                opts.push(`<option value="${idx}">${stDot} [${srcTag}] ${esc(c.name)} ${c.ip ? '(' + esc(c.ip) + ')' : ''}${mapTag}</option>`);
+                const lbl    = getClientDisplayLabel(c);
+                const extra  = c.source === 'pppoe'
+                    ? (c.ip ? ` · IP ${c.ip}` : '') + (c.profile ? ` · ${c.profile}` : '')
+                    : (c.source === 'netwatch'
+                        ? (c.ip && c.ip !== lbl ? ` · IP ${c.ip}` : '')
+                        : (c.ip ? ` · IP ${c.ip}` : ''));
+                opts.push(`<option value="${idx}">${stDot} [${srcTag}] ${esc(lbl)}${esc(extra)}${mapTag}</option>`);
             });
             sel.innerHTML = opts.join('');
         }
@@ -1139,19 +1327,23 @@
                     ? (c.is_active ? 'AKTIF (ONLINE)' : (c.status === 'nonaktif' ? 'DISABLED' : 'OFFLINE'))
                     : (c.source === 'netwatch' ? (c.is_active ? 'UP' : (c.status === 'nonaktif' ? 'DISABLED' : 'DOWN')) : c.status.toUpperCase());
                 const detailParts = [];
+                const displayLbl = getClientDisplayLabel(c);
+                if (c.source === 'pppoe' && c.username) detailParts.push(`Name PPPoE: <code>${esc(c.username)}</code>`);
+                if (c.source === 'netwatch') detailParts.push(`Comment: <b>${esc(c.comment || '(tanpa comment)')}</b>`);
                 if (c.ip) detailParts.push(`IP: <code>${esc(c.ip)}</code>`);
-                if (c.username) detailParts.push(`User: <code>${esc(c.username)}</code>`);
+                if (c.source === 'queue' && c.username) detailParts.push(`Queue: <code>${esc(c.username)}</code>`);
                 if (c.profile) detailParts.push(`Profil: <b>${esc(c.profile)}</b>`);
                 if (c.uptime) detailParts.push(`Uptime: <b>${esc(c.uptime)}</b>`);
                 if (c.since) detailParts.push(`Sejak: <b>${esc(c.since)}</b>`);
                 if (!c.is_active && c.last_logout) detailParts.push(`Last logout: ${esc(c.last_logout)}`);
                 if (c.caller_id) detailParts.push(`MAC: <code>${esc(c.caller_id)}</code>`);
+                if (c.source === 'pppoe' && c.comment && c.comment !== c.username) detailParts.push(`Comment: ${esc(c.comment)}`);
 
                 return `
                 <div class="nm-mt-row${c.mapped ? ' is-mapped' : ''}">
                     <div style="min-width:0;">
                         <div style="font-weight:800;font-size:12.5px;color:#0f172a;display:flex;flex-wrap:wrap;align-items:center;gap:5px;">
-                            <span>${esc(c.name)}</span>
+                            <span>${esc(displayLbl)}</span>
                             <span class="nm-badge ${badgeCls}">${srcLabel} · ${esc(stLabel)}</span>
                             ${c.mapped ? '<span class="nm-badge aktif">✅ Di Peta</span>' : ''}
                         </div>
@@ -1188,9 +1380,10 @@
                     const chosenType = c.suggested_type || 'pelanggan';
                     state.addType = chosenType;
                     q('[data-el="add-type"]').value = chosenType;
+                    const displayLbl = getClientDisplayLabel(c);
                     state.pendingPrefill = {
                         type: chosenType,
-                        name: c.name,
+                        name: displayLbl,
                         ip_address: c.ip || '',
                         pppoe_user: c.username || '',
                         phone: c.phone || '',
@@ -1198,7 +1391,7 @@
                         notes: buildNotesFromClient(c)
                     };
                     setMode('add_node');
-                    toast(`Klik lokasi di peta atau tekan "Pakai GPS Saya" untuk ${c.name}.`);
+                    toast(`Klik lokasi di peta atau tekan "Pakai GPS Saya" untuk ${displayLbl}.`);
                 };
             });
         }
@@ -1225,23 +1418,31 @@
             });
         });
 
-        // Quick Picker di dalam Modal Tambah Titik
+        // Quick Picker di dalam Modal Tambah / Edit Titik
         q('[data-act="qp-load"]').addEventListener('click', () => fetchMikrotikSnapshotList('', false));
         q('[data-el="qp-filter"]').addEventListener('input', populateQuickPicker);
+        root.querySelectorAll('[data-qpsrc]').forEach((tab) => {
+            tab.addEventListener('click', () => {
+                state.qpSource = tab.dataset.qpsrc;
+                root.querySelectorAll('[data-qpsrc]').forEach((x) => x.classList.toggle('active', x.dataset.qpsrc === state.qpSource));
+                populateQuickPicker();
+            });
+        });
         q('[data-el="qp-select"]').addEventListener('change', (e) => {
             const idx = e.target.value;
             if (idx === '') return;
             const c = state.mtClients[Number(idx)];
             if (!c) return;
+            const displayLbl = getClientDisplayLabel(c);
             const form = q('[data-form="node"]');
             form.elements.type.value       = c.suggested_type || 'pelanggan';
-            form.elements.name.value       = c.name || '';
+            form.elements.name.value       = displayLbl;
             form.elements.pppoe_user.value = c.username || '';
             form.elements.ip_address.value = c.ip || '';
             form.elements.status.value     = c.map_status || 'aktif';
             if (c.phone) form.elements.phone.value = c.phone;
             form.elements.notes.value      = buildNotesFromClient(c);
-            toast(`Data ${c.name} diisi otomatis (${c.source.toUpperCase()}).`);
+            toast(`Data ${displayLbl} diisi otomatis (${c.source.toUpperCase()}).`);
         });
 
         function startPinCustomer(prefill = {}) {

@@ -479,6 +479,7 @@ function instBuildDatabases(array $form): array
             CREATE TABLE IF NOT EXISTS mikrotik_devices (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
                 name            TEXT NOT NULL DEFAULT '',
+                slug            TEXT NOT NULL DEFAULT '',
                 host            TEXT NOT NULL,
                 port            INTEGER NOT NULL DEFAULT 8728,
                 username        TEXT NOT NULL,
@@ -488,6 +489,9 @@ function instBuildDatabases(array $form): array
                 acs_url         TEXT NOT NULL DEFAULT '',
                 queue_parent    TEXT NOT NULL DEFAULT '',
                 hotspot_profile TEXT NOT NULL DEFAULT '',
+                wa_admin        TEXT NOT NULL DEFAULT '',
+                qris_static     TEXT NOT NULL DEFAULT '',
+                notes           TEXT NOT NULL DEFAULT '',
                 is_active       INTEGER NOT NULL DEFAULT 1,
                 created_at      DATETIME DEFAULT (datetime('now', '+7 hours'))
             )
@@ -516,6 +520,8 @@ function instBuildDatabases(array $form): array
                 chat_id       TEXT NOT NULL DEFAULT '',
                 balance       INTEGER NOT NULL DEFAULT 0,
                 is_active     INTEGER NOT NULL DEFAULT 1,
+                router_id     INTEGER DEFAULT NULL,
+                is_superadmin INTEGER NOT NULL DEFAULT 0,
                 created_at    DATETIME DEFAULT (datetime('now', '+7 hours'))
             )
         ");
@@ -700,13 +706,14 @@ function instBuildDatabases(array $form): array
         $adminWa   = trim((string) ($form['admin_phone'] ?? ''));
 
         $stAdmin = $appPdo->prepare(
-            "INSERT INTO users (username, password_hash, role, phone, balance, is_active)
-             VALUES (:u, :ph, 'admin', :phone, 0, 1)
+            "INSERT INTO users (username, password_hash, role, phone, balance, is_active, is_superadmin)
+             VALUES (:u, :ph, 'admin', :phone, 0, 1, 1)
              ON CONFLICT(username) DO UPDATE SET
                  password_hash = excluded.password_hash,
                  role          = 'admin',
                  phone         = excluded.phone,
-                 is_active     = 1"
+                 is_active     = 1,
+                 is_superadmin = 1"
         );
         $stAdmin->execute([
             ':u'     => $adminUser,

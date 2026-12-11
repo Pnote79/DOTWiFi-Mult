@@ -79,12 +79,19 @@ try {
 
         case 'save':
             $id  = (int) ($input['id'] ?? 0);
+            $isSa = function_exists('routerIsCurrentUserSuperAdmin') ? routerIsCurrentUserSuperAdmin() : true;
+            $assignedRid = (int) ($_SESSION['assigned_router_id'] ?? 0);
+            if (!$isSa && $assignedRid > 0) {
+                $id = $assignedRid;
+            }
             $res = $id > 0 ? mt_update($pdo, $id, $input) : mt_save($pdo, $input);
             if (!empty($res['ok'])) {
-                $_SESSION['router_ip']   = (string) ($input['host'] ?? '');
-                $_SESSION['router_port'] = (int) (($input['port'] ?? 8728) ?: 8728);
-                $_SESSION['router_user'] = (string) ($input['username'] ?? '');
-                $_SESSION['router_pass'] = (string) ($input['password'] ?? '');
+                $_SESSION['active_router_id'] = (int) ($res['id'] ?? $id);
+                $_SESSION['router_id']        = (int) ($res['id'] ?? $id);
+                $_SESSION['router_ip']        = (string) ($input['host'] ?? '');
+                $_SESSION['router_port']      = (int) (($input['port'] ?? 8728) ?: 8728);
+                $_SESSION['router_user']      = (string) ($input['username'] ?? '');
+                $_SESSION['router_pass']      = (string) ($input['password'] ?? '');
             }
             break;
 

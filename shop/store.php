@@ -35,6 +35,8 @@ const ORDER_COLUMNS = [
     'settle_source',
     'error',
     'tg_pending_msgs',
+    'router_id',
+    'router_slug',
 ];
 
 function getDbConnection(): PDO
@@ -77,7 +79,9 @@ function getDbConnection(): PDO
             paid_at       DATETIME,
             settle_source   TEXT NOT NULL DEFAULT '',
             error           TEXT NOT NULL DEFAULT '',
-            tg_pending_msgs TEXT NOT NULL DEFAULT ''
+            tg_pending_msgs TEXT NOT NULL DEFAULT '',
+            router_id       INTEGER NOT NULL DEFAULT 0,
+            router_slug     TEXT NOT NULL DEFAULT ''
         )
     ");
 
@@ -88,6 +92,8 @@ function getDbConnection(): PDO
         "ALTER TABLE orders ADD COLUMN settle_source TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN error TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN tg_pending_msgs TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE orders ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE orders ADD COLUMN router_slug TEXT NOT NULL DEFAULT ''",
     ] as $migration) {
         try {
             $pdo->exec($migration);

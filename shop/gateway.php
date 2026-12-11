@@ -127,6 +127,24 @@ if (!function_exists('makeGateway')) {
             return null;
         }
 
+        // Tentukan nama merchant berdasarkan brand router aktif
+        $merchant = 'KWHotspot';
+        if (defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '') {
+            $merchant = str_replace('@', '', trim((string) HOTSPOT_DNS));
+        } elseif (defined('ROUTER_NAME') && trim((string) ROUTER_NAME) !== '') {
+            $merchant = trim((string) ROUTER_NAME);
+        } elseif (defined('MERCHANT_NAME') && trim((string) MERCHANT_NAME) !== '') {
+            $merchant = (string) MERCHANT_NAME;
+        }
+
+        // 0. Prioritas tertinggi: QRIS Kustom per-Router (Multi-Router / Multi-Admin)
+        if (defined('ROUTER_QRIS_STATIC') && trim((string) ROUTER_QRIS_STATIC) !== '') {
+            return new PayhookStaticGateway(
+                trim((string) ROUTER_QRIS_STATIC),
+                $merchant
+            );
+        }
+
         // 1. Utama: dari SQLite store.php via getStaticQris() di qris_helper.php
         // qris_helper.php harus sudah versi SQLite: getStaticQris(?PDO $pdo)
         // dan di dalamnya pakai getDbConnection() kalau $pdo null.
@@ -137,7 +155,7 @@ if (!function_exists('makeGateway')) {
 
                 return new PayhookStaticGateway(
                     $static,
-                    defined('MERCHANT_NAME') ? (string)MERCHANT_NAME : 'KWHotspot'
+                    $merchant
                 );
             } catch (Throwable $e) {
                 // Lanjut ke fallback
@@ -151,7 +169,7 @@ if (!function_exists('makeGateway')) {
 
         return new PayhookStaticGateway(
             (string)QRIS_STATIC_STRING,
-            defined('MERCHANT_NAME') ? (string)MERCHANT_NAME : 'KWHotspot'
+            $merchant
         );
     }
 }

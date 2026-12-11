@@ -129,6 +129,8 @@ if ($action === 'buy') {
             'qr_string'   => $qrString,
             'qr_image'    => $qrImage,
             'expires_at'  => $expiredAt,
+            'router_id'   => defined('ROUTER_ID') ? (int) ROUTER_ID : 0,
+            'router_slug' => defined('ROUTER_SLUG') ? (string) ROUTER_SLUG : '',
         ]);
 
         jsonResponse([

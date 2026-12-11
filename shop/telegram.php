@@ -37,10 +37,16 @@ function shopTgNormalizeWa(string $phone): string
 
 function shopTgBrand(): string
 {
-    $raw = (defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '')
-        ? trim((string) HOTSPOT_DNS)
-        : 'KWHotspot';
-    return preg_replace('/[\s@]+/', '', $raw) ?: 'KWHotspot';
+    $raw = '';
+    if (function_exists('routerContextVal')) {
+        $raw = routerContextVal('hotspot_dns', routerContextVal('name', ''));
+    }
+    if ($raw === '') {
+        $raw = (defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '')
+            ? trim((string) HOTSPOT_DNS)
+            : ((defined('ROUTER_NAME') && trim((string) ROUTER_NAME) !== '') ? trim((string) ROUTER_NAME) : 'KWHotspot');
+    }
+    return str_replace('@', '', trim($raw)) ?: 'KWHotspot';
 }
 
 function shopTgConfig(): array

@@ -230,7 +230,7 @@ function parseRouterUptime(string $value): int
     return 0;
 }
 
-function jsonResponse(array $data, int $status = 200): never
+function jsonResponse(array $data, int $status = 200): void
 {
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
@@ -722,6 +722,8 @@ function handlePay(): void
             'qr_string' => $qrString,
             'qr_image' => $qrImage,
             'expires_at' => $expiredAt,
+            'router_id' => defined('ROUTER_ID') ? (int) ROUTER_ID : 0,
+            'router_slug' => defined('ROUTER_SLUG') ? (string) ROUTER_SLUG : '',
         ]);
 
         jsonResponse([
@@ -823,6 +825,8 @@ function handleBuy(): void
             'qr_string' => $qrString,
             'qr_image' => $qrImage,
             'expires_at' => $expiredAt,
+            'router_id' => defined('ROUTER_ID') ? (int) ROUTER_ID : 0,
+            'router_slug' => defined('ROUTER_SLUG') ? (string) ROUTER_SLUG : '',
         ]);
 
         jsonResponse([
@@ -908,9 +912,15 @@ function handleStatus(): void
         && !empty($order['queue_id'])
     ) {
         try {
-            $invoice = withRouterLock(
+            $orderRouter = function_exists('settleResolveOrderRouter')
+                ? settleResolveOrderRouter($order)
+                : null;
+            $readInv = static fn() => withRouterLock(
                 static fn() => readInvoiceFromQueue((string) $order['queue_id'])
             );
+            $invoice = function_exists('routerRunWith')
+                ? routerRunWith($orderRouter, $readInv)
+                : $readInv();
 
             if ($invoice !== null && isPaid((string) $invoice['status'])) {
                 markPaidFromQueue(
@@ -1062,6 +1072,9 @@ function buildClientAppConfig(?string $apiUrl = null): array
         'brand_dn'      => $brandDn,
         'brand_ns'      => $brandNs,
         'brand_name'    => $brandName,
+        'router_id'     => defined('ROUTER_ID') ? (int) ROUTER_ID : 0,
+        'router_slug'   => defined('ROUTER_SLUG') ? (string) ROUTER_SLUG : '',
+        'wa_admin'      => defined('ROUTER_WA_ADMIN') && ROUTER_WA_ADMIN !== '' ? ROUTER_WA_ADMIN : '',
         'voucher_tpl'   => $voucherTpl,
         'media'         => $mediaCfg,
         'router_name'   => defined('ROUTER_NAME') ? ROUTER_NAME : $brandName,

@@ -64,6 +64,27 @@ try {
 } catch (Throwable) {
     $panelMedia = ['favicon' => '', 'logo' => ''];
 }
+
+$sidebarRouters      = [];
+$sidebarIsSuperAdmin = false;
+$sidebarActiveRid    = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
+$sidebarRouterCsrf   = '';
+try {
+    $routersLib = dirname(__DIR__, 2) . '/db/routers.php';
+    if (is_file($routersLib)) {
+        require_once $routersLib;
+        $sidebarIsSuperAdmin = routerIsCurrentUserSuperAdmin();
+        if ($sidebarIsSuperAdmin) {
+            $sidebarRouters = routerListAll();
+            if (empty($_SESSION['sidebar_router_csrf'])) {
+                $_SESSION['sidebar_router_csrf'] = bin2hex(random_bytes(20));
+            }
+            $sidebarRouterCsrf = (string) $_SESSION['sidebar_router_csrf'];
+        }
+    }
+} catch (Throwable) {
+    $sidebarRouters = [];
+}
 $defaultFaviconSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 28a20 20 0 0 1 28 0M24 36a12 12 0 0 1 16 0' stroke='%2338bdf8' stroke-width='4.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='32' cy='45' r='4' fill='%2322c55e'/%3E%3C/svg%3E";
 $appVersionTag = 'v2.4.0';
 $verCfgFile = dirname(__DIR__, 2) . '/config/version.php';
@@ -120,6 +141,27 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
                 <span style="font-weight:bold; color:#e74c3c;"><?= htmlspecialchars($dn, ENT_QUOTES, 'UTF-8') ?></span><span style="font-weight:bold; color:#f1c40f;"><?= htmlspecialchars($ns, ENT_QUOTES, 'UTF-8') ?></span>
             </div>
             <small id="timeDiv" class="d-block text-muted" style="font-size:10px"></small>
+            <?php if ($sidebarIsSuperAdmin && count($sidebarRouters) > 1): ?>
+                <div class="mt-2 px-1">
+                    <select id="sidebar-router-switcher" class="form-control form-control-sm"
+                            style="background:#1e293b;color:#f8fafc;border:1px solid rgba(148,163,184,.35);font-size:11.5px;font-weight:700;border-radius:8px;height:30px;">
+                        <?php foreach ($sidebarRouters as $sr):
+                            $srId  = (int) ($sr['id'] ?? 0);
+                            $srLbl = str_replace('@', '', (string) ($sr['hotspot_dns'] ?: $sr['name'] ?: ('Router #' . $srId)));
+                        ?>
+                            <option value="<?= $srId ?>" <?= $srId === $sidebarActiveRid ? 'selected' : '' ?>>
+                                🛰️ <?= htmlspecialchars($srLbl, ENT_QUOTES, 'UTF-8') ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            <?php elseif ($sidebarActiveRid > 0): ?>
+                <div class="mt-1">
+                    <span class="badge badge-dark" style="font-size:10px;border:1px solid rgba(148,163,184,.25);">
+                        🛰️ <?= htmlspecialchars((string) (defined('ROUTER_NAME') && ROUTER_NAME !== '' ? ROUTER_NAME : trim($dn . $ns)), ENT_QUOTES, 'UTF-8') ?>
+                    </span>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -181,6 +223,9 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
                 <a class="nav-link" href="<?= URL_ADMIN_TEKNISI ?>">🛠️ Teknisi</a>
             </li>
             <li class="nav-item">
+                <a class="nav-link" href="<?= URL_ROUTERS ?>">🌐 Router &amp; Admin</a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link" href="<?= URL_MEDIA ?>">🖼️ Media &amp; Banner</a>
             </li>
             <li class="nav-item">
@@ -221,5 +266,25 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
 <script>
 window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;
 window.DOIT_UPDATE_URL = <?= json_encode(URL_UPDATE) ?>;
+<?php if ($sidebarIsSuperAdmin && $sidebarRouterCsrf !== ''): ?>
+(function () {
+    var sw = document.getElementById('sidebar-router-switcher');
+    if (!sw) return;
+    sw.addEventListener('change', function () {
+        var fd = new FormData();
+        fd.append('ajax', 'switch');
+        fd.append('csrf', <?= json_encode($sidebarRouterCsrf) ?>);
+        fd.append('router_id', sw.value);
+        sw.disabled = true;
+        fetch(<?= json_encode(URL_ROUTERS) ?>, { method: 'POST', body: fd, cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d && d.ok) { location.reload(); }
+                else { alert((d && d.message) || 'Gagal mengganti router.'); sw.disabled = false; }
+            })
+            .catch(function () { sw.disabled = false; });
+    });
+})();
+<?php endif; ?>
 </script>
 <script src="<?= htmlspecialchars($backendJsUrl, ENT_QUOTES, 'UTF-8') ?>" defer></script>

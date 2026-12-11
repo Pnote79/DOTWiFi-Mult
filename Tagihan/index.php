@@ -60,7 +60,13 @@ if ($rootParent === '.' || $rootParent === '\\') {
 }
 $baseHref = $rootParent . '/';
 
-$appConfig = buildClientAppConfig($scriptName);
+$portalApiEndpoint = $scriptName;
+if (!empty($_GET['r'])) {
+    $portalApiEndpoint .= '?r=' . rawurlencode(trim((string) $_GET['r']));
+} elseif (!empty($_GET['router'])) {
+    $portalApiEndpoint .= '?router=' . (int) $_GET['router'];
+}
+$appConfig = buildClientAppConfig($portalApiEndpoint);
 $baseTag   = '<base href="' . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . '">';
 $configScript = '<script>window.APP_CONFIG = '
     . json_encode($appConfig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG)

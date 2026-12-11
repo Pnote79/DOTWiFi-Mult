@@ -1512,8 +1512,11 @@
 
   const APP_CFG  = (window.APP_CONFIG && typeof window.APP_CONFIG === 'object') ? window.APP_CONFIG : {};
   const API_URL  = APP_CFG.api_url || 'Tagihan/index.php';
-  const PPP_URL  = 'shop/ppp.php';
-  const ADMIN_WA = '6288216096137';
+  const apiEndpoint = (qs) => API_URL + (API_URL.includes('?') ? '&' : '?') + qs;
+  const PPP_URL  = APP_CFG.router_slug
+    ? ('shop/ppp.php?r=' + encodeURIComponent(APP_CFG.router_slug))
+    : (APP_CFG.router_id ? ('shop/ppp.php?router=' + encodeURIComponent(APP_CFG.router_id)) : 'shop/ppp.php');
+  const ADMIN_WA = (APP_CFG.wa_admin && String(APP_CFG.wa_admin).trim()) ? String(APP_CFG.wa_admin).trim() : '6288216096137';
   const HOTSPOT_DNS = String(APP_CFG.mt_dns || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '') || 'hotspot.local';
   const HOTSPOT_LOGIN_URL = APP_CFG.hotspot_login || ('http://' + HOTSPOT_DNS);
   function splitBrandParts(raw, dnHint, nsHint) {
@@ -2501,7 +2504,7 @@
     byId('qris-image').removeAttribute('src');
 
     try {
-      const result = await requestJson(`${API_URL}?action=pay`, {
+      const result = await requestJson(apiEndpoint('action=pay'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({ queue_id: queueId, id: clientId })
@@ -2518,7 +2521,7 @@
 
     qrisTimer = setInterval(async () => {
       try {
-        const result = await requestJson(`${API_URL}?action=status&order_id=${encodeURIComponent(orderId)}`);
+        const result = await requestJson(apiEndpoint(`action=status&order_id=${encodeURIComponent(orderId)}`));
         if (result.paid === true || result.status === 'paid') {
           clearInterval(qrisTimer);
           showToast('Pembayaran QRIS berhasil!', 'success');
@@ -2558,7 +2561,7 @@
     box.innerHTML = '<div style="color:#64748b;">Mencari data...</div>';
 
     try {
-      const res = await requestJson(`${API_URL}?action=search&q=${encodeURIComponent(q)}`);
+      const res = await requestJson(apiEndpoint(`action=search&q=${encodeURIComponent(q)}`));
       if (res.kind === 'member') {
         const isPaid = Boolean(res.paid);
         box.innerHTML = `
@@ -2753,7 +2756,7 @@
     activeQrisMeta.buyerName = nama;
     activeQrisMeta.buyerWa   = wa;
     try {
-      const result = await requestJson(`${API_URL}?action=buy`, {
+      const result = await requestJson(apiEndpoint('action=buy'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({ nama, wa, paket })
@@ -2788,7 +2791,7 @@
     btn.disabled = true;
     let ticketNo = '';
     try {
-      const res = await requestJson(`${API_URL}?action=ticket`, {
+      const res = await requestJson(apiEndpoint('action=ticket'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
@@ -2851,7 +2854,7 @@
     btn.disabled = true;
     let ticketNo = '';
     try {
-      const res = await requestJson(`${API_URL}?action=ticket`, {
+      const res = await requestJson(apiEndpoint('action=ticket'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
@@ -3162,7 +3165,7 @@
       return;
     }
     try {
-      const cfg = await requestJson(`${API_URL}?action=config`);
+      const cfg = await requestJson(apiEndpoint('action=config'));
       if (cfg && cfg.media) {
         applyPortalMedia(cfg.media);
       }

@@ -35,11 +35,18 @@ require_once __DIR__ . '/../../../partials/layout.php';
 ?>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 
+<?php
+$activeBrand = str_replace('@', '', (string) (defined('HOTSPOT_DNS') && HOTSPOT_DNS !== '' ? HOTSPOT_DNS : (defined('ROUTER_NAME') ? ROUTER_NAME : 'Router Utama')));
+$activeHost  = defined('ROUTER_HOST') ? (string) ROUTER_HOST : '';
+?>
 <div class="container-fluid py-3">
     <div class="d-flex flex-wrap align-items-center justify-content-between mb-3" style="gap:10px;">
         <div>
-            <h4 class="mb-0 font-weight-bold">🗺️ Peta Jaringan, ODP &amp; Pelanggan</h4>
-            <small class="text-muted">Pemetaan lokasi Server/OLT, ODC, ODP (slot port), Tiang, AP Hotspot, Pelanggan &amp; jalur kabel fiber secara real-time.</small>
+            <h4 class="mb-0 font-weight-bold d-flex flex-wrap align-items-center" style="gap:8px;">
+                <span>🗺️ Peta Jaringan, ODP &amp; Pelanggan</span>
+                <span class="badge badge-primary" style="font-size:12px;padding:5px 10px;">📡 <?= htmlspecialchars($activeBrand, ENT_QUOTES, 'UTF-8') ?><?= $activeHost !== '' ? ' · ' . htmlspecialchars($activeHost, ENT_QUOTES, 'UTF-8') : '' ?></span>
+            </h4>
+            <small class="text-muted">Peta titik Server/OLT, ODC, ODP, Tiang, AP, Pelanggan &amp; jalur kabel terpisah khusus untuk router aktif ini.</small>
         </div>
         <div class="d-flex flex-wrap" style="gap:8px;">
             <a href="<?= htmlspecialchars(URL_ADMIN_TEKNISI, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-sm btn-outline-primary font-weight-bold">🛠️ Kelola Teknisi</a>

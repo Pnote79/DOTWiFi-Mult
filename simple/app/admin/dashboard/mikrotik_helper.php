@@ -103,8 +103,15 @@ function mt_test_kirim(array $dev, string $cmd = '/system/identity/print'): arra
    ========================================================== */
 function mt_konek_home(PDO $pdo): array
 {
-    $st  = $pdo->query('SELECT * FROM mikrotik_devices WHERE is_active = 1 ORDER BY id ASC LIMIT 1');
-    $dev = $st->fetch(PDO::FETCH_ASSOC);
+    $activeRid = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
+    if ($activeRid > 0) {
+        $st = $pdo->prepare('SELECT * FROM mikrotik_devices WHERE id = ? LIMIT 1');
+        $st->execute([$activeRid]);
+        $dev = $st->fetch(PDO::FETCH_ASSOC);
+    } else {
+        $st  = $pdo->query('SELECT * FROM mikrotik_devices WHERE is_active = 1 ORDER BY id ASC LIMIT 1');
+        $dev = $st->fetch(PDO::FETCH_ASSOC);
+    }
     if (!$dev) {
         return ['ok' => false, 'msg' => 'Tidak ada perangkat aktif'];
     }

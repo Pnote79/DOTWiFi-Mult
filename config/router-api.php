@@ -111,6 +111,88 @@ if (!function_exists('routerSendSentence')) {
     }
 }
 
+if (!function_exists('routerApiContext')) {
+    /**
+     * Context router aktif sementara untuk operasi multi-router (mis. webhook settlement).
+     * Mengembalikan konfigurasi router aktif (override jika ada, atau konstanta global).
+     */
+    function routerApiContext(?array $override = null, bool $reset = false): array
+    {
+        static $ctx = null;
+        if ($reset) {
+            $ctx = null;
+        } elseif ($override !== null) {
+            $ctx = $override;
+        }
+
+        if (is_array($ctx) && trim((string) ($ctx['host'] ?? '')) !== '') {
+            return [
+                'id'              => (int) ($ctx['id'] ?? 0),
+                'slug'            => (string) ($ctx['slug'] ?? ''),
+                'name'            => (string) ($ctx['name'] ?? ''),
+                'host'            => trim((string) ($ctx['host'] ?? '')),
+                'port'            => ((int) ($ctx['port'] ?? 8728)) > 0 ? (int) ($ctx['port'] ?? 8728) : 8728,
+                'username'        => (string) ($ctx['username'] ?? ''),
+                'password'        => (string) ($ctx['password'] ?? ''),
+                'hotspot_dns'     => (string) ($ctx['hotspot_dns'] ?? ''),
+                'mt_dns'          => (string) ($ctx['mt_dns'] ?? ''),
+                'queue_parent'    => (string) ($ctx['queue_parent'] ?? ''),
+                'hotspot_profile' => (string) ($ctx['hotspot_profile'] ?? ''),
+                'wa_admin'        => (string) ($ctx['wa_admin'] ?? ''),
+                'qris_static'     => (string) ($ctx['qris_static'] ?? ''),
+            ];
+        }
+
+        return [
+            'id'              => defined('ROUTER_ID') ? (int) ROUTER_ID : 0,
+            'slug'            => defined('ROUTER_SLUG') ? (string) ROUTER_SLUG : '',
+            'name'            => defined('ROUTER_NAME') ? (string) ROUTER_NAME : '',
+            'host'            => defined('ROUTER_HOST') ? trim((string) ROUTER_HOST) : '',
+            'port'            => (defined('ROUTER_PORT') && (int) ROUTER_PORT > 0) ? (int) ROUTER_PORT : 8728,
+            'username'        => defined('ROUTER_USER') ? (string) ROUTER_USER : '',
+            'password'        => defined('ROUTER_PASS') ? (string) ROUTER_PASS : '',
+            'hotspot_dns'     => defined('HOTSPOT_DNS') ? (string) HOTSPOT_DNS : '',
+            'mt_dns'          => defined('MT_DNS') ? (string) MT_DNS : '',
+            'queue_parent'    => defined('QUEUE_PARENT') ? (string) QUEUE_PARENT : '',
+            'hotspot_profile' => defined('HOTSPOT_PROFILE') ? (string) HOTSPOT_PROFILE : '',
+            'wa_admin'        => defined('ROUTER_WA_ADMIN') ? (string) ROUTER_WA_ADMIN : '',
+            'qris_static'     => defined('QRIS_STATIC_STRING') ? (string) QRIS_STATIC_STRING : '',
+        ];
+    }
+}
+
+if (!function_exists('routerContextVal')) {
+    function routerContextVal(string $key, string $fallback = ''): string
+    {
+        $ctx = routerApiContext();
+        $val = trim((string) ($ctx[$key] ?? ''));
+        return $val !== '' ? $val : $fallback;
+    }
+}
+
+if (!function_exists('routerRunWith')) {
+    /**
+     * Jalankan callback dengan target MikroTik router spesifik (mis. saat webhook settle order Router #2).
+     * @template T
+     * @param ?array $routerRow Baris dari mikrotik_devices (null = tetap pakai router aktif)
+     * @param callable():T $fn
+     * @return T
+     */
+    function routerRunWith(?array $routerRow, callable $fn)
+    {
+        if (!is_array($routerRow) || trim((string) ($routerRow['host'] ?? '')) === '') {
+            return $fn();
+        }
+        $prev = routerApiContext();
+        routerApiContext($routerRow);
+        try {
+            return $fn();
+        } finally {
+            routerApiContext($prev);
+        }
+    }
+}
+
 if (!function_exists('api')) {
     /**
      * Jalankan satu perintah RouterOS API.
@@ -119,12 +201,12 @@ if (!function_exists('api')) {
      */
     function api(string $command, array $arguments = []): array
     {
-        foreach (['ROUTER_HOST', 'ROUTER_PORT', 'ROUTER_USER', 'ROUTER_PASS'] as $c) {
-            if (!defined($c)) throw new RuntimeException("Konfigurasi {$c} belum tersedia");
-        }
+        $ctx  = routerApiContext();
+        $host = trim((string) ($ctx['host'] ?? ''));
+        $port = ((int) ($ctx['port'] ?? 8728)) > 0 ? (int) ($ctx['port'] ?? 8728) : 8728;
+        $user = (string) ($ctx['username'] ?? '');
+        $pass = (string) ($ctx['password'] ?? '');
 
-        $host = trim((string) ROUTER_HOST);
-        $port = (int) ROUTER_PORT > 0 ? (int) ROUTER_PORT : 8728;
         if ($host === '') {
             throw new RuntimeException('Host RouterOS belum dikonfigurasi');
         }
@@ -135,7 +217,7 @@ if (!function_exists('api')) {
         stream_set_timeout($stream, 5);
 
         try {
-            routerSendSentence($stream, ['/login', '=name=' . ROUTER_USER, '=password=' . ROUTER_PASS]);
+            routerSendSentence($stream, ['/login', '=name=' . $user, '=password=' . $pass]);
             if (!in_array('!done', routerReadSentence($stream), true)) {
                 throw new RuntimeException('Login RouterOS API gagal');
             }
@@ -180,15 +262,18 @@ if (!function_exists('api')) {
 
 if (!function_exists('withRouterLock')) {
     /**
-     * Serialisasi akses ke router lewat flock. Dipakai oleh voucher.php dan settle.php.
+     * Serialisasi akses ke router lewat flock (per-router agar multi-router tidak saling menunggu).
      * @template T
      * @param callable():T $fn
      * @return T
      */
     function withRouterLock(callable $fn)
     {
-        $path = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'kwh_router.lock';
-        $fh   = fopen($path, 'c');
+        $ctx   = routerApiContext();
+        $rid   = (int) ($ctx['id'] ?? 0);
+        $tag   = $rid > 0 ? ('_' . $rid) : ('_' . substr(md5((string) ($ctx['host'] ?? 'default')), 0, 8));
+        $path  = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'kwh_router' . $tag . '.lock';
+        $fh    = fopen($path, 'c');
         if ($fh === false) throw new RuntimeException('Gagal membuka lock file');
 
         try {

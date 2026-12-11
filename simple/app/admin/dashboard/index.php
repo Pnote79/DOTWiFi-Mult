@@ -39,7 +39,13 @@ $data = [
 try {
     $pdo = db();
 
-    $st = $pdo->query('SELECT * FROM mikrotik_devices WHERE is_active = 1 ORDER BY id ASC LIMIT 1');
+    $activeRid = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
+    if ($activeRid > 0) {
+        $st = $pdo->prepare('SELECT * FROM mikrotik_devices WHERE id = ? LIMIT 1');
+        $st->execute([$activeRid]);
+    } else {
+        $st = $pdo->query('SELECT * FROM mikrotik_devices WHERE is_active = 1 ORDER BY id ASC LIMIT 1');
+    }
     if ($mt = $st->fetch(PDO::FETCH_ASSOC)) {
         $data['device_id'] = (int)$mt['id'];
         $data['mt'] = [

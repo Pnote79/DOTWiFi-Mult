@@ -67,14 +67,20 @@ if (!function_exists('getPaketById')) {
     }
 }
 
-/* ---------- Router MikroTik (aktif, dari mikrotik_devices) ---------- */
+/* ---------- Router MikroTik (Multi-Router & Multi-Admin Tenant Aware) ---------- */
 $router = [];
 try {
-    $row = db()->query(
-        'SELECT * FROM mikrotik_devices WHERE is_active = 1 ORDER BY id LIMIT 1'
-    )->fetch();
-    if (is_array($row)) {
-        $router = $row;
+    $routersFile = __DIR__ . '/../db/routers.php';
+    if (is_file($routersFile)) {
+        require_once $routersFile;
+        $router = routerResolveActive();
+    } else {
+        $row = db()->query(
+            'SELECT * FROM mikrotik_devices WHERE is_active = 1 ORDER BY id LIMIT 1'
+        )->fetch();
+        if (is_array($row)) {
+            $router = $row;
+        }
     }
 } catch (Throwable $e) {
     error_log('router-config mikrotik_devices: ' . $e->getMessage());
@@ -82,6 +88,7 @@ try {
 
 define('ROUTER_ID',       (int)($router['id']            ?? 0));
 define('ROUTER_NAME',     $router['name']                ?? '');
+define('ROUTER_SLUG',     $router['slug']                ?? '');
 define('ROUTER_HOST',     $router['host']                ?? '');
 define('ROUTER_PORT',     (int)($router['port']          ?? 8728));
 define('ROUTER_USER',     $router['username']            ?? '');
@@ -91,6 +98,7 @@ define('MT_DNS',          $router['mt_dns']              ?? '');
 define('ACS_URL',         $router['acs_url']             ?? '');
 define('QUEUE_PARENT',    $router['queue_parent']        ?? '');
 define('HOTSPOT_PROFILE', $router['hotspot_profile']     ?? '');
+define('ROUTER_WA_ADMIN', trim((string) ($router['wa_admin'] ?? '')));
 
 /* ---------- Pengaturan umum (dari app_settings) ---------- */
 define('ISOLATION_LIST', setting('isolation_list', ''));
@@ -156,5 +164,7 @@ function telegramReady(): bool
     return TELEGRAM_ENABLED && TELEGRAM_BOT_TOKEN !== '' && TELEGRAM_CHAT_ID !== '';
 }
  
-define('QRIS_STATIC_STRING', setting('qris_static_string', ''));
+$_routerQris = trim((string) ($router['qris_static'] ?? ''));
+define('ROUTER_QRIS_STATIC', $_routerQris);
+define('QRIS_STATIC_STRING', $_routerQris !== '' ? $_routerQris : setting('qris_static_string', ''));
 define('PAYHOOK_WEBHOOK_SECRET', setting('payhook_webhook_secret', ''));

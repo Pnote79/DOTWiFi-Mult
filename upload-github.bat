@@ -6,7 +6,7 @@ cd /d "%~dp0"
 
 set "GIT_USER=Pnote79"
 set "GIT_EMAIL=pnotesastradmaja@gmail.com"
-set "REMOTE_URL=https://github.com/Pnote79/DOTWiFi.git"
+set "REMOTE_URL=https://github.com/Pnote79/DOTWiFi-Mult.git"
 set "VER_FILE=config\version.php"
 
 echo ============================================================

@@ -14,6 +14,37 @@ require_once __DIR__ . '/store.php';
 require_once __DIR__ . '/voucher.php';
 require_once __DIR__ . '/telegram.php';
 
+function settleResolveOrderRouter(array $order): ?array
+{
+    $rid  = (int) ($order['router_id'] ?? 0);
+    $slug = trim((string) ($order['router_slug'] ?? ''));
+
+    if ($rid <= 0 && $slug === '') {
+        return null;
+    }
+
+    $routersFile = __DIR__ . '/../db/routers.php';
+    if (is_file($routersFile)) {
+        require_once $routersFile;
+    }
+
+    if ($rid > 0 && function_exists('routerFindById')) {
+        $found = routerFindById($rid);
+        if (is_array($found) && trim((string) ($found['host'] ?? '')) !== '') {
+            return $found;
+        }
+    }
+
+    if ($slug !== '' && function_exists('routerFindBySlug')) {
+        $found = routerFindBySlug($slug);
+        if (is_array($found) && trim((string) ($found['host'] ?? '')) !== '') {
+            return $found;
+        }
+    }
+
+    return null;
+}
+
 /**
  * Settlement dari gateway.
  *
@@ -66,43 +97,57 @@ function settlePaid(
         $order = $claimed;
     }
 
+    $targetRouter = settleResolveOrderRouter($order);
+
     try {
-        $kind = strtolower((string) ($order['kind'] ?? 'invoice'));
+        $runSettle = static function () use ($order, $orderId, $paidAmount, $source): array {
+            $kind = strtolower((string) ($order['kind'] ?? 'invoice'));
 
-        if ($kind === 'invoice') {
-            $generatedVoucher = settleInvoice($order);
-        } elseif ($kind === 'buy') {
-            $generatedVoucher = settleBuy($order);
-        } else {
-            throw new RuntimeException(
-                'Jenis order tidak dikenal: ' . $kind
-            );
-        }
+            if ($kind === 'invoice') {
+                $generatedVoucher = settleInvoice($order);
+            } elseif ($kind === 'buy') {
+                $generatedVoucher = settleBuy($order);
+            } else {
+                throw new RuntimeException(
+                    'Jenis order tidak dikenal: ' . $kind
+                );
+            }
 
-        orderUpdate($orderId, [
-            'status' => 'paid',
-            'paid_amount' => $paidAmount,
-            'paid_at' => date('Y-m-d H:i:s'),
-            'voucher' => $generatedVoucher,
-            'settle_source' => $source,
-            'error' => '',
-        ]);
+            orderUpdate($orderId, [
+                'status' => 'paid',
+                'paid_amount' => $paidAmount,
+                'paid_at' => date('Y-m-d H:i:s'),
+                'voucher' => $generatedVoucher,
+                'settle_source' => $source,
+                'error' => '',
+            ]);
 
-        shopNotifyOrderPaid($order, $generatedVoucher, $paidAmount, $source);
+            shopNotifyOrderPaid($order, $generatedVoucher, $paidAmount, $source);
 
-        return [
-            'ok' => true,
-            'order_id' => $orderId,
-            'voucher' => $generatedVoucher,
-            'message' => 'Settlement berhasil.',
-        ];
+            return [
+                'ok' => true,
+                'order_id' => $orderId,
+                'voucher' => $generatedVoucher,
+                'message' => 'Settlement berhasil.',
+            ];
+        };
+
+        return function_exists('routerRunWith')
+            ? routerRunWith($targetRouter, $runSettle)
+            : $runSettle();
     } catch (Throwable $e) {
         error_log(
             'settle failed [' . $orderId . ']: ' . $e->getMessage()
         );
 
         orderReleaseClaim($orderId, $e->getMessage());
-        shopNotifyOrderFailed($order, $e->getMessage());
+        if (function_exists('routerRunWith')) {
+            routerRunWith($targetRouter, static function () use ($order, $e): void {
+                shopNotifyOrderFailed($order, $e->getMessage());
+            });
+        } else {
+            shopNotifyOrderFailed($order, $e->getMessage());
+        }
 
         return [
             'ok' => false,
@@ -322,17 +367,24 @@ function createNewMemberQueue(array $order, array $paket): string
         );
     }
 
-    $queueName = cleanQueueName($name) . '@kwhotspot';
+    $brandSlug = function_exists('routerContextVal')
+        ? (preg_replace('/[^a-z0-9_-]+/i', '', routerContextVal('slug', 'kwhotspot')) ?: 'kwhotspot')
+        : 'kwhotspot';
+    $queueParent = function_exists('routerContextVal')
+        ? routerContextVal('queue_parent', (string) (defined('QUEUE_PARENT') ? QUEUE_PARENT : ''))
+        : (string) (defined('QUEUE_PARENT') ? QUEUE_PARENT : '');
+    $queueName = cleanQueueName($name) . '@' . strtolower($brandSlug);
 
     withRouterLock(function () use (
         $queueName,
         $allocatedIp,
+        $queueParent,
         $comment
     ): void {
         api('/queue/simple/add', [
             '=name=' . $queueName,
             '=target=' . $allocatedIp . '/32',
-            '=parent=' . QUEUE_PARENT,
+            '=parent=' . $queueParent,
             '=comment=' . $comment,
         ]);
     });
