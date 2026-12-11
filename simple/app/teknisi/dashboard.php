@@ -69,7 +69,9 @@ try {
     <link rel="icon" href="<?= tdEsc((string) $tkMedia['favicon']) ?>">
     <?php endif; ?>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+    <link rel="stylesheet" href="<?= tdEsc(backend_asset('css/themes.css')) ?>">
     <link rel="stylesheet" href="<?= tdEsc(backend_asset('css/netmap.css')) ?>">
+    <script src="<?= tdEsc(backend_asset('js/theme.js')) ?>"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         :root {
@@ -197,9 +199,9 @@ try {
         }
         .tk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
         .tk-chip {
-            border: 1px solid #cbd5e1;
-            background: #f8fafc;
-            color: #334155;
+            border: 1px solid var(--border);
+            background: var(--th-card2, #f8fafc);
+            color: var(--ink);
             padding: 6px 11px;
             border-radius: 999px;
             font-size: 12px;
@@ -294,7 +296,7 @@ try {
             bottom: 0;
             left: 0;
             right: 0;
-            background: #ffffff;
+            background: var(--card);
             border-top: 1px solid var(--border);
             z-index: 950;
             grid-template-columns: repeat(3, 1fr);
@@ -333,6 +335,7 @@ try {
         <span class="tk-role-pill">🛠️ TEKNISI · <?= tdEsc(strtoupper($username)) ?></span>
     </div>
     <div class="tk-hd-right">
+        <div data-theme-mount></div>
         <?php if ($role === 'admin'): ?>
             <a href="<?= tdEsc(URL_HOME) ?>" class="tk-hd-btn">← Panel Admin</a>
         <?php endif; ?>

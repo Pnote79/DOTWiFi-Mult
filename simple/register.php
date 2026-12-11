@@ -1,22 +1,4 @@
 <?php
-/**
- * ==========================================================================
- * register.php — Registrasi Admin / Router Baru via QRIS Traktir Coffee
- * Path         : simple/register.php (Route: /simple/register)
- *
- * Alur:
- *   1. Form pendaftaran: Brand Wi-Fi, Username, Password, No. WA, Email,
- *      Telegram Bot Token & Chat ID (otomatis masuk Pengaturan), + WA Bot (opsional).
- *   2. Pembayaran aktivasi via QRIS Traktir Coffee (live dari server pusat).
- *   3. Begitu lunas:
- *      - Router & akun Admin Router otomatis dibuat & terikat.
- *      - Token/Chat ID Telegram, WA Bot & Email tersimpan ke pengaturan router.
- *      - Notifikasi selamat datang langsung dikirim via Telegram, WA Bot (jika ada), & Email.
- *      - Auto-login & langsung masuk ke /simple/admin/settings?welcome=1
- *        untuk mengisi IP MikroTik (bisa IP Lokal maupun IP Publik/VPN).
- * ==========================================================================
- */
-
 declare(strict_types=1);
 
 error_reporting(E_ALL);
@@ -40,7 +22,6 @@ if (empty($_SESSION['reg_csrf'])) {
 }
 $regCsrf = (string) $_SESSION['reg_csrf'];
 
-// Muat konfigurasi QRIS Traktir Coffee (server pusat info.kwhotspot.online)
 $coffeeCfgFile = dirname(__DIR__) . '/config/installer-coffee.php';
 $coffeeCfg     = is_file($coffeeCfgFile) ? (require $coffeeCfgFile) : [];
 if (!is_array($coffeeCfg)) {
@@ -136,20 +117,20 @@ function regCreateCoffeeOrder(string $verifyUrl, array $draft, string $defaultMe
         'action'   => 'create',
         'domain'   => $host,
         'url'      => $reqUrl,
-        'srv_type' => 'Registrasi Admin: ' . ($draft['brand'] ?? 'WiFi') . ' (@' . ($draft['username'] ?? '-') . ')',
+        'srv_type' => 'Daftar DOiTWiFi: ' . ($draft['brand'] ?? 'WiFi') . ' (@' . ($draft['username'] ?? '-') . ')',
         'os'       => PHP_OS_FAMILY . ' / PHP ' . PHP_VERSION,
         'php'      => PHP_VERSION,
         'server'   => 'WA ' . ($draft['wa'] ?? '-'),
         'hostname' => (string) (gethostname() ?: $host),
         'srv_ip'   => (string) ($_SERVER['SERVER_ADDR'] ?? ''),
-        'app_ver'  => 'Multi-Admin Register',
+        'app_ver'  => 'Daftar Layanan',
     ];
 
     $sep = str_contains($verifyUrl, '?') ? '&' : '?';
     $res = regHttpGetJson($verifyUrl . $sep . http_build_query($params), 12);
     if (!$res['ok'] || !is_array($res['json']) || empty($res['json']['ok'])) {
         $msg = is_array($res['json']) ? (string) ($res['json']['message'] ?? '') : '';
-        throw new RuntimeException($msg !== '' ? $msg : ($res['error'] ?: 'Gagal membuat QRIS Traktir Coffee dari server pusat.'));
+        throw new RuntimeException($msg !== '' ? $msg : ($res['error'] ?: 'Gagal membuat QRIS aktivasi dari server pusat.'));
     }
 
     $j         = $res['json'];
@@ -163,7 +144,6 @@ function regCreateCoffeeOrder(string $verifyUrl, array $draft, string $defaultMe
     if ($token === '' || $amount <= 0 || ($qrString === '' && $qrImage === '')) {
         throw new RuntimeException('Data QRIS dari server aktivasi tidak lengkap.');
     }
-
     if ($qrImage === '' && $qrString !== '') {
         $qrImage = 'https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=10&data=' . rawurlencode($qrString);
     }
@@ -180,35 +160,27 @@ function regCreateCoffeeOrder(string $verifyUrl, array $draft, string $defaultMe
     ];
 }
 
-/**
- * Buat Router + Akun Admin + Simpan Settings + Kirim Notifikasi Telegram/WA Bot/Email + Auto Login.
- */
 function regFinalizeRegistration(array $draft, array $coffee): array
 {
-    $pdo = routerEnsureSchema(db());
-
-    // Cek idempotency jika akun dengan username tersebut baru saja dibuat oleh sesi ini
-    $username = trim((string) ($draft['username'] ?? ''));
-    $brandRaw = trim((string) ($draft['brand'] ?? ''));
-    $passHash = (string) ($draft['password_hash'] ?? '');
+    $pdo       = routerEnsureSchema(db());
+    $username  = trim((string) ($draft['username'] ?? ''));
+    $brandRaw  = trim((string) ($draft['brand'] ?? ''));
+    $passHash  = (string) ($draft['password_hash'] ?? '');
     $passPlain = (string) ($draft['password_plain'] ?? '');
-    $waRaw    = trim((string) ($draft['wa'] ?? ''));
-    $email    = trim((string) ($draft['email'] ?? ''));
-    $tgToken  = trim((string) ($draft['tg_token'] ?? ''));
-    $tgToken  = preg_replace('/^bot/i', '', $tgToken) ?? $tgToken;
-    $tgChatId = trim((string) ($draft['tg_chat_id'] ?? ''));
-    $waBotUrl = trim((string) ($draft['wa_bot_url'] ?? ''));
-    $waBotTok = trim((string) ($draft['wa_bot_token'] ?? ''));
+    $waRaw     = trim((string) ($draft['wa'] ?? ''));
+    $email     = trim((string) ($draft['email'] ?? ''));
+    $tgToken   = trim((string) ($draft['tg_token'] ?? ''));
+    $tgToken   = preg_replace('/^bot/i', '', $tgToken) ?? $tgToken;
+    $tgChatId  = trim((string) ($draft['tg_chat_id'] ?? ''));
 
     if ($username === '' || $passHash === '') {
         throw new RuntimeException('Sesi pendaftaran tidak lengkap. Silakan isi form ulang.');
     }
 
-    // Pastikan username belum terpakai
     $chk = $pdo->prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(:u) LIMIT 1');
     $chk->execute([':u' => $username]);
     if ($chk->fetchColumn()) {
-        throw new RuntimeException("Username \"{$username}\" sudah terdaftar. Silakan hubungi admin.");
+        throw new RuntimeException("Username \"{$username}\" sudah terdaftar.");
     }
 
     $brandPlain = str_replace('@', '', $brandRaw) ?: $username;
@@ -228,32 +200,28 @@ function regFinalizeRegistration(array $draft, array $coffee): array
 
     $pdo->beginTransaction();
     try {
-        // 1. Buat Router / Brand baru (host kosong agar admin mengisi IP Lokal / Publik di halaman Settings)
         $stDev = $pdo->prepare("
             INSERT INTO mikrotik_devices
                 (name, slug, host, port, username, password, hotspot_dns, mt_dns, acs_url,
                  queue_parent, hotspot_profile, wa_admin, qris_static, notes,
-                 tg_bot_token, tg_chat_id, wa_bot_url, wa_bot_token, admin_email, is_active)
+                 tg_bot_token, tg_chat_id, admin_email, is_active)
             VALUES
                 (:name, :slug, '', 8728, 'admin', '', :hdns, 'hotspot.local', '',
                  '', '', :wa, '', :notes,
-                 :tgtok, :tgcid, :waurl, :watok, :email, 1)
+                 :tgtok, :tgcid, :email, 1)
         ");
         $stDev->execute([
             ':name'  => substr($brandPlain, 0, 80),
             ':slug'  => $slug,
             ':hdns'  => substr($brandRaw !== '' ? $brandRaw : $brandPlain, 0, 80),
             ':wa'    => $waDigits,
-            ':notes' => 'Registrasi mandiri via QRIS Rp ' . number_format((int) ($coffee['amount'] ?? 0), 0, ',', '.') . ' (' . date('Y-m-d H:i') . ' WIB)',
+            ':notes' => 'Daftar layanan via QRIS Rp ' . number_format((int) ($coffee['amount'] ?? 0), 0, ',', '.') . ' (' . date('Y-m-d H:i') . ' WIB)',
             ':tgtok' => $tgToken,
             ':tgcid' => $tgChatId,
-            ':waurl' => $waBotUrl,
-            ':watok' => $waBotTok,
             ':email' => $email,
         ]);
         $newRouterId = (int) $pdo->lastInsertId();
 
-        // 2. Buat akun Admin Router baru terikat ke router_id tersebut
         $stUser = $pdo->prepare("
             INSERT INTO users
                 (username, password_hash, role, phone, email, telegram, chat_id, balance, is_active, router_id, is_superadmin, created_at)
@@ -279,7 +247,6 @@ function regFinalizeRegistration(array $draft, array $coffee): array
         throw $e;
     }
 
-    // 3. Susun link panel & portal untuk notifikasi
     $scheme    = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') ? 'https' : 'http';
     $hostHdr   = trim((string) ($_SERVER['HTTP_HOST'] ?? 'localhost'));
@@ -293,11 +260,10 @@ function regFinalizeRegistration(array $draft, array $coffee): array
 
     $notifResults = [
         'telegram' => ['sent' => false, 'msg' => 'Tidak diisi'],
-        'wa_bot'   => ['sent' => false, 'msg' => 'WA Bot belum diisi'],
-        'email'    => ['sent' => false, 'msg' => 'Email tidak diisi'],
+        'wa_bot'   => ['sent' => false, 'msg' => ''],
+        'email'    => ['sent' => false, 'msg' => 'Tidak diisi'],
     ];
 
-    // Muat pengaturan global sebagai fallback untuk WA Bot & pemberitahuan Super Admin
     $globalSettings = [];
     try {
         foreach ($pdo->query('SELECT key, value FROM app_settings')->fetchAll(PDO::FETCH_ASSOC) as $sr) {
@@ -309,9 +275,8 @@ function regFinalizeRegistration(array $draft, array $coffee): array
     $globalTg = tg_load_config($pdo, 0);
     $tgApiUrl = $globalTg['api_url'] ?: 'https://api.telegram.org';
 
-    // 4a. Kirim Notifikasi Telegram langsung dari Bot pendaftar (atau fallback bot global jika chat_id terisi)
     $escH = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
-    $tgMsgUser = "🎉 <b>REGISTRASI ADMIN BERHASIL!</b>\n"
+    $tgMsgUser = "🎉 <b>PENDAFTARAN DOiTWiFi BERHASIL!</b>\n"
         . "━━━━━━━━━━━━━━━━━━━━\n"
         . "🏷️ Brand Wi-Fi : <b>" . $escH($brandPlain) . "</b>\n"
         . "👤 Username    : <code>" . $escH($username) . "</code>\n"
@@ -324,7 +289,7 @@ function regFinalizeRegistration(array $draft, array $coffee): array
         . "⚙️ Pengaturan  : " . $escH($setLink) . "\n"
         . "🧾 Link Portal : " . $escH($portalUrl) . "\n"
         . "🕒 Waktu       : <code>" . $escH($nowWib) . "</code>\n\n"
-        . "<i>Bot Telegram Anda sudah otomatis tersimpan di Pengaturan. Silakan isi IP MikroTik (Lokal/Publik) untuk mulai mengelola jaringan.</i>";
+        . "<i>Token & Chat ID Telegram otomatis masuk ke Pengaturan. Lengkapi IP MikroTik (Lokal/Publik) untuk mulai mengelola.</i>";
 
     $useTgTok = $tgToken !== '' ? $tgToken : (string) ($globalTg['token'] ?? '');
     if ($useTgTok !== '' && $tgChatId !== '') {
@@ -332,9 +297,8 @@ function regFinalizeRegistration(array $draft, array $coffee): array
         $notifResults['telegram'] = ['sent' => !empty($tgRes['ok']), 'msg' => (string) ($tgRes['msg'] ?? '')];
     }
 
-    // Beritahu juga Super Admin via bot global bila berbeda dengan chat pendaftar
     if (!empty($globalTg['token']) && !empty($globalTg['chat_id']) && $globalTg['chat_id'] !== $tgChatId) {
-        $tgMsgSa = "🆕 <b>PENDAFTAR ADMIN BARU</b>\n"
+        $tgMsgSa = "🆕 <b>PENDAFTAR BARU DOiTWiFi</b>\n"
             . "━━━━━━━━━━━━━━━━━━━━\n"
             . "🏷️ Brand    : <b>" . $escH($brandPlain) . "</b> (<code>" . $escH($slug) . "</code>)\n"
             . "👤 Username : <code>" . $escH($username) . "</code>\n"
@@ -345,43 +309,38 @@ function regFinalizeRegistration(array $draft, array $coffee): array
         @tg_send_message($globalTg['token'], $globalTg['chat_id'], $tgMsgSa, [], $tgApiUrl);
     }
 
-    // 4b. Kirim Notifikasi WhatsApp Bot (pakai WA Bot pendaftar atau fallback WA Bot global di app_settings)
-    $useWaUrl = $waBotUrl !== '' ? $waBotUrl : (string) ($globalSettings['wa_bot_url'] ?? '');
-    $useWaTok = $waBotUrl !== '' ? $waBotTok : (string) ($globalSettings['wa_bot_token'] ?? '');
-    if ($useWaUrl !== '' && $waDigits !== '') {
-        $waText = "*REGISTRASI ADMIN BERHASIL*\n"
+    $globalWaUrl = (string) ($globalSettings['wa_bot_url'] ?? '');
+    $globalWaTok = (string) ($globalSettings['wa_bot_token'] ?? '');
+    if ($globalWaUrl !== '' && $waDigits !== '') {
+        $waText = "*PENDAFTARAN DOiTWiFi BERHASIL*\n"
             . "Brand: *{$brandPlain}*\n"
             . "Username: `{$username}`\n"
             . ($passPlain !== '' ? "Password: `{$passPlain}`\n" : '')
             . "Aktivasi QRIS: *{$paidRp} (LUNAS)*\n\n"
             . "Login Panel: {$loginLink}\n"
-            . "Portal Tagihan: {$portalUrl}\n\n"
-            . "Silakan lengkapi IP MikroTik (Lokal / Publik) di halaman Pengaturan.";
-        $waRes = wa_bot_send_message($useWaUrl, $useWaTok, $waDigits, $waText);
+            . "Portal Tagihan: {$portalUrl}";
+        $waRes = wa_bot_send_message($globalWaUrl, $globalWaTok, $waDigits, $waText);
         $notifResults['wa_bot'] = ['sent' => !empty($waRes['ok']), 'msg' => (string) ($waRes['msg'] ?? '')];
     }
 
-    // 4c. Kirim Notifikasi Email (jika email diisi)
     if ($email !== '') {
-        $emailHtml = '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px;">'
-            . '<h2 style="margin:0 0 10px;color:#0f172a;">🎉 Registrasi Admin Berhasil!</h2>'
-            . '<p style="color:#475569;font-size:14px;">Akun admin &amp; router baru Anda telah aktif. Berikut rincian akun Anda:</p>'
-            . '<table style="width:100%;border-collapse:collapse;font-size:14px;margin:14px 0;">'
-            . '<tr><td style="padding:6px 0;color:#64748b;">Brand Wi-Fi</td><td style="padding:6px 0;font-weight:bold;">' . $escH($brandPlain) . '</td></tr>'
-            . '<tr><td style="padding:6px 0;color:#64748b;">Username</td><td style="padding:6px 0;font-weight:bold;">' . $escH($username) . '</td></tr>'
-            . ($passPlain !== '' ? '<tr><td style="padding:6px 0;color:#64748b;">Password</td><td style="padding:6px 0;font-weight:bold;">' . $escH($passPlain) . '</td></tr>' : '')
-            . '<tr><td style="padding:6px 0;color:#64748b;">WhatsApp</td><td style="padding:6px 0;">' . $escH($waRaw) . '</td></tr>'
-            . '<tr><td style="padding:6px 0;color:#64748b;">Aktivasi QRIS</td><td style="padding:6px 0;color:#16a34a;font-weight:bold;">' . $escH($paidRp) . ' (LUNAS)</td></tr>'
-            . '<tr><td style="padding:6px 0;color:#64748b;">Link Portal</td><td style="padding:6px 0;"><a href="' . $escH($portalUrl) . '">' . $escH($portalUrl) . '</a></td></tr>'
+        $emailHtml = '<div style="font-family:system-ui,Arial,sans-serif;max-width:520px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px;">'
+            . '<h2 style="margin:0 0 10px;color:#0f172a;">🎉 Pendaftaran DOiTWiFi Berhasil!</h2>'
+            . '<p style="color:#475569;font-size:14px;">Akun Anda sudah aktif. Berikut rincian login &amp; link portal Anda:</p>'
+            . '<table style="width:100%;border-collapse:collapse;font-size:14px;margin:12px 0;">'
+            . '<tr><td style="padding:5px 0;color:#64748b;">Brand Wi-Fi</td><td style="padding:5px 0;font-weight:bold;">' . $escH($brandPlain) . '</td></tr>'
+            . '<tr><td style="padding:5px 0;color:#64748b;">Username</td><td style="padding:5px 0;font-weight:bold;">' . $escH($username) . '</td></tr>'
+            . ($passPlain !== '' ? '<tr><td style="padding:5px 0;color:#64748b;">Password</td><td style="padding:5px 0;font-weight:bold;">' . $escH($passPlain) . '</td></tr>' : '')
+            . '<tr><td style="padding:5px 0;color:#64748b;">WhatsApp</td><td style="padding:5px 0;">' . $escH($waRaw) . '</td></tr>'
+            . '<tr><td style="padding:5px 0;color:#64748b;">Aktivasi QRIS</td><td style="padding:5px 0;color:#16a34a;font-weight:bold;">' . $escH($paidRp) . ' (LUNAS)</td></tr>'
+            . '<tr><td style="padding:5px 0;color:#64748b;">Link Portal</td><td style="padding:5px 0;"><a href="' . $escH($portalUrl) . '">' . $escH($portalUrl) . '</a></td></tr>'
             . '</table>'
-            . '<p style="margin:16px 0;"><a href="' . $escH($setLink) . '" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;">Buka Pengaturan MikroTik →</a></p>'
-            . '<p style="font-size:12px;color:#94a3b8;">Anda dapat menggunakan IP MikroTik Lokal (192.168.x.x / 10.x.x.x) maupun IP Publik / VPN Domain di halaman Pengaturan.</p>'
+            . '<p style="margin:14px 0;"><a href="' . $escH($setLink) . '" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;">Buka Pengaturan MikroTik →</a></p>'
             . '</div>';
-        $mailRes = notify_send_email($email, 'Akun Admin Aktif — ' . $brandPlain, $emailHtml, $brandPlain);
+        $mailRes = notify_send_email($email, 'Akun Aktif — ' . $brandPlain, $emailHtml, $brandPlain);
         $notifResults['email'] = ['sent' => !empty($mailRes['ok']), 'msg' => (string) ($mailRes['msg'] ?? '')];
     }
 
-    // 5. Auto-Login ke sesi Admin Router baru & langsung arahkan ke Settings!
     session_regenerate_id(true);
     $_SESSION['sell']               = $username;
     $_SESSION['username']           = $username;
@@ -415,9 +374,6 @@ function regFinalizeRegistration(array $draft, array $coffee): array
     ];
 }
 
-/* ==========================================================================
- * HANDLER AJAX REGISTRASI
- * ========================================================================== */
 $ajax = trim((string) ($_GET['ajax'] ?? $_POST['ajax'] ?? ''));
 if ($ajax !== '') {
     try {
@@ -425,8 +381,7 @@ if ($ajax !== '') {
             if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
                 regJson(['ok' => false, 'message' => 'Method POST diperlukan.'], 405);
             }
-            $raw = file_get_contents('php://input') ?: '';
-            $in  = json_decode($raw, true);
+            $in = json_decode(file_get_contents('php://input') ?: '', true);
             if (!is_array($in)) {
                 $in = $_POST;
             }
@@ -443,14 +398,12 @@ if ($ajax !== '') {
             $email    = trim((string) ($in['email'] ?? ''));
             $tgToken  = trim((string) ($in['tg_token'] ?? ''));
             $tgChatId = trim((string) ($in['tg_chat_id'] ?? ''));
-            $waBotUrl = trim((string) ($in['wa_bot_url'] ?? ''));
-            $waBotTok = trim((string) ($in['wa_bot_token'] ?? ''));
 
             if ($brand === '' || strlen(str_replace('@', '', $brand)) < 2) {
                 regJson(['ok' => false, 'message' => 'Nama Brand / Wi-Fi wajib diisi (minimal 2 karakter).'], 400);
             }
             if (!preg_match('/^[A-Za-z0-9_.-]{3,32}$/', $username)) {
-                regJson(['ok' => false, 'message' => 'Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau strip).'], 400);
+                regJson(['ok' => false, 'message' => 'Username harus 3–32 karakter (huruf, angka, titik, underscore, strip).'], 400);
             }
             if (strlen($password) < 6) {
                 regJson(['ok' => false, 'message' => 'Password minimal 6 karakter.'], 400);
@@ -464,9 +417,6 @@ if ($ajax !== '') {
             }
             if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 regJson(['ok' => false, 'message' => 'Format alamat Email tidak valid.'], 400);
-            }
-            if ($waBotUrl !== '' && !preg_match('#^https?://#i', $waBotUrl)) {
-                regJson(['ok' => false, 'message' => 'URL WA Bot harus diawali http:// atau https://.'], 400);
             }
 
             $pdo = routerEnsureSchema(db());
@@ -485,8 +435,6 @@ if ($ajax !== '') {
                 'email'          => $email,
                 'tg_token'       => $tgToken,
                 'tg_chat_id'     => $tgChatId,
-                'wa_bot_url'     => $waBotUrl,
-                'wa_bot_token'   => $waBotTok,
                 'created_at'     => time(),
             ];
             $_SESSION['reg_draft'] = $draft;
@@ -510,7 +458,7 @@ if ($ajax !== '') {
             }
             $draft = $_SESSION['reg_draft'] ?? null;
             if (!is_array($draft) || empty($draft['username'])) {
-                regJson(['ok' => false, 'message' => 'Data formulir registrasi belum ada. Silakan isi form terlebih dahulu.'], 400);
+                regJson(['ok' => false, 'message' => 'Data formulir belum ada. Silakan isi form terlebih dahulu.'], 400);
             }
             $coffee = regCreateCoffeeOrder($coffeeVerifyUrl, $draft, $coffeeMerchant);
             $_SESSION['reg_coffee'] = $coffee;
@@ -575,14 +523,11 @@ if ($ajax !== '') {
     }
 }
 
-// Jika sudah login sebagai admin, beri opsi kembali ke panel atau tetap bisa daftar router/admin baru?
-// Arahkan ke panel jika sudah login kecuali pakai ?new=1
 if (($_SESSION['role'] ?? '') === 'admin' && empty($_GET['new'])) {
     header('Location: ' . URL_HOME);
     exit;
 }
 
-/* ---------- BRAND & MEDIA ---------- */
 $dn = 'DOiT';
 $ns = 'WiFi';
 $dnsRaw = defined('HOTSPOT_DNS') ? trim((string) HOTSPOT_DNS) : '';
@@ -609,255 +554,166 @@ try {
 $savedDraft = is_array($_SESSION['reg_draft'] ?? null) ? $_SESSION['reg_draft'] : [];
 ?>
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-default-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow">
-    <title>Daftar Admin Baru — <?= regEsc($brandTitle) ?></title>
+    <title>Daftar layanan DOiTWiFi — <?= regEsc($brandTitle) ?></title>
     <?php if (!empty($regMedia['favicon'])): ?>
     <link rel="icon" href="<?= regEsc($regMedia['favicon']) ?>">
     <?php endif; ?>
+    <link rel="stylesheet" href="<?= regEsc(backend_asset('css/themes.css')) ?>">
+    <script src="<?= regEsc(backend_asset('js/theme.js')) ?>"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         body {
             margin: 0;
             min-height: 100vh;
             font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-            background:
-                radial-gradient(circle at 12% 10%, rgba(37, 99, 235, 0.28), transparent 44%),
-                radial-gradient(circle at 88% 85%, rgba(245, 158, 11, 0.2), transparent 44%),
-                linear-gradient(155deg, #0b1120 0%, #0f172a 55%, #1e293b 100%);
-            color: #f8fafc;
+            background: var(--th-bg);
+            color: var(--th-text);
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 20px 14px 36px;
+            padding: 18px 14px 32px;
+            transition: background .2s, color .2s;
         }
-        <?php if (!empty($regMedia['login_bg'])): ?>
-        body {
-            background: linear-gradient(rgba(11, 17, 32, .76), rgba(15, 23, 42, .86)),
-                        url('<?= regEsc($regMedia['login_bg']) ?>') center/cover no-repeat fixed;
-        }
-        <?php endif; ?>
         .reg-card {
             width: 100%;
-            max-width: 560px;
-            background: rgba(15, 23, 42, 0.88);
-            backdrop-filter: blur(16px);
-            border: 1px solid rgba(148, 163, 184, 0.22);
-            border-radius: 22px;
-            box-shadow: 0 28px 64px rgba(0, 0, 0, 0.55);
+            max-width: 520px;
+            background: var(--th-card);
+            border: 1px solid var(--th-border);
+            border-radius: 20px;
+            box-shadow: var(--th-shadow);
             overflow: hidden;
+            position: relative;
         }
         .reg-head {
-            padding: 22px 24px 16px;
+            padding: 18px 22px 14px;
             text-align: center;
-            border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+            background: var(--th-head);
+            border-bottom: 1px solid var(--th-border);
+            position: relative;
         }
+        .reg-theme-slot { position: absolute; top: 12px; right: 12px; }
         .reg-badge {
             display: inline-flex;
             align-items: center;
             gap: 6px;
             padding: 4px 12px;
             border-radius: 999px;
-            background: rgba(37, 99, 235, 0.18);
-            border: 1px solid rgba(96, 165, 250, 0.35);
-            color: #93c5fd;
+            background: rgba(37, 99, 235, 0.14);
+            border: 1px solid rgba(59, 130, 246, 0.35);
+            color: var(--th-accent);
             font-size: 11.5px;
-            font-weight: 700;
-            margin-bottom: 10px;
+            font-weight: 800;
+            margin-bottom: 8px;
         }
-        .reg-head h1 { margin: 0; font-size: 24px; font-weight: 900; letter-spacing: -.4px; }
-        .reg-head p { margin: 5px 0 0; font-size: 12.5px; color: #94a3b8; }
+        .reg-head h1 { margin: 0; font-size: 23px; font-weight: 900; letter-spacing: -.3px; }
+        .reg-head p { margin: 4px 0 0; font-size: 12px; color: var(--th-muted); }
 
         .reg-steps {
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 8px;
-            padding: 12px 24px;
-            background: rgba(2, 6, 23, 0.45);
-            border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+            padding: 10px 22px;
+            background: var(--th-card2);
+            border-bottom: 1px solid var(--th-border);
         }
         .reg-step {
             display: flex;
             align-items: center;
             gap: 8px;
-            padding: 7px 11px;
-            border-radius: 10px;
+            padding: 6px 10px;
+            border-radius: 9px;
             font-size: 12px;
             font-weight: 700;
-            color: #64748b;
-            background: rgba(30, 41, 59, 0.45);
+            color: var(--th-muted);
             border: 1px solid transparent;
         }
-        .reg-step.active {
-            color: #f8fafc;
-            background: rgba(37, 99, 235, 0.22);
-            border-color: rgba(59, 130, 246, 0.5);
-        }
-        .reg-step.done {
-            color: #86efac;
-            background: rgba(22, 163, 74, 0.18);
-            border-color: rgba(34, 197, 94, 0.45);
-        }
+        .reg-step.active { color: var(--th-text); background: var(--th-card); border-color: var(--th-accent); }
+        .reg-step.done   { color: #16a34a; border-color: rgba(22, 163, 74, .45); }
         .reg-step-num {
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: rgba(148, 163, 184, 0.2);
-            font-size: 11px;
-            font-weight: 800;
-            flex-shrink: 0;
+            width: 21px; height: 21px; border-radius: 50%;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: var(--th-border); font-size: 11px; font-weight: 800; flex-shrink: 0;
         }
-        .reg-step.active .reg-step-num { background: #2563eb; color: #fff; }
-        .reg-step.done .reg-step-num { background: #16a34a; color: #fff; }
+        .reg-step.active .reg-step-num { background: var(--th-accent); color: #fff; }
+        .reg-step.done .reg-step-num   { background: #16a34a; color: #fff; }
 
-        .reg-body { padding: 20px 24px 24px; }
-        .reg-alert {
-            display: none;
-            padding: 10px 13px;
-            border-radius: 11px;
-            font-size: 12.5px;
-            font-weight: 600;
-            margin-bottom: 14px;
-            line-height: 1.45;
-        }
-        .reg-alert.err { display: block; background: rgba(220, 38, 38, 0.16); border: 1px solid rgba(248, 113, 113, 0.45); color: #fecaca; }
-        .reg-alert.ok  { display: block; background: rgba(22, 163, 74, 0.18); border: 1px solid rgba(74, 222, 128, 0.45); color: #bbf7d0; }
+        .reg-body { padding: 18px 22px 22px; }
+        .reg-alert { display: none; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 600; margin-bottom: 12px; }
+        .reg-alert.err { display: block; background: rgba(220, 38, 38, .12); border: 1px solid rgba(239, 68, 68, .4); color: #ef4444; }
+        .reg-alert.ok  { display: block; background: rgba(22, 163, 74, .12); border: 1px solid rgba(34, 197, 94, .4); color: #16a34a; }
 
-        .reg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .reg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
         .reg-fg { display: flex; flex-direction: column; gap: 4px; }
         .reg-fg.full { grid-column: 1 / -1; }
-        .reg-fg label { font-size: 11.5px; font-weight: 700; color: #cbd5e1; }
-        .reg-fg label small { color: #94a3b8; font-weight: 500; }
+        .reg-fg label { font-size: 11.5px; font-weight: 700; color: var(--th-muted); }
         .reg-input {
-            width: 100%;
-            padding: 10px 12px;
-            border-radius: 10px;
-            border: 1px solid rgba(148, 163, 184, 0.28);
-            background: rgba(15, 23, 42, 0.72);
-            color: #f8fafc;
-            font-size: 13.5px;
-            outline: none;
-            transition: border-color .15s, box-shadow .15s;
+            width: 100%; padding: 9.5px 11px; border-radius: 10px;
+            border: 1px solid var(--th-border); background: var(--th-card2);
+            color: var(--th-text); font-size: 13.5px; outline: none;
         }
-        .reg-input:focus {
-            border-color: #3b82f6;
-            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
-        }
-        .reg-input::placeholder { color: #64748b; }
+        .reg-input:focus { border-color: var(--th-accent); background: var(--th-card); }
+        .reg-input::placeholder { color: var(--th-muted); opacity: .75; }
 
         .reg-sec {
-            margin-top: 14px;
-            padding: 12px 13px;
-            border-radius: 12px;
-            background: rgba(30, 41, 59, 0.55);
-            border: 1px solid rgba(148, 163, 184, 0.16);
+            margin-top: 12px; padding: 11px 12px; border-radius: 11px;
+            background: var(--th-card2); border: 1px solid var(--th-border);
         }
-        .reg-sec-title {
-            font-size: 12px;
-            font-weight: 800;
-            color: #93c5fd;
-            margin-bottom: 9px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 6px;
-        }
-        .reg-hint { font-size: 11px; color: #94a3b8; margin-top: 4px; line-height: 1.4; }
+        .reg-sec-title { font-size: 12px; font-weight: 800; color: var(--th-accent); margin-bottom: 8px; }
+        .reg-hint { font-size: 11px; color: var(--th-muted); margin-top: 5px; line-height: 1.4; }
 
         .reg-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 7px;
-            padding: 11px 16px;
-            border: 0;
-            border-radius: 11px;
-            font-size: 13.5px;
-            font-weight: 800;
-            cursor: pointer;
-            text-decoration: none;
-            transition: transform .1s, opacity .15s;
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            padding: 10.5px 15px; border: 0; border-radius: 10px;
+            font-size: 13.5px; font-weight: 800; cursor: pointer; text-decoration: none;
         }
-        .reg-btn:active { transform: scale(.99); }
         .reg-btn:disabled { opacity: .6; cursor: not-allowed; }
         .reg-btn-pri {
-            width: 100%;
-            background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
-            color: #fff;
-            box-shadow: 0 10px 22px -10px rgba(37, 99, 235, 0.8);
-            margin-top: 16px;
+            width: 100%; margin-top: 14px; color: #fff;
+            background: linear-gradient(135deg, var(--th-accent), var(--th-accent2));
         }
         .reg-btn-soft {
-            background: rgba(148, 163, 184, 0.16);
-            color: #e2e8f0;
-            border: 1px solid rgba(148, 163, 184, 0.25);
-            font-size: 12px;
-            padding: 8px 12px;
+            background: var(--th-card2); color: var(--th-text);
+            border: 1px solid var(--th-border); font-size: 12px; padding: 8px 11px;
         }
 
-        /* Step 2 QRIS */
         .qr-panel { display: none; text-align: center; }
         .qr-panel.show { display: block; }
         .qr-amt-box {
-            background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.14));
-            border: 1px solid rgba(251, 191, 36, 0.45);
-            border-radius: 14px;
-            padding: 12px 14px;
-            margin: 10px 0 14px;
+            background: rgba(245, 158, 11, .14); border: 1px solid rgba(245, 158, 11, .45);
+            border-radius: 12px; padding: 11px 14px; margin: 10px 0 12px;
         }
-        .qr-amt-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: #fde68a; font-weight: 800; }
-        .qr-amt-val { font-size: 28px; font-weight: 900; color: #fff; margin: 2px 0; letter-spacing: -.3px; }
+        .qr-amt-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: #f59e0b; font-weight: 800; }
+        .qr-amt-val { font-size: 26px; font-weight: 900; margin: 2px 0; }
         .qr-img-card {
-            background: #fff;
-            color: #0f172a;
-            display: inline-block;
-            padding: 14px 16px;
-            border-radius: 16px;
-            box-shadow: 0 14px 30px rgba(0, 0, 0, .35);
-            margin-bottom: 12px;
+            background: #fff; color: #0f172a; display: inline-block;
+            padding: 12px 14px; border-radius: 14px; border: 1px solid #e2e8f0; margin-bottom: 10px;
         }
         .qr-img-card .m-title { font-size: 12px; font-weight: 800; color: #334155; margin-bottom: 6px; }
-        .qr-img-card img { width: 230px; height: 230px; display: block; border-radius: 8px; }
+        .qr-img-card img { width: 220px; height: 220px; display: block; border-radius: 8px; }
         .qr-status-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 5px 13px;
-            border-radius: 999px;
-            font-size: 12px;
-            font-weight: 700;
-            background: rgba(245, 158, 11, 0.18);
-            border: 1px solid rgba(251, 191, 36, 0.45);
-            color: #fde68a;
-            margin-bottom: 12px;
+            display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px;
+            border-radius: 999px; font-size: 12px; font-weight: 700;
+            background: rgba(245, 158, 11, .15); border: 1px solid rgba(245, 158, 11, .45);
+            color: #d97706; margin-bottom: 10px;
         }
-        .qr-status-pill.paid {
-            background: rgba(22, 163, 74, 0.22);
-            border-color: rgba(74, 222, 128, 0.6);
-            color: #86efac;
-        }
-        .qr-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+        .qr-status-pill.paid { background: rgba(22, 163, 74, .18); border-color: rgba(34, 197, 94, .5); color: #16a34a; }
+        .qr-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; margin-top: 6px; }
 
         .reg-foot {
-            padding: 13px 24px;
-            text-align: center;
-            border-top: 1px solid rgba(148, 163, 184, 0.14);
-            font-size: 12.5px;
-            color: #94a3b8;
+            padding: 12px 22px; text-align: center; border-top: 1px solid var(--th-border);
+            font-size: 12.5px; color: var(--th-muted);
         }
-        .reg-foot a { color: #60a5fa; font-weight: 700; text-decoration: none; }
-        .reg-foot a:hover { text-decoration: underline; }
+        .reg-foot a { color: var(--th-accent); font-weight: 700; text-decoration: none; }
 
         @media (max-width: 540px) {
             .reg-grid { grid-template-columns: 1fr; }
-            .reg-body { padding: 16px; }
-            .reg-steps { padding: 10px 16px; }
+            .reg-body { padding: 14px 16px 18px; }
+            .reg-theme-slot { position: static; margin-bottom: 8px; display: flex; justify-content: center; }
         }
     </style>
 </head>
@@ -865,34 +721,28 @@ $savedDraft = is_array($_SESSION['reg_draft'] ?? null) ? $_SESSION['reg_draft'] 
 
 <main class="reg-card">
     <div class="reg-head">
-        <div class="reg-badge">☕ Registrasi Multi-Admin &amp; Router</div>
+        <div class="reg-theme-slot" data-theme-mount></div>
+        <div class="reg-badge">☕ Daftar layanan DOiTWiFi</div>
         <h1>
             <span style="color:#ff5b36;"><?= regEsc($dn) ?></span><span style="color:#facc15;"><?= regEsc($ns) ?></span>
         </h1>
-        <p>Daftar akun Admin Router sendiri — otomatis aktif &amp; masuk Pengaturan setelah QRIS lunas.</p>
+        <p>Daftar akun &amp; router Anda — otomatis aktif dan masuk Pengaturan setelah QRIS lunas.</p>
     </div>
 
     <div class="reg-steps">
-        <div class="reg-step active" id="stInd1">
-            <span class="reg-step-num">1</span>
-            <span>Data Akun &amp; Notif</span>
-        </div>
-        <div class="reg-step" id="stInd2">
-            <span class="reg-step-num">2</span>
-            <span>Aktivasi QRIS Coffee</span>
-        </div>
+        <div class="reg-step active" id="stInd1"><span class="reg-step-num">1</span><span>Data Akun</span></div>
+        <div class="reg-step" id="stInd2"><span class="reg-step-num">2</span><span>Aktivasi QRIS</span></div>
     </div>
 
     <div class="reg-body">
         <div id="regAlert" class="reg-alert"></div>
 
-        <!-- ==================== STEP 1: FORM REGISTRASI ==================== -->
         <form id="regForm" autocomplete="off">
             <input type="hidden" name="csrf" value="<?= regEsc($regCsrf) ?>">
 
             <div class="reg-grid">
                 <div class="reg-fg full">
-                    <label for="fBrand">Nama Brand / Wi-Fi Anda * <small>(pakai @ untuk 2 warna, mis. Josjis@WiFi)</small></label>
+                    <label for="fBrand">Nama Brand / Wi-Fi * <small>(pakai @ untuk 2 warna, mis. Josjis@WiFi)</small></label>
                     <input type="text" id="fBrand" name="brand" class="reg-input" required placeholder="Contoh: Josjis@WiFi" value="<?= regEsc($savedDraft['brand'] ?? '') ?>">
                 </div>
 
@@ -907,7 +757,7 @@ $savedDraft = is_array($_SESSION['reg_draft'] ?? null) ? $_SESSION['reg_draft'] 
                 </div>
 
                 <div class="reg-fg">
-                    <label for="fPass">Password * <small>(min. 6 karakter)</small></label>
+                    <label for="fPass">Password * <small>(min. 6)</small></label>
                     <input type="password" id="fPass" name="password" class="reg-input" required minlength="6" autocomplete="new-password" placeholder="Masukkan password">
                 </div>
 
@@ -917,77 +767,46 @@ $savedDraft = is_array($_SESSION['reg_draft'] ?? null) ? $_SESSION['reg_draft'] 
                 </div>
 
                 <div class="reg-fg full">
-                    <label for="fEmail">Alamat Email <small>(opsional — untuk notifikasi akun via Email)</small></label>
+                    <label for="fEmail">Email <small>(opsional — notifikasi akun)</small></label>
                     <input type="email" id="fEmail" name="email" class="reg-input" placeholder="nama@email.com" value="<?= regEsc($savedDraft['email'] ?? '') ?>">
                 </div>
             </div>
 
-            <!-- Telegram Token & Chat ID (otomatis masuk Settings & langsung kirim notif) -->
             <div class="reg-sec">
-                <div class="reg-sec-title">
-                    <span>✈️ Bot Telegram <small style="color:#94a3b8;font-weight:500;">(otomatis masuk Setting &amp; kirim notifikasi)</small></span>
-                </div>
+                <div class="reg-sec-title">✈️ Bot Telegram <small style="color:var(--th-muted);font-weight:500;">(otomatis masuk Pengaturan &amp; kirim notifikasi)</small></div>
                 <div class="reg-grid">
                     <div class="reg-fg">
-                        <label for="fTgTok">Telegram Bot Token <small>(dari @BotFather)</small></label>
+                        <label for="fTgTok">Bot Token <small>(@BotFather)</small></label>
                         <input type="text" id="fTgTok" name="tg_token" class="reg-input" placeholder="123456789:AAH..." value="<?= regEsc($savedDraft['tg_token'] ?? '') ?>">
                     </div>
                     <div class="reg-fg">
-                        <label for="fTgCid">Telegram Chat ID <small>(dari @userinfobot)</small></label>
-                        <input type="text" id="fTgCid" name="tg_chat_id" class="reg-input" placeholder="123456789 / -100..." value="<?= regEsc($savedDraft['tg_chat_id'] ?? '') ?>">
+                        <label for="fTgCid">Chat ID <small>(@userinfobot)</small></label>
+                        <input type="text" id="fTgCid" name="tg_chat_id" class="reg-input" placeholder="123456789" value="<?= regEsc($savedDraft['tg_chat_id'] ?? '') ?>">
                     </div>
                 </div>
-                <div class="reg-hint">Isi Token &amp; Chat ID agar setelah aktivasi lunas, bot Telegram Anda langsung mengirim notifikasi &amp; otomatis tersimpan di menu Pengaturan.</div>
+                <div class="reg-hint">Token &amp; Chat ID otomatis tersimpan ke Setting dan langsung mengirim notifikasi saat aktivasi lunas.</div>
             </div>
 
-            <!-- WhatsApp Bot Gateway (opsional) -->
-            <details class="reg-sec" style="cursor:pointer;">
-                <summary class="reg-sec-title" style="margin-bottom:0;list-style:none;">
-                    <span>💬 WhatsApp Bot Gateway <small style="color:#94a3b8;font-weight:500;">(opsional — Fonnte / Wablas / Webhook)</small></span>
-                    <span style="font-size:11px;color:#60a5fa;">+ Buka</span>
-                </summary>
-                <div class="reg-grid" style="margin-top:10px;">
-                    <div class="reg-fg">
-                        <label for="fWaUrl">Endpoint URL WA Bot</label>
-                        <input type="url" id="fWaUrl" name="wa_bot_url" class="reg-input" placeholder="https://api.fonnte.com/send" value="<?= regEsc($savedDraft['wa_bot_url'] ?? '') ?>">
-                    </div>
-                    <div class="reg-fg">
-                        <label for="fWaTok">API Key / Token WA Bot</label>
-                        <input type="text" id="fWaTok" name="wa_bot_token" class="reg-input" placeholder="Token gateway WA..." value="<?= regEsc($savedDraft['wa_bot_token'] ?? '') ?>">
-                    </div>
-                </div>
-                <div class="reg-hint">Jika diisi (atau jika server memiliki WA Bot global), notifikasi aktivasi juga langsung dikirim ke WhatsApp Anda.</div>
-            </details>
-
-            <button type="submit" id="btnNextQris" class="reg-btn reg-btn-pri">
-                ☕ Lanjut Aktivasi via QRIS Traktir Coffee →
-            </button>
+            <button type="submit" id="btnNextQris" class="reg-btn reg-btn-pri">☕ Lanjut Aktivasi QRIS →</button>
         </form>
 
-        <!-- ==================== STEP 2: QRIS TRAKTIR COFFEE ==================== -->
         <div id="qrPanel" class="qr-panel">
-            <div style="font-size:13px;color:#cbd5e1;margin-bottom:6px;">
-                Scan QRIS di bawah ini sesuai nominal unik. Begitu terbayar, akun &amp; router Anda langsung aktif dan masuk ke halaman <b>Pengaturan MikroTik</b>.
+            <div style="font-size:12.5px;color:var(--th-muted);margin-bottom:6px;">
+                Scan QRIS sesuai nominal unik. Setelah lunas, akun otomatis aktif &amp; langsung masuk ke <b>Pengaturan MikroTik</b>.
             </div>
-
             <div class="qr-amt-box">
                 <div class="qr-amt-lbl">Nominal Aktivasi Unik</div>
                 <div class="qr-amt-val" id="qrAmountText">Rp -</div>
-                <div style="font-size:11.5px;color:#fde68a;">Bayar tepat sesuai nominal agar terverifikasi otomatis real-time</div>
+                <div style="font-size:11px;color:var(--th-muted);">Terverifikasi otomatis secara real-time</div>
             </div>
-
             <div class="qr-img-card">
                 <div class="m-title" id="qrMerchantText">QRIS · <?= regEsc($coffeeMerchant) ?></div>
                 <img id="qrImgEl" src="" alt="QRIS Aktivasi">
             </div>
-
-            <div>
-                <span class="qr-status-pill" id="qrStatusPill">⏳ Menunggu pembayaran QRIS...</span>
-            </div>
-
+            <div><span class="qr-status-pill" id="qrStatusPill">⏳ Menunggu pembayaran QRIS...</span></div>
             <div class="qr-acts">
-                <button type="button" class="reg-btn reg-btn-soft" onclick="copyNominal()">📋 Salin Nominal</button>
-                <button type="button" class="reg-btn reg-btn-soft" onclick="checkPaymentNow(true)">🔍 Cek Pembayaran</button>
+                <button type="button" class="reg-btn reg-btn-soft" onclick="copyNominal()">📋 Salin</button>
+                <button type="button" class="reg-btn reg-btn-soft" onclick="checkPaymentNow(true)">🔍 Cek Bayar</button>
                 <button type="button" class="reg-btn reg-btn-soft" onclick="refreshNominal()">🔄 Nominal Baru</button>
                 <button type="button" class="reg-btn reg-btn-soft" onclick="backToForm()">← Ubah Data</button>
             </div>
@@ -995,7 +814,7 @@ $savedDraft = is_array($_SESSION['reg_draft'] ?? null) ? $_SESSION['reg_draft'] 
     </div>
 
     <div class="reg-foot">
-        Sudah punya akun? <a href="<?= regEsc(URL_LOGIN) ?>">Masuk ke Login Panel →</a>
+        Sudah punya akun? <a href="<?= regEsc(URL_LOGIN) ?>">Masuk ke Panel Login →</a>
     </div>
 </main>
 
@@ -1019,7 +838,9 @@ function clearAlert() {
 function fmtRp(n) {
     return 'Rp ' + Number(n || 0).toLocaleString('id-ID');
 }
-
+function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
 function showStep(step) {
     const form = document.getElementById('regForm');
     const qr   = document.getElementById('qrPanel');
@@ -1038,14 +859,6 @@ function showStep(step) {
         stopPolling();
     }
 }
-
-function stopPolling() {
-    if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-    }
-}
-
 function renderCoffee(data) {
     currentAmount = Number(data.amount || 0);
     document.getElementById('qrAmountText').textContent = fmtRp(currentAmount);
@@ -1055,18 +868,14 @@ function renderCoffee(data) {
     pill.className = 'qr-status-pill';
     pill.textContent = '⏳ Menunggu pembayaran QRIS...';
 }
-
 function startPolling() {
     stopPolling();
     pollTimer = setInterval(() => checkPaymentNow(false), 3000);
 }
-
 async function checkPaymentNow(manual = false) {
     if (isFinalizing) return;
     const pill = document.getElementById('qrStatusPill');
-    if (manual) {
-        pill.textContent = '🔍 Memeriksa status pembayaran...';
-    }
+    if (manual) pill.textContent = '🔍 Memeriksa status pembayaran...';
     try {
         const res = await fetch(REG_URL + '?ajax=coffee_status', { cache: 'no-store' });
         const d   = await res.json();
@@ -1074,11 +883,9 @@ async function checkPaymentNow(manual = false) {
             isFinalizing = true;
             stopPolling();
             pill.className = 'qr-status-pill paid';
-            pill.textContent = '✅ LUNAS! Mengaktifkan akun & mengirim notifikasi...';
+            pill.textContent = '✅ LUNAS! Mengaktifkan akun...';
             showAlert(d.message || 'Pembayaran berhasil! Mengalihkan ke Pengaturan...', 'ok');
-            setTimeout(() => {
-                window.location.href = d.redirect || <?= json_encode(URL_SETTINGS . '?welcome=1', JSON_UNESCAPED_SLASHES) ?>;
-            }, 900);
+            setTimeout(() => { window.location.href = d.redirect || <?= json_encode(URL_SETTINGS . '?welcome=1', JSON_UNESCAPED_SLASHES) ?>; }, 800);
             return;
         }
         if (d.expired) {
@@ -1087,20 +894,14 @@ async function checkPaymentNow(manual = false) {
             showAlert(d.message || 'QRIS kedaluwarsa.', 'err');
             return;
         }
-        if (manual) {
-            pill.textContent = '⏳ Belum terdeteksi masuk. Coba beberapa detik lagi...';
-        }
-    } catch (err) {
-        if (manual) {
-            pill.textContent = '⚠️ Gangguan jaringan saat cek status';
-        }
+        if (manual) pill.textContent = '⏳ Belum terdeteksi masuk. Coba beberapa detik lagi...';
+    } catch (_) {
+        if (manual) pill.textContent = '⚠️ Gangguan jaringan saat cek status';
     }
 }
-
 async function refreshNominal() {
     clearAlert();
-    const pill = document.getElementById('qrStatusPill');
-    pill.textContent = '🔄 Membuat nominal & QRIS baru...';
+    document.getElementById('qrStatusPill').textContent = '🔄 Membuat nominal baru...';
     try {
         const res = await fetch(REG_URL + '?ajax=coffee_refresh', {
             method: 'POST',
@@ -1108,53 +909,37 @@ async function refreshNominal() {
             body: JSON.stringify({ csrf: REG_CSRF })
         });
         const d = await res.json();
-        if (!res.ok || !d.ok) {
-            showAlert(d.message || 'Gagal membuat nominal baru.');
-            return;
-        }
+        if (!res.ok || !d.ok) { showAlert(d.message || 'Gagal membuat nominal baru.'); return; }
         renderCoffee(d);
         startPolling();
     } catch (err) {
         showAlert('Gagal menghubungi server: ' + err.message);
     }
 }
-
 function copyNominal() {
     if (!currentAmount) return;
     const txt = String(currentAmount);
     if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(txt).then(() => showAlert('Nominal ' + fmtRp(currentAmount) + ' berhasil disalin!', 'ok'));
+        navigator.clipboard.writeText(txt).then(() => showAlert('Nominal ' + fmtRp(currentAmount) + ' disalin!', 'ok'));
     } else {
         const ta = document.createElement('textarea');
-        ta.value = txt;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-        showAlert('Nominal ' + fmtRp(currentAmount) + ' berhasil disalin!', 'ok');
+        ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+        showAlert('Nominal ' + fmtRp(currentAmount) + ' disalin!', 'ok');
     }
 }
-
-function backToForm() {
-    clearAlert();
-    showStep(1);
-}
+function backToForm() { clearAlert(); showStep(1); }
 
 document.getElementById('regForm').addEventListener('submit', async function (e) {
     e.preventDefault();
     clearAlert();
     const btn = document.getElementById('btnNextQris');
-    const fd  = new FormData(this);
-    const payload = Object.fromEntries(fd.entries());
-
+    const payload = Object.fromEntries(new FormData(this).entries());
     if (payload.password !== payload.password_confirm) {
         showAlert('Konfirmasi password tidak cocok.');
         return;
     }
-
     btn.disabled = true;
-    btn.textContent = '⏳ Memvalidasi & menyiapkan QRIS...';
-
+    btn.textContent = '⏳ Menyiapkan QRIS...';
     try {
         const res = await fetch(REG_URL + '?ajax=start_payment', {
             method: 'POST',
@@ -1162,10 +947,7 @@ document.getElementById('regForm').addEventListener('submit', async function (e)
             body: JSON.stringify(payload)
         });
         const d = await res.json();
-        if (!res.ok || !d.ok) {
-            showAlert(d.message || 'Registrasi gagal diproses.');
-            return;
-        }
+        if (!res.ok || !d.ok) { showAlert(d.message || 'Pendaftaran gagal diproses.'); return; }
         renderCoffee(d);
         showStep(2);
         startPolling();
@@ -1173,7 +955,7 @@ document.getElementById('regForm').addEventListener('submit', async function (e)
         showAlert('Gagal terhubung ke server: ' + err.message);
     } finally {
         btn.disabled = false;
-        btn.textContent = '☕ Lanjut Aktivasi via QRIS Traktir Coffee →';
+        btn.textContent = '☕ Lanjut Aktivasi QRIS →';
     }
 });
 </script>

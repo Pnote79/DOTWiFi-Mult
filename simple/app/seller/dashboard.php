@@ -76,10 +76,13 @@ try {
     <?php if (!empty($sellerMedia['favicon'])): ?>
     <link rel="icon" href="<?= sellerEsc((string) $sellerMedia['favicon']) ?>">
     <?php endif; ?>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="<?= sellerEsc(backend_asset('css/themes.css')) ?>">
     <link rel="stylesheet" href="<?= sellerEsc(backend_asset('css/seller-dashboard.css')) ?>">
+    <script src="<?= sellerEsc(backend_asset('js/theme.js')) ?>"></script>
+    <style>
+        body { background: var(--th-bg) !important; color: var(--th-text) !important; }
+        .seller-topbar, .card, .pkg-card, .modal-box, .bottom-nav { background: var(--th-card) !important; border-color: var(--th-border) !important; color: var(--th-text) !important; }
+    </style>
 </head>
 <body>
 
@@ -108,7 +111,7 @@ try {
             <button type="button" class="icon-btn" id="btn-notif" onclick="openNotifModal()" title="Notifikasi Top Up">
                 🔔 <span class="notif-badge" id="notif-badge" style="<?= $unread > 0 ? '' : 'display:none;' ?>"><?= $unread ?></span>
             </button>
-            <button type="button" class="icon-btn" id="btn-theme" onclick="toggleTheme()" title="Ganti Tema">🌙</button>
+            <div data-theme-mount></div>
         </div>
     </div>
 </header>

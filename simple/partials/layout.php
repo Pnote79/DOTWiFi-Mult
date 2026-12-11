@@ -1,12 +1,4 @@
 <?php
-/**
- * =========================================================
- * Nama File : partials/layout.php
- * Deskripsi : Kerangka HTML utama + sidebar (menggunakan aset
- *             terpisah di assets/backend/css & assets/backend/js).
- * =========================================================
- */
-
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/route_guard.php';
@@ -111,7 +103,9 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
     <link rel="preconnect" href="https://code.jquery.com" crossorigin>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(backend_asset('css/themes.css'), ENT_QUOTES, 'UTF-8') ?>">
     <link rel="stylesheet" href="<?= htmlspecialchars($backendCssUrl, ENT_QUOTES, 'UTF-8') ?>">
+    <script src="<?= htmlspecialchars(backend_asset('js/theme.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
     <?php foreach ($pageCss as $cssRel): ?>
     <link rel="stylesheet" href="<?= htmlspecialchars(backend_asset((string) $cssRel), ENT_QUOTES, 'UTF-8') ?>">
     <?php endforeach; ?>
@@ -222,9 +216,11 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_ADMIN_TEKNISI ?>">🛠️ Teknisi</a>
             </li>
+            <?php if ($sidebarIsSuperAdmin): ?>
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_ROUTERS ?>">🌐 Router &amp; Admin</a>
             </li>
+            <?php endif; ?>
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_MEDIA ?>">🖼️ Media &amp; Banner</a>
             </li>
@@ -249,9 +245,12 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
                 </a>
             </li>
         </ul>
-        <div class="mb-3 px-1">
-            <small class="text-muted d-block" style="font-size: 11px;">LOGGED IN AS:</small>
-            <strong style="color:#1abc9c; font-size: 14px;"><?= htmlspecialchars($username, ENT_QUOTES, 'UTF-8') ?></strong>
+        <div class="mb-2 px-1 d-flex align-items-center justify-content-between" style="gap:6px;">
+            <div>
+                <small class="text-muted d-block" style="font-size:10.5px;">LOGGED IN AS:</small>
+                <strong style="color:#1abc9c;font-size:13.5px;"><?= htmlspecialchars($username, ENT_QUOTES, 'UTF-8') ?></strong>
+            </div>
+            <div data-theme-mount></div>
         </div>
         <button onclick="logOut()" class="btn btn-block btn-outline-warning btn-sm" style="border-radius: 8px;">
             🚪 Logout

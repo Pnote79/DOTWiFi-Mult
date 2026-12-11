@@ -168,17 +168,11 @@ try {
             if (function_exists('routerEnsureSchema')) {
                 routerEnsureSchema($pdo);
             }
-            $waAdmin  = trim((string) ($input['wa_admin'] ?? ''));
-            $email    = trim((string) ($input['admin_email'] ?? ''));
-            $waBotUrl = trim((string) ($input['wa_bot_url'] ?? ''));
-            $waBotTok = trim((string) ($input['wa_bot_token'] ?? ''));
+            $waAdmin = trim((string) ($input['wa_admin'] ?? ''));
+            $email   = trim((string) ($input['admin_email'] ?? ''));
 
             if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 $res = ['ok' => false, 'msg' => 'Format alamat Email tidak valid.'];
-                break;
-            }
-            if ($waBotUrl !== '' && !preg_match('#^https?://#i', $waBotUrl)) {
-                $res = ['ok' => false, 'msg' => 'URL WA Bot harus diawali http:// atau https://.'];
                 break;
             }
 
@@ -189,31 +183,16 @@ try {
                 $waDigits = '62' . $waDigits;
             }
 
-            $isSa      = function_exists('routerIsCurrentUserSuperAdmin') ? routerIsCurrentUserSuperAdmin() : true;
             $activeRid = defined('ROUTER_ID') ? (int) ROUTER_ID : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 0);
             if ($activeRid > 0) {
-                $pdo->prepare('
-                    UPDATE mikrotik_devices
-                    SET wa_admin = :wa, admin_email = :em, wa_bot_url = :wu, wa_bot_token = :wt
-                    WHERE id = :id
-                ')->execute([
-                    ':wa' => $waDigits,
-                    ':em' => $email,
-                    ':wu' => $waBotUrl,
-                    ':wt' => $waBotTok,
-                    ':id' => $activeRid,
-                ]);
+                $pdo->prepare('UPDATE mikrotik_devices SET wa_admin = :wa, admin_email = :em WHERE id = :id')
+                    ->execute([':wa' => $waDigits, ':em' => $email, ':id' => $activeRid]);
             }
-            // Sinkronkan juga nomor WA & Email pada profil akun admin aktif
             $curUser = (string) $_SESSION['username'];
             $pdo->prepare("UPDATE users SET phone = :p, email = :e WHERE username = :u AND role = 'admin'")
                 ->execute([':p' => $waAdmin, ':e' => $email, ':u' => $curUser]);
 
-            if ($isSa) {
-                tg_upsert_setting($pdo, 'wa_bot_url',   $waBotUrl);
-                tg_upsert_setting($pdo, 'wa_bot_token', $waBotTok);
-            }
-            $res = ['ok' => true, 'msg' => 'Pengaturan WhatsApp Bot & Email berhasil disimpan.'];
+            $res = ['ok' => true, 'msg' => 'Kontak WA & Email berhasil disimpan.'];
             break;
 
         case 'test_wa_bot':

@@ -38,6 +38,12 @@ $isSuperAdmin = routerIsCurrentUserSuperAdmin();
 $currentUid   = (int) ($_SESSION['user_id'] ?? 0);
 $activeRid    = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
 
+// Admin Router non-superadmin diarahkan ke Pengaturan (link Tagihan, Hotspot & Error menyatu di Settings)
+if (!$isSuperAdmin && empty($_POST['ajax']) && empty($_GET['ajax'])) {
+    header('Location: ' . URL_SETTINGS);
+    exit;
+}
+
 function rtEsc(mixed $v): string
 {
     return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

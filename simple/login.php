@@ -101,7 +101,15 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
     <?php if ($loginFavicon !== ''): ?>
     <link rel="icon" href="<?= htmlspecialchars($loginFavicon, ENT_QUOTES, 'UTF-8') ?>">
     <?php endif; ?>
+    <link rel="stylesheet" href="<?= htmlspecialchars(backend_asset('css/themes.css'), ENT_QUOTES, 'UTF-8') ?>">
     <link rel="stylesheet" href="<?= htmlspecialchars($cssUrl, ENT_QUOTES, 'UTF-8') ?>">
+    <script src="<?= htmlspecialchars(backend_asset('js/theme.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
+    <style>
+        body.login-page { background: var(--th-bg) !important; color: var(--th-text); }
+        body.login-page .login-card { background: var(--th-card) !important; border-color: var(--th-border) !important; color: var(--th-text) !important; }
+        body.login-page .login-input { background: var(--th-card2) !important; border-color: var(--th-border) !important; color: var(--th-text) !important; }
+        body.login-page .login-brand p, body.login-page .login-field label { color: var(--th-muted) !important; }
+    </style>
     <?php if ($loginBg !== ''): ?>
     <style>
         body.login-page {
@@ -119,6 +127,7 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
     </div>
 
     <main class="login-card">
+        <div style="display:flex;justify-content:flex-end;margin-bottom:6px;" data-theme-mount></div>
         <div class="login-brand">
             <div class="logo-badge" aria-hidden="true">
                 <?php if ($loginLogo !== ''): ?>
@@ -189,8 +198,8 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
 
         <div class="login-foot" style="display:flex;flex-direction:column;gap:10px;align-items:center;">
             <a href="<?= htmlspecialchars(URL_REGISTER, ENT_QUOTES, 'UTF-8') ?>"
-               style="display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:10px 14px;border-radius:11px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.42);color:#fde68a;font-size:13px;font-weight:700;text-decoration:none;transition:background .15s;">
-                ☕ Daftar Admin / Router Baru (Registrasi)
+               style="display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:10px 14px;border-radius:11px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.42);color:#d97706;font-size:13px;font-weight:700;text-decoration:none;">
+                ☕ Daftar layanan DOiTWiFi
             </a>
             <button type="button" class="login-reset-link" onclick="manualReset()">Ganti Akun / Bersihkan Sesi</button>
         </div>
