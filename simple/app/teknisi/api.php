@@ -57,9 +57,10 @@ function tekVerifyCsrf(array $in): void
 
 function tekLoadTickets(string $type = '', string $status = '', string $q = ''): array
 {
-    $pdo = agendaEnsureTable();
-    $where  = ["type IN ('psb','trouble')"];
-    $params = [];
+    $pdo    = agendaEnsureTable();
+    $rid    = agendaActiveRouterId();
+    $where  = ["router_id = :rid", "type IN ('psb','trouble')"];
+    $params = [':rid' => $rid];
 
     if (in_array($type, ['psb', 'trouble'], true)) {
         $where[]        = 'type = :type';
@@ -82,10 +83,10 @@ function tekLoadTickets(string $type = '', string $status = '', string $q = ''):
     $st->execute($params);
     $items = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
-    $counts = agendaSummaryCounts();
+    $counts = agendaSummaryCounts($rid);
     $today  = date('Y-m-d');
-    $stDone = $pdo->prepare("SELECT COUNT(*) FROM agenda_tickets WHERE type IN ('psb','trouble') AND status = 'selesai' AND substr(updated_at, 1, 10) = :d");
-    $stDone->execute([':d' => $today]);
+    $stDone = $pdo->prepare("SELECT COUNT(*) FROM agenda_tickets WHERE router_id = :rid AND type IN ('psb','trouble') AND status = 'selesai' AND substr(updated_at, 1, 10) = :d");
+    $stDone->execute([':rid' => $rid, ':d' => $today]);
     $doneToday = (int) $stDone->fetchColumn();
 
     return [
@@ -703,8 +704,9 @@ try {
             }
 
             $pdo = agendaEnsureTable();
-            $st  = $pdo->prepare("SELECT * FROM agenda_tickets WHERE id = :id AND type IN ('psb','trouble') LIMIT 1");
-            $st->execute([':id' => $tid]);
+            $rid = agendaActiveRouterId();
+            $st  = $pdo->prepare("SELECT * FROM agenda_tickets WHERE id = :id AND router_id = :rid AND type IN ('psb','trouble') LIMIT 1");
+            $st->execute([':id' => $tid, ':rid' => $rid]);
             $ticket = $st->fetch(PDO::FETCH_ASSOC);
             if (!$ticket) {
                 tekJson(['ok' => false, 'message' => 'Tiket PSB/Gangguan tidak ditemukan.'], 404);

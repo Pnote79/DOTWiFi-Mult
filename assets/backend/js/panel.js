@@ -85,14 +85,14 @@
                 }
             };
 
-            w.setTimeout(function () {
+            var runAutoCheck = function () {
                 w.fetch(w.DOIT_UPDATE_URL + '?ajax=auto_check', { cache: 'no-store' })
                     .then(function (r) { return r.json(); })
                     .then(function (res) {
                         if (!res || !res.ok) return;
                         if (badgeEl) {
                             if (res.has_update) {
-                                badgeEl.textContent = 'NEW';
+                                badgeEl.textContent = res.changed_count > 0 ? String(res.changed_count) : 'NEW';
                                 badgeEl.style.display = 'inline-block';
                             } else {
                                 badgeEl.style.display = 'none';
@@ -103,7 +103,10 @@
                         }
                     })
                     .catch(function () {});
-            }, 900);
+            };
+
+            w.setTimeout(runAutoCheck, 350);
+            w.setInterval(runAutoCheck, 120000);
         }
     });
 

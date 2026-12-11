@@ -88,6 +88,12 @@ if (!function_exists('routerEnsureSchema')) {
                     $pdo->prepare('UPDATE users SET is_superadmin = 1 WHERE id = :id')->execute([':id' => $firstId]);
                 }
             }
+            // Ikatkan seller & teknisi lama (router_id kosong) ke router utama pertama
+            $firstRid = (int) ($pdo->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 0);
+            if ($firstRid > 0) {
+                $pdo->prepare("UPDATE users SET router_id = :rid WHERE role IN ('seller','teknisi') AND (router_id IS NULL OR router_id <= 0)")
+                    ->execute([':rid' => $firstRid]);
+            }
         } catch (Throwable $e) {
             // abaikan
         }

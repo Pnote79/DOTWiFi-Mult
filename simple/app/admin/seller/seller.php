@@ -15,6 +15,7 @@ date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
 require_once __DIR__ . '/../../../../db/db.php';
+require_once __DIR__ . '/../../../../db/routers.php';
 
 session_ensure();
 
@@ -23,7 +24,13 @@ if (($_SESSION['role'] ?? '') !== 'admin') {
     exit;
 }
 
-$pdo = db();
+$pdo = routerEnsureSchema(db());
+$activeRouterId = defined('ROUTER_ID') && (int) ROUTER_ID > 0
+    ? (int) ROUTER_ID
+    : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 1);
+if ($activeRouterId <= 0) {
+    $activeRouterId = 1;
+}
 
 // Pastikan tabel log seller tersedia
 try {
@@ -73,7 +80,7 @@ function slWaLink(string $phone, string $username, int $balance): string
     return 'https://wa.me/' . $digits . '?text=' . rawurlencode($msg);
 }
 
-function slRedirect(string $message, string $type = 'success'): never
+function slRedirect(string $message, string $type = 'success'): void
 {
     $_SESSION['seller_flash'] = [
         'message' => $message,
@@ -120,9 +127,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt = $pdo->prepare(
                 'INSERT INTO users
-                    (username, password_hash, role, phone, telegram, chat_id, balance, is_active)
+                    (username, password_hash, role, phone, telegram, chat_id, balance, is_active, router_id)
                  VALUES
-                    (:username, :password_hash, "seller", :phone, :telegram, :chat_id, :balance, 1)'
+                    (:username, :password_hash, "seller", :phone, :telegram, :chat_id, :balance, 1, :rid)'
             );
             $stmt->execute([
                 ':username'      => $username,
@@ -131,6 +138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':telegram'      => $telegram,
                 ':chat_id'       => $chatId,
                 ':balance'       => $balance,
+                ':rid'           => $activeRouterId,
             ]);
             $newId = (int) $pdo->lastInsertId();
 
@@ -172,7 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'UPDATE users
                      SET username = :username, password_hash = :password_hash,
                          phone = :phone, telegram = :telegram, chat_id = :chat_id, is_active = :active
-                     WHERE id = :id AND role = "seller"'
+                     WHERE id = :id AND role = "seller" AND router_id = :rid'
                 );
                 $stmt->execute([
                     ':username'      => $username,
@@ -182,13 +190,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':chat_id'       => $chatId,
                     ':active'        => $isActive,
                     ':id'            => $id,
+                    ':rid'           => $activeRouterId,
                 ]);
             } else {
                 $stmt = $pdo->prepare(
                     'UPDATE users
                      SET username = :username, phone = :phone,
                          telegram = :telegram, chat_id = :chat_id, is_active = :active
-                     WHERE id = :id AND role = "seller"'
+                     WHERE id = :id AND role = "seller" AND router_id = :rid'
                 );
                 $stmt->execute([
                     ':username' => $username,
@@ -197,6 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':chat_id'  => $chatId,
                     ':active'   => $isActive,
                     ':id'       => $id,
+                    ':rid'      => $activeRouterId,
                 ]);
             }
 
@@ -209,8 +219,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$id) {
                 throw new RuntimeException('ID seller tidak valid.');
             }
-            $st = $pdo->prepare('UPDATE users SET is_active = :a WHERE id = :id AND role = "seller"');
-            $st->execute([':a' => $target, ':id' => $id]);
+            $st = $pdo->prepare('UPDATE users SET is_active = :a WHERE id = :id AND role = "seller" AND router_id = :rid');
+            $st->execute([':a' => $target, ':id' => $id, ':rid' => $activeRouterId]);
             slRedirect($target === 1 ? 'Akun seller diaktifkan kembali.' : 'Akun seller dinonaktifkan.');
         }
 
@@ -219,12 +229,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$id) {
                 throw new RuntimeException('ID seller tidak valid.');
             }
-            $st = $pdo->prepare('DELETE FROM users WHERE id = :id AND role = "seller"');
-            $st->execute([':id' => $id]);
+            $st = $pdo->prepare('DELETE FROM users WHERE id = :id AND role = "seller" AND router_id = :rid');
+            $st->execute([':id' => $id, ':rid' => $activeRouterId]);
             if ($st->rowCount() > 0) {
                 slRedirect('Seller berhasil dihapus.');
             }
-            slRedirect('Seller tidak ditemukan.', 'error');
+            slRedirect('Seller tidak ditemukan pada router ini.', 'error');
         }
 
         if ($action === 'topup') {
@@ -239,12 +249,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->beginTransaction();
 
-            $stmt = $pdo->prepare('SELECT id, username, balance FROM users WHERE id = :id AND role = "seller" LIMIT 1');
-            $stmt->execute([':id' => $id]);
+            $stmt = $pdo->prepare('SELECT id, username, balance FROM users WHERE id = :id AND role = "seller" AND router_id = :rid LIMIT 1');
+            $stmt->execute([':id' => $id, ':rid' => $activeRouterId]);
             $seller = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$seller) {
-                throw new RuntimeException('Seller tidak ditemukan.');
+                throw new RuntimeException('Seller tidak ditemukan pada router ini.');
             }
 
             $curBal = (int) $seller['balance'];
@@ -255,8 +265,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Saldo seller tidak mencukupi untuk pemotongan ' . slRupiah($amount) . '.');
             }
 
-            $pdo->prepare('UPDATE users SET balance = :b WHERE id = :id AND role = "seller"')
-                ->execute([':b' => $newBal, ':id' => $id]);
+            $pdo->prepare('UPDATE users SET balance = :b WHERE id = :id AND role = "seller" AND router_id = :rid')
+                ->execute([':b' => $newBal, ':id' => $id, ':rid' => $activeRouterId]);
 
             $logNote = $message !== '' ? $message : ($mode === 'deduct' ? 'Koreksi / potong saldo oleh admin' : 'Top up saldo oleh admin');
             $pdo->prepare(
@@ -298,26 +308,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $flash = $_SESSION['seller_flash'] ?? null;
 unset($_SESSION['seller_flash']);
 
-$sellers = $pdo->query(
+$stSellers = $pdo->prepare(
     'SELECT id, username, phone, telegram, chat_id, balance, is_active, created_at
      FROM users
-     WHERE role = "seller"
+     WHERE role = "seller" AND router_id = :rid
      ORDER BY is_active DESC, balance DESC, id DESC'
-)->fetchAll(PDO::FETCH_ASSOC);
+);
+$stSellers->execute([':rid' => $activeRouterId]);
+$sellers = $stSellers->fetchAll(PDO::FETCH_ASSOC);
 
-// Performa voucher bulan ini per seller (opsional jika tabel sudah ada)
+// Performa voucher bulan ini per seller milik router aktif
 $monthPrefix   = date('Y-m') . '%';
 $perfByUser    = [];
 $monthVcTotal  = 0;
 $monthOmset    = 0;
 try {
     $stPerf = $pdo->prepare(
-        'SELECT user_id, COUNT(*) AS vc_cnt, COALESCE(SUM(sell_price), 0) AS omset, COALESCE(SUM(profit), 0) AS profit
-         FROM seller_voucher_logs
-         WHERE created_at LIKE :m
-         GROUP BY user_id'
+        'SELECT l.user_id, COUNT(*) AS vc_cnt, COALESCE(SUM(l.sell_price), 0) AS omset, COALESCE(SUM(l.profit), 0) AS profit
+         FROM seller_voucher_logs l
+         INNER JOIN users u ON u.id = l.user_id
+         WHERE l.created_at LIKE :m AND u.role = "seller" AND u.router_id = :rid
+         GROUP BY l.user_id'
     );
-    $stPerf->execute([':m' => $monthPrefix]);
+    $stPerf->execute([':m' => $monthPrefix, ':rid' => $activeRouterId]);
     foreach ($stPerf->fetchAll(PDO::FETCH_ASSOC) as $pr) {
         $uid = (int) $pr['user_id'];
         $perfByUser[$uid] = [
@@ -332,19 +345,28 @@ try {
     // tabel seller_voucher_logs belum pernah dibuat
 }
 
-// Riwayat top up terbaru + total topup bulan ini
+// Riwayat top up terbaru khusus seller milik router aktif
 $topupLogs     = [];
 $monthTopupSum = 0;
 try {
-    $topupLogs = $pdo->query(
-        'SELECT id, user_id, seller_name, amount, balance_after, message, is_read, created_at
-         FROM topup_logs
-         ORDER BY id DESC
+    $stTop = $pdo->prepare(
+        'SELECT t.id, t.user_id, t.seller_name, t.amount, t.balance_after, t.message, t.is_read, t.created_at
+         FROM topup_logs t
+         INNER JOIN users u ON u.id = t.user_id
+         WHERE u.router_id = :rid
+         ORDER BY t.id DESC
          LIMIT 50'
-    )->fetchAll(PDO::FETCH_ASSOC);
+    );
+    $stTop->execute([':rid' => $activeRouterId]);
+    $topupLogs = $stTop->fetchAll(PDO::FETCH_ASSOC);
 
-    $stTm = $pdo->prepare('SELECT COALESCE(SUM(amount), 0) FROM topup_logs WHERE amount > 0 AND created_at LIKE :m');
-    $stTm->execute([':m' => $monthPrefix]);
+    $stTm = $pdo->prepare(
+        'SELECT COALESCE(SUM(t.amount), 0)
+         FROM topup_logs t
+         INNER JOIN users u ON u.id = t.user_id
+         WHERE t.amount > 0 AND t.created_at LIKE :m AND u.router_id = :rid'
+    );
+    $stTm->execute([':m' => $monthPrefix, ':rid' => $activeRouterId]);
     $monthTopupSum = (int) $stTm->fetchColumn();
 } catch (Throwable) {
     // abaikan jika kosong

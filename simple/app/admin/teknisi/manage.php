@@ -14,6 +14,7 @@ date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
+require_once __DIR__ . '/../../../../db/routers.php';
 require_once __DIR__ . '/../../../../db/netmap.php';
 require_once __DIR__ . '/../../../../db/agenda.php';
 
@@ -26,7 +27,15 @@ if (($_SESSION['role'] ?? '') !== 'admin') {
 
 $pdo = db();
 usersEnsureTeknisiRole($pdo);
+routerEnsureSchema($pdo);
 agendaEnsureTable();
+
+$activeRouterId = defined('ROUTER_ID') && (int) ROUTER_ID > 0
+    ? (int) ROUTER_ID
+    : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 1);
+if ($activeRouterId <= 0) {
+    $activeRouterId = 1;
+}
 
 if (empty($_SESSION['adm_tek_csrf'])) {
     $_SESSION['adm_tek_csrf'] = bin2hex(random_bytes(24));
@@ -38,7 +47,7 @@ function tkEsc(mixed $v): string
     return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function tkRedirect(string $msg, string $type = 'success'): never
+function tkRedirect(string $msg, string $type = 'success'): void
 {
     $_SESSION['adm_tek_flash'] = ['msg' => $msg, 'type' => $type];
     header('Location: ' . URL_ADMIN_TEKNISI);
@@ -77,14 +86,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $st = $pdo->prepare("
-                INSERT INTO users (username, password_hash, role, phone, telegram, chat_id, balance, is_active)
-                VALUES (:u, :ph, 'teknisi', :phone, :tg, '', 0, 1)
+                INSERT INTO users (username, password_hash, role, phone, telegram, chat_id, balance, is_active, router_id)
+                VALUES (:u, :ph, 'teknisi', :phone, :tg, '', 0, 1, :rid)
             ");
             $st->execute([
                 ':u'     => $username,
                 ':ph'    => password_hash($password, PASSWORD_DEFAULT),
                 ':phone' => mb_substr($phone, 0, 32),
                 ':tg'    => mb_substr($telegram, 0, 64),
+                ':rid'   => $activeRouterId,
             ]);
             tkRedirect('Akun teknisi "' . $username . '" berhasil ditambahkan.');
         }
@@ -103,19 +113,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (strlen($newPass) < 6) {
                     throw new RuntimeException('Password baru minimal 6 karakter.');
                 }
-                $st = $pdo->prepare("UPDATE users SET phone = :p, telegram = :tg, password_hash = :ph WHERE id = :id AND role = 'teknisi'");
+                $st = $pdo->prepare("UPDATE users SET phone = :p, telegram = :tg, password_hash = :ph WHERE id = :id AND role = 'teknisi' AND router_id = :rid");
                 $st->execute([
-                    ':p'  => mb_substr($phone, 0, 32),
-                    ':tg' => mb_substr($telegram, 0, 64),
-                    ':ph' => password_hash($newPass, PASSWORD_DEFAULT),
-                    ':id' => $id,
+                    ':p'   => mb_substr($phone, 0, 32),
+                    ':tg'  => mb_substr($telegram, 0, 64),
+                    ':ph'  => password_hash($newPass, PASSWORD_DEFAULT),
+                    ':id'  => $id,
+                    ':rid' => $activeRouterId,
                 ]);
             } else {
-                $st = $pdo->prepare("UPDATE users SET phone = :p, telegram = :tg WHERE id = :id AND role = 'teknisi'");
+                $st = $pdo->prepare("UPDATE users SET phone = :p, telegram = :tg WHERE id = :id AND role = 'teknisi' AND router_id = :rid");
                 $st->execute([
-                    ':p'  => mb_substr($phone, 0, 32),
-                    ':tg' => mb_substr($telegram, 0, 64),
-                    ':id' => $id,
+                    ':p'   => mb_substr($phone, 0, 32),
+                    ':tg'  => mb_substr($telegram, 0, 64),
+                    ':id'  => $id,
+                    ':rid' => $activeRouterId,
                 ]);
             }
             tkRedirect('Data akun teknisi berhasil diperbarui.');
@@ -123,15 +135,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($act === 'toggle') {
             $id = (int) ($_POST['id'] ?? 0);
-            $st = $pdo->prepare("UPDATE users SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = :id AND role = 'teknisi'");
-            $st->execute([':id' => $id]);
+            $st = $pdo->prepare("UPDATE users SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = :id AND role = 'teknisi' AND router_id = :rid");
+            $st->execute([':id' => $id, ':rid' => $activeRouterId]);
             tkRedirect('Status aktif teknisi berhasil diubah.');
         }
 
         if ($act === 'delete') {
             $id = (int) ($_POST['id'] ?? 0);
-            $st = $pdo->prepare("DELETE FROM users WHERE id = :id AND role = 'teknisi'");
-            $st->execute([':id' => $id]);
+            $st = $pdo->prepare("DELETE FROM users WHERE id = :id AND role = 'teknisi' AND router_id = :rid");
+            $st->execute([':id' => $id, ':rid' => $activeRouterId]);
             tkRedirect('Akun teknisi berhasil dihapus.');
         }
     } catch (Throwable $e) {
@@ -142,24 +154,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $flash = $_SESSION['adm_tek_flash'] ?? null;
 unset($_SESSION['adm_tek_flash']);
 
-$teknisiList = $pdo->query("
+$stTek = $pdo->prepare("
     SELECT id, username, phone, telegram, is_active, created_at
     FROM users
-    WHERE role = 'teknisi'
+    WHERE role = 'teknisi' AND router_id = :rid
     ORDER BY id DESC
-")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+");
+$stTek->execute([':rid' => $activeRouterId]);
+$teknisiList = $stTek->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
-// Hitung statistik pekerjaan per teknisi dari agenda_tickets
+// Hitung statistik pekerjaan per teknisi dari agenda_tickets khusus router aktif
 $taskStats = [];
 try {
-    $rows = $pdo->query("
+    $stTs = $pdo->prepare("
         SELECT LOWER(TRIM(technician)) AS tname,
                SUM(CASE WHEN status IN ('baru','proses') THEN 1 ELSE 0 END) AS open_cnt,
                SUM(CASE WHEN status = 'selesai' THEN 1 ELSE 0 END) AS done_cnt
         FROM agenda_tickets
-        WHERE type IN ('psb','trouble') AND TRIM(technician) != ''
+        WHERE router_id = :rid AND type IN ('psb','trouble') AND TRIM(technician) != ''
         GROUP BY LOWER(TRIM(technician))
-    ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    ");
+    $stTs->execute([':rid' => $activeRouterId]);
+    $rows = $stTs->fetchAll(PDO::FETCH_ASSOC) ?: [];
     foreach ($rows as $r) {
         $taskStats[(string) $r['tname']] = [
             'open' => (int) ($r['open_cnt'] ?? 0),

@@ -7,6 +7,33 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 
+if (!function_exists('agendaActiveRouterId')) {
+    function agendaActiveRouterId(?int $routerId = null): int
+    {
+        if ($routerId !== null && $routerId > 0) {
+            return $routerId;
+        }
+        if (defined('ROUTER_ID') && (int) ROUTER_ID > 0) {
+            return (int) ROUTER_ID;
+        }
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $sessRid = (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 0);
+            if ($sessRid > 0) {
+                return $sessRid;
+            }
+        }
+        try {
+            $rid = (int) (db()->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 0);
+            if ($rid > 0) {
+                return $rid;
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+        return 1;
+    }
+}
+
 if (!function_exists('agendaEnsureTable')) {
     function agendaEnsureTable(): PDO
     {
@@ -16,6 +43,7 @@ if (!function_exists('agendaEnsureTable')) {
             $pdo->exec("
                 CREATE TABLE IF NOT EXISTS agenda_tickets (
                     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                    router_id      INTEGER NOT NULL DEFAULT 0,
                     ticket_no      TEXT NOT NULL UNIQUE,
                     type           TEXT NOT NULL CHECK (type IN ('psb','trouble','deposit')),
                     customer_name  TEXT NOT NULL,
@@ -42,6 +70,7 @@ if (!function_exists('agendaEnsureTable')) {
                     $pdo->exec("
                         CREATE TABLE agenda_tickets_mig (
                             id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                            router_id      INTEGER NOT NULL DEFAULT 0,
                             ticket_no      TEXT NOT NULL UNIQUE,
                             type           TEXT NOT NULL CHECK (type IN ('psb','trouble','deposit')),
                             customer_name  TEXT NOT NULL,
@@ -78,7 +107,24 @@ if (!function_exists('agendaEnsureTable')) {
                 error_log('agendaEnsureTable migration: ' . $e->getMessage());
             }
 
+            // Tambah kolom router_id & ikatkan data lama ke router utama pertama
+            try {
+                $cols = $pdo->query('PRAGMA table_info(agenda_tickets)')->fetchAll(PDO::FETCH_COLUMN, 1) ?: [];
+                if (!in_array('router_id', $cols, true)) {
+                    $pdo->exec('ALTER TABLE agenda_tickets ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0');
+                }
+                $firstRid = (int) ($pdo->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 1);
+                if ($firstRid <= 0) {
+                    $firstRid = 1;
+                }
+                $pdo->prepare('UPDATE agenda_tickets SET router_id = :rid WHERE router_id IS NULL OR router_id <= 0')
+                    ->execute([':rid' => $firstRid]);
+            } catch (Throwable) {
+                // abaikan
+            }
+
             $pdo->exec('CREATE INDEX IF NOT EXISTS idx_agenda_type_status ON agenda_tickets(type, status, created_at DESC)');
+            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_agenda_router ON agenda_tickets(router_id, type, status)');
             $ready = true;
         }
         return $pdo;
@@ -143,16 +189,18 @@ if (!function_exists('agendaCreateTicket')) {
 
         $ticketNo = agendaGenerateTicketNo($type);
         $now = date('Y-m-d H:i:s');
+        $rid = agendaActiveRouterId(isset($data['router_id']) ? (int) $data['router_id'] : null);
 
         $stmt = $pdo->prepare('
             INSERT INTO agenda_tickets
-                (ticket_no, type, customer_name, phone, address, package_name, package_amount,
+                (router_id, ticket_no, type, customer_name, phone, address, package_name, package_amount,
                  description, status, schedule_date, technician, source, created_at, updated_at)
             VALUES
-                (:ticket_no, :type, :customer_name, :phone, :address, :package_name, :package_amount,
+                (:router_id, :ticket_no, :type, :customer_name, :phone, :address, :package_name, :package_amount,
                  :description, :status, :schedule_date, :technician, :source, :created_at, :updated_at)
         ');
         $stmt->execute([
+            ':router_id'      => $rid,
             ':ticket_no'      => $ticketNo,
             ':type'           => $type,
             ':customer_name'  => mb_substr($name, 0, 100),
@@ -189,11 +237,12 @@ if (!function_exists('agendaCreateTicket')) {
 }
 
 if (!function_exists('agendaListTickets')) {
-    function agendaListTickets(array $filters = []): array
+    function agendaListTickets(array $filters = [], ?int $routerId = null): array
     {
         $pdo = agendaEnsureTable();
-        $where = [];
-        $params = [];
+        $rid = agendaActiveRouterId($routerId);
+        $where = ['router_id = :rid'];
+        $params = [':rid' => $rid];
 
         $type = strtolower(trim((string) ($filters['type'] ?? '')));
         if (in_array($type, ['psb', 'trouble', 'deposit'], true)) {
@@ -229,9 +278,10 @@ if (!function_exists('agendaListTickets')) {
 }
 
 if (!function_exists('agendaSummaryCounts')) {
-    function agendaSummaryCounts(): array
+    function agendaSummaryCounts(?int $routerId = null): array
     {
         $pdo = agendaEnsureTable();
+        $rid = agendaActiveRouterId($routerId);
         $out = [
             'psb_baru'       => 0,
             'psb_proses'     => 0,
@@ -249,7 +299,9 @@ if (!function_exists('agendaSummaryCounts')) {
             'done_total'     => 0,
         ];
 
-        $rows = $pdo->query('SELECT type, status, COUNT(*) AS cnt FROM agenda_tickets GROUP BY type, status')->fetchAll(PDO::FETCH_ASSOC);
+        $stCnt = $pdo->prepare('SELECT type, status, COUNT(*) AS cnt FROM agenda_tickets WHERE router_id = :rid GROUP BY type, status');
+        $stCnt->execute([':rid' => $rid]);
+        $rows = $stCnt->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as $r) {
             $t = (string) ($r['type'] ?? '');
             $s = (string) ($r['status'] ?? '');
@@ -315,10 +367,12 @@ if (!function_exists('agendaUpdateTicket')) {
             return false;
         }
 
+        $rid = agendaActiveRouterId();
         $set[] = 'updated_at = :updated_at';
         $params[':updated_at'] = date('Y-m-d H:i:s');
+        $params[':rid']        = $rid;
 
-        $stmt = $pdo->prepare('UPDATE agenda_tickets SET ' . implode(', ', $set) . ' WHERE id = :id');
+        $stmt = $pdo->prepare('UPDATE agenda_tickets SET ' . implode(', ', $set) . ' WHERE id = :id AND router_id = :rid');
         return $stmt->execute($params);
     }
 }
@@ -330,8 +384,9 @@ if (!function_exists('agendaDeleteTicket')) {
             return false;
         }
         $pdo = agendaEnsureTable();
-        $stmt = $pdo->prepare('DELETE FROM agenda_tickets WHERE id = :id');
-        return $stmt->execute([':id' => $id]);
+        $rid = agendaActiveRouterId();
+        $stmt = $pdo->prepare('DELETE FROM agenda_tickets WHERE id = :id AND router_id = :rid');
+        return $stmt->execute([':id' => $id, ':rid' => $rid]);
     }
 }
 
@@ -364,8 +419,9 @@ if (!function_exists('agendaApproveDepositTicket')) {
 
         $pdo->exec('BEGIN IMMEDIATE');
         try {
-            $st = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id LIMIT 1');
-            $st->execute([':id' => $id]);
+            $rid = agendaActiveRouterId();
+            $st = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id AND router_id = :rid LIMIT 1');
+            $st->execute([':id' => $id, ':rid' => $rid]);
             $ticket = $st->fetch(PDO::FETCH_ASSOC);
 
             if (!is_array($ticket) || ($ticket['type'] ?? '') !== 'deposit') {

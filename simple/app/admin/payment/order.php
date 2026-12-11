@@ -106,10 +106,36 @@ if ($searchDate !== '') {
 try {
     $pdo = ordersDb();
 
-    // Deteksi kolom yang tersedia di tabel orders agar kompatibel dengan schema lama/baru
+    // Deteksi & migrasi kolom router_id agar order terisolasi per router/admin
     $cols = [];
     foreach ($pdo->query('PRAGMA table_info(orders)')->fetchAll(PDO::FETCH_ASSOC) as $ci) {
         $cols[(string) $ci['name']] = true;
+    }
+    if (!isset($cols['router_id'])) {
+        try {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0');
+            $cols['router_id'] = true;
+        } catch (Throwable) {
+            // abaikan
+        }
+    }
+    $activeRouterId = defined('ROUTER_ID') && (int) ROUTER_ID > 0
+        ? (int) ROUTER_ID
+        : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 1);
+    if ($activeRouterId <= 0) {
+        $activeRouterId = 1;
+    }
+    if (isset($cols['router_id'])) {
+        try {
+            $firstRid = (int) (db()->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 1);
+            if ($firstRid <= 0) {
+                $firstRid = 1;
+            }
+            $pdo->prepare('UPDATE orders SET router_id = :rid WHERE router_id IS NULL OR router_id <= 0')
+                ->execute([':rid' => $firstRid]);
+        } catch (Throwable) {
+            // abaikan
+        }
     }
 
     /* ---------- AKSI POST: TANDAI PAID / EXPIRED ---------- */
@@ -141,9 +167,9 @@ try {
             }
 
             $st = $pdo->prepare(
-                'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND LOWER(status) = 'pending'"
+                'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND router_id = :rid AND LOWER(status) = 'pending'"
             );
-            $st->execute([':id' => $orderId]);
+            $st->execute([':id' => $orderId, ':rid' => $activeRouterId]);
             if ($st->rowCount() > 0) {
                 // Hapus otomatis notifikasi Telegram pending jika ada
                 $tgFile = dirname(__DIR__, 4) . '/shop/telegram.php';
@@ -175,9 +201,9 @@ try {
                 $sets[] = "updated_at = datetime('now', '+7 hours')";
             }
             $st = $pdo->prepare(
-                'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND LOWER(status) = 'pending'"
+                'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND router_id = :rid AND LOWER(status) = 'pending'"
             );
-            $st->execute([':id' => $orderId]);
+            $st->execute([':id' => $orderId, ':rid' => $activeRouterId]);
             $message = $st->rowCount() > 0
                 ? "Order {$orderId} ditandai EXPIRED."
                 : "Order {$orderId} tidak dapat diubah.";
@@ -189,11 +215,14 @@ try {
         ? 'CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END'
         : 'total';
 
-    $summaryRows = $pdo->query(
+    $stSum = $pdo->prepare(
         "SELECT LOWER(status) AS st, COUNT(*) AS cnt, COALESCE(SUM({$amtExpr}), 0) AS amt
          FROM orders
+         WHERE router_id = :rid
          GROUP BY LOWER(status)"
-    )->fetchAll(PDO::FETCH_ASSOC);
+    );
+    $stSum->execute([':rid' => $activeRouterId]);
+    $summaryRows = $stSum->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($summaryRows as $sr) {
         $st  = normalizeOrderStatus((string) ($sr['st'] ?? ''));
@@ -215,18 +244,19 @@ try {
     $stToday = $pdo->prepare(
         "SELECT COUNT(*) AS cnt, COALESCE(SUM({$amtExpr}), 0) AS amt
          FROM orders
-         WHERE LOWER(status) IN ('paid', 'ok', 'settlement', 'capture')
+         WHERE router_id = :rid
+           AND LOWER(status) IN ('paid', 'ok', 'settlement', 'capture')
            AND {$dateCol} LIKE :today"
     );
-    $stToday->execute([':today' => date('Y-m-d') . '%']);
+    $stToday->execute([':rid' => $activeRouterId, ':today' => date('Y-m-d') . '%']);
     if ($tRow = $stToday->fetch(PDO::FETCH_ASSOC)) {
         $sums['today_count'] = (int) ($tRow['cnt'] ?? 0);
         $sums['today_paid']  = (int) ($tRow['amt'] ?? 0);
     }
 
     /* ---------- QUERY DAFTAR ORDER ---------- */
-    $where  = [];
-    $params = [];
+    $where  = ['router_id = :rid'];
+    $params = [':rid' => $activeRouterId];
 
     if ($searchDate !== '') {
         $where[] = 'DATE(created_at) = :sdate';

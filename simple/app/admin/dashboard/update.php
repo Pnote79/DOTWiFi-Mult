@@ -53,7 +53,7 @@ const GH_LEGACY_REPOS      = [
     'https://github.com/Pnote79/DOTWiFi',
     'Pnote79/DOTWiFi',
 ];
-const GH_AUTO_CHECK_TTL    = 1800; // 30 menit agar ringan & hemat kuota GitHub API
+const GH_AUTO_CHECK_TTL    = 60; // 60 detik (cek cepat Atom SHA, 0 kuota API)
 
 $projectRoot = realpath(dirname(__DIR__, 4)) ?: dirname(__DIR__, 4);
 $backupBase  = $projectRoot . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'backups';
@@ -1091,22 +1091,31 @@ if ($ajaxAct !== '') {
     }
 
     try {
-        // Endpoint ringan dipanggil otomatis oleh layout.php di seluruh halaman Admin
+        // Endpoint ringan dipanggil otomatis oleh layout.php untuk Super Admin
         if ($ajaxAct === 'auto_check') {
             $cfg   = updLoadConfig();
             $lastT = (int) ($cfg['gh_auto_ts'] ?? 0);
             $force = (($_GET['force'] ?? '0') === '1');
+            $loc   = updReadLocalVersion($projectRoot);
 
+            $isNewerVer = static function (string $localTag, string $remoteTag): bool {
+                $lv = ltrim(trim($localTag), 'vV');
+                $rv = ltrim(trim($remoteTag), 'vV');
+                return $lv !== '' && $rv !== '' && version_compare($rv, $lv, '>');
+            };
+
+            // Cache cepat (< 60 detik) agar tidak membebani saat berpindah halaman cepat
             if (!$force && $lastT > 0 && (time() - $lastT) < GH_AUTO_CHECK_TTL) {
-                $cnt = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
-                $loc = updReadLocalVersion($projectRoot);
+                $cnt    = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
+                $remVer = (string) ($cfg['gh_auto_ver'] ?? '');
+                $hasUpd = $cnt > 0 || $isNewerVer($loc['tag'], $remVer);
                 updJsonOut([
                     'ok'             => true,
                     'cached'         => true,
-                    'has_update'     => $cnt > 0,
+                    'has_update'     => $hasUpd,
                     'changed_count'  => $cnt,
                     'local_version'  => $loc['tag'],
-                    'remote_version' => (string) ($cfg['gh_auto_ver'] ?? ''),
+                    'remote_version' => $remVer,
                     'latest_short'   => (string) ($cfg['gh_auto_sha'] ?? ''),
                     'latest_msg'     => (string) ($cfg['gh_auto_msg'] ?? ''),
                     'latest_date'    => (string) ($cfg['gh_auto_date'] ?? ''),
@@ -1115,21 +1124,56 @@ if ($ajaxAct !== '') {
             }
 
             try {
-                $res = updCheckGitHub($cfg, $projectRoot, $backupBase);
+                // Cek ringan SHA terbaru lewat Atom feed (~12 KB, 0 limit API) sebelum unduh ZIP penuh
+                $token = trim((string) ($cfg['gh_token'] ?? ''));
+                if (!$force && $token === '') {
+                    try {
+                        $parsed   = updParseGitHubRepo($cfg['gh_repo_url']);
+                        $atomFast = updFetchAtomCommits($parsed['owner'], $parsed['repo'], trim((string) ($cfg['gh_branch'] ?? '')));
+                        $topC     = $atomFast['commits'][0] ?? null;
+                        if (is_array($topC) && !empty($topC['sha'])) {
+                            $topShort = (string) $topC['sha'];
+                            $cachedSh = (string) ($cfg['gh_auto_sha'] ?? '');
+                            if ($cachedSh !== '' && $cachedSh === $topShort && $lastT > 0) {
+                                updSaveConfig(['gh_auto_ts' => (string) time()]);
+                                $cnt    = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
+                                $remVer = (string) ($cfg['gh_auto_ver'] ?? '');
+                                $hasUpd = $cnt > 0 || $isNewerVer($loc['tag'], $remVer);
+                                updJsonOut([
+                                    'ok'             => true,
+                                    'cached'         => true,
+                                    'has_update'     => $hasUpd,
+                                    'changed_count'  => $cnt,
+                                    'local_version'  => $loc['tag'],
+                                    'remote_version' => $remVer,
+                                    'latest_short'   => $topShort,
+                                    'latest_msg'     => (string) ($cfg['gh_auto_msg'] ?: ($topC['message'] ?? '')),
+                                    'latest_date'    => (string) ($cfg['gh_auto_date'] ?: ($topC['date'] ?? '')),
+                                    'branch'         => (string) $atomFast['branch'],
+                                ]);
+                            }
+                        }
+                    } catch (Throwable) {
+                        // lanjut cek penuh
+                    }
+                }
+
+                $res    = updCheckGitHub($cfg, $projectRoot, $backupBase);
+                $remVer = (string) ($res['remote_version'] ?? '');
+                $hasUpd = ((int) ($res['changed_count'] ?? 0)) > 0 || $isNewerVer($loc['tag'], $remVer);
                 updJsonOut([
                     'ok'             => true,
                     'cached'         => false,
-                    'has_update'     => $res['changed_count'] > 0,
-                    'changed_count'  => $res['changed_count'],
-                    'local_version'  => (string) ($res['local_version'] ?? ''),
-                    'remote_version' => (string) ($res['remote_version'] ?? ''),
-                    'latest_short'   => $res['latest_short'],
-                    'latest_msg'     => $res['latest_msg'],
-                    'latest_date'    => $res['latest_date'],
-                    'branch'         => $res['branch'],
+                    'has_update'     => $hasUpd,
+                    'changed_count'  => (int) ($res['changed_count'] ?? 0),
+                    'local_version'  => (string) ($res['local_version'] ?? $loc['tag']),
+                    'remote_version' => $remVer,
+                    'latest_short'   => (string) ($res['latest_short'] ?? ''),
+                    'latest_msg'     => (string) ($res['latest_msg'] ?? ''),
+                    'latest_date'    => (string) ($res['latest_date'] ?? ''),
+                    'branch'         => (string) ($res['branch'] ?? ''),
                 ]);
             } catch (Throwable $e) {
-                // Jangan ganggu panel jika internet/GitHub sementara offline
                 updJsonOut([
                     'ok'            => true,
                     'cached'        => true,

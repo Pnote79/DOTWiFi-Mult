@@ -13,6 +13,33 @@ date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/db.php';
 
+if (!function_exists('acsActiveRouterId')) {
+    function acsActiveRouterId(?int $routerId = null): int
+    {
+        if ($routerId !== null && $routerId > 0) {
+            return $routerId;
+        }
+        if (defined('ROUTER_ID') && (int) ROUTER_ID > 0) {
+            return (int) ROUTER_ID;
+        }
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $sessRid = (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 0);
+            if ($sessRid > 0) {
+                return $sessRid;
+            }
+        }
+        try {
+            $rid = (int) (db()->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 0);
+            if ($rid > 0) {
+                return $rid;
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+        return 1;
+    }
+}
+
 if (!function_exists('acsServersEnsureTable')) {
     function acsServersEnsureTable(?PDO $pdo = null): PDO
     {
@@ -22,6 +49,7 @@ if (!function_exists('acsServersEnsureTable')) {
             $pdo->exec("
                 CREATE TABLE IF NOT EXISTS acs_servers (
                     id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    router_id  INTEGER NOT NULL DEFAULT 0,
                     name       TEXT NOT NULL,
                     url        TEXT NOT NULL,
                     username   TEXT NOT NULL DEFAULT '',
@@ -33,7 +61,21 @@ if (!function_exists('acsServersEnsureTable')) {
                     updated_at DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
                 )
             ");
-            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_acs_servers_active ON acs_servers(is_active, id)');
+            try {
+                $cols = $pdo->query('PRAGMA table_info(acs_servers)')->fetchAll(PDO::FETCH_COLUMN, 1) ?: [];
+                if (!in_array('router_id', $cols, true)) {
+                    $pdo->exec('ALTER TABLE acs_servers ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0');
+                }
+                $firstRid = (int) ($pdo->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 1);
+                if ($firstRid <= 0) {
+                    $firstRid = 1;
+                }
+                $pdo->prepare('UPDATE acs_servers SET router_id = :rid WHERE router_id IS NULL OR router_id <= 0')
+                    ->execute([':rid' => $firstRid]);
+            } catch (Throwable) {
+                // abaikan
+            }
+            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_acs_servers_active ON acs_servers(router_id, is_active, id)');
 
             // Migrasi otomatis: jika tabel kosong tetapi mikrotik_devices/app_settings sudah punya acs_url
             $cnt = (int) $pdo->query('SELECT COUNT(*) FROM acs_servers')->fetchColumn();
@@ -84,9 +126,10 @@ if (!function_exists('acsServersSyncLegacyUrl')) {
     {
         $pdo = $pdo ?? db();
         $url = trim($url);
+        $rid = acsActiveRouterId();
         try {
-            $pdo->prepare('UPDATE mikrotik_devices SET acs_url = :u WHERE is_active = 1')
-                ->execute([':u' => $url]);
+            $pdo->prepare('UPDATE mikrotik_devices SET acs_url = :u WHERE id = :id')
+                ->execute([':u' => $url, ':id' => $rid]);
         } catch (Throwable) {
             // abaikan
         }
@@ -116,33 +159,42 @@ if (!function_exists('acsServersList')) {
     /**
      * @return array<int, array<string, mixed>>
      */
-    function acsServersList(): array
+    function acsServersList(?int $routerId = null): array
     {
         $pdo = acsServersEnsureTable();
-        return $pdo->query('SELECT * FROM acs_servers ORDER BY is_active DESC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+        $rid = acsActiveRouterId($routerId);
+        $st  = $pdo->prepare('SELECT * FROM acs_servers WHERE router_id = :rid ORDER BY is_active DESC, id ASC');
+        $st->execute([':rid' => $rid]);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
     }
 }
 
 if (!function_exists('acsServersFind')) {
-    function acsServersFind(int $id): ?array
+    function acsServersFind(int $id, ?int $routerId = null): ?array
     {
         $pdo = acsServersEnsureTable();
-        $st  = $pdo->prepare('SELECT * FROM acs_servers WHERE id = :id LIMIT 1');
-        $st->execute([':id' => $id]);
+        $rid = acsActiveRouterId($routerId);
+        $st  = $pdo->prepare('SELECT * FROM acs_servers WHERE id = :id AND router_id = :rid LIMIT 1');
+        $st->execute([':id' => $id, ':rid' => $rid]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         return is_array($row) ? $row : null;
     }
 }
 
 if (!function_exists('acsServersGetActive')) {
-    function acsServersGetActive(): ?array
+    function acsServersGetActive(?int $routerId = null): ?array
     {
         $pdo = acsServersEnsureTable();
-        $row = $pdo->query('SELECT * FROM acs_servers WHERE is_active = 1 ORDER BY id ASC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        $rid = acsActiveRouterId($routerId);
+        $st  = $pdo->prepare('SELECT * FROM acs_servers WHERE router_id = :rid AND is_active = 1 ORDER BY id ASC LIMIT 1');
+        $st->execute([':rid' => $rid]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
         if (is_array($row)) {
             return $row;
         }
-        $first = $pdo->query('SELECT * FROM acs_servers ORDER BY id ASC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        $st2 = $pdo->prepare('SELECT * FROM acs_servers WHERE router_id = :rid ORDER BY id ASC LIMIT 1');
+        $st2->execute([':rid' => $rid]);
+        $first = $st2->fetch(PDO::FETCH_ASSOC);
         return is_array($first) ? $first : null;
     }
 }
@@ -180,7 +232,10 @@ if (!function_exists('acsServersSave')) {
         }
 
         $now = date('Y-m-d H:i:s');
-        $cnt = (int) $pdo->query('SELECT COUNT(*) FROM acs_servers')->fetchColumn();
+        $rid = acsActiveRouterId();
+        $stC = $pdo->prepare('SELECT COUNT(*) FROM acs_servers WHERE router_id = :rid');
+        $stC->execute([':rid' => $rid]);
+        $cnt = (int) $stC->fetchColumn();
         if ($cnt === 0) {
             $makeActive = true;
         }
@@ -188,15 +243,14 @@ if (!function_exists('acsServersSave')) {
         $pdo->beginTransaction();
         try {
             if ($makeActive) {
-                $pdo->exec('UPDATE acs_servers SET is_active = 0');
+                $pdo->prepare('UPDATE acs_servers SET is_active = 0 WHERE router_id = :rid')->execute([':rid' => $rid]);
             }
 
             if ($id > 0) {
-                $existing = acsServersFind($id);
+                $existing = acsServersFind($id, $rid);
                 if ($existing === null) {
-                    throw new RuntimeException('Server ACS tidak ditemukan.');
+                    throw new RuntimeException('Server ACS tidak ditemukan pada router ini.');
                 }
-                // Pertahankan password/token lama bila dikosongkan dan tidak dicentang hapus
                 if ($pass === '' && empty($in['clear_auth'])) {
                     $pass = (string) ($existing['password'] ?? '');
                 }
@@ -208,7 +262,7 @@ if (!function_exists('acsServersSave')) {
                     UPDATE acs_servers
                     SET name = :n, url = :u, username = :usr, password = :pwd,
                         api_token = :tok, notes = :nt, is_active = :act, updated_at = :up
-                    WHERE id = :id
+                    WHERE id = :id AND router_id = :rid
                 ')->execute([
                     ':n'   => substr($name, 0, 80),
                     ':u'   => $url,
@@ -219,15 +273,17 @@ if (!function_exists('acsServersSave')) {
                     ':act' => $isActVal,
                     ':up'  => $now,
                     ':id'  => $id,
+                    ':rid' => $rid,
                 ]);
                 if ($isActVal === 1) {
                     acsServersSyncLegacyUrl($url, $pdo);
                 }
             } else {
                 $pdo->prepare('
-                    INSERT INTO acs_servers (name, url, username, password, api_token, notes, is_active, created_at, updated_at)
-                    VALUES (:n, :u, :usr, :pwd, :tok, :nt, :act, :c, :up)
+                    INSERT INTO acs_servers (router_id, name, url, username, password, api_token, notes, is_active, created_at, updated_at)
+                    VALUES (:rid, :n, :u, :usr, :pwd, :tok, :nt, :act, :c, :up)
                 ')->execute([
+                    ':rid' => $rid,
                     ':n'   => substr($name, 0, 80),
                     ':u'   => $url,
                     ':usr' => substr($user, 0, 80),
@@ -259,15 +315,16 @@ if (!function_exists('acsServersSetActive')) {
     function acsServersSetActive(int $id): array
     {
         $pdo = acsServersEnsureTable();
-        $row = acsServersFind($id);
+        $rid = acsActiveRouterId();
+        $row = acsServersFind($id, $rid);
         if ($row === null) {
-            throw new RuntimeException('Server ACS tidak ditemukan.');
+            throw new RuntimeException('Server ACS tidak ditemukan pada router ini.');
         }
         $pdo->beginTransaction();
         try {
-            $pdo->exec('UPDATE acs_servers SET is_active = 0');
-            $pdo->prepare('UPDATE acs_servers SET is_active = 1, updated_at = :u WHERE id = :id')
-                ->execute([':u' => date('Y-m-d H:i:s'), ':id' => $id]);
+            $pdo->prepare('UPDATE acs_servers SET is_active = 0 WHERE router_id = :rid')->execute([':rid' => $rid]);
+            $pdo->prepare('UPDATE acs_servers SET is_active = 1, updated_at = :u WHERE id = :id AND router_id = :rid')
+                ->execute([':u' => date('Y-m-d H:i:s'), ':id' => $id, ':rid' => $rid]);
             acsServersSyncLegacyUrl((string) $row['url'], $pdo);
             $pdo->commit();
         } catch (Throwable $e) {
@@ -285,17 +342,20 @@ if (!function_exists('acsServersDelete')) {
     function acsServersDelete(int $id): void
     {
         $pdo = acsServersEnsureTable();
-        $row = acsServersFind($id);
+        $rid = acsActiveRouterId();
+        $row = acsServersFind($id, $rid);
         if ($row === null) {
             return;
         }
         $wasActive = ((int) ($row['is_active'] ?? 0)) === 1;
-        $pdo->prepare('DELETE FROM acs_servers WHERE id = :id')->execute([':id' => $id]);
+        $pdo->prepare('DELETE FROM acs_servers WHERE id = :id AND router_id = :rid')->execute([':id' => $id, ':rid' => $rid]);
 
         if ($wasActive) {
-            $next = $pdo->query('SELECT * FROM acs_servers ORDER BY id ASC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+            $stN = $pdo->prepare('SELECT * FROM acs_servers WHERE router_id = :rid ORDER BY id ASC LIMIT 1');
+            $stN->execute([':rid' => $rid]);
+            $next = $stN->fetch(PDO::FETCH_ASSOC);
             if (is_array($next)) {
-                $pdo->prepare('UPDATE acs_servers SET is_active = 1 WHERE id = :id')->execute([':id' => (int) $next['id']]);
+                $pdo->prepare('UPDATE acs_servers SET is_active = 1 WHERE id = :id AND router_id = :rid')->execute([':id' => (int) $next['id'], ':rid' => $rid]);
                 acsServersSyncLegacyUrl((string) $next['url'], $pdo);
             } else {
                 acsServersSyncLegacyUrl('', $pdo);
