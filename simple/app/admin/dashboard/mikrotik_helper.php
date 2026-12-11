@@ -10,24 +10,40 @@ require_once __DIR__ . '/../../../includes/connect.php';
 /* ==========================================================
    1. PING - cek apakah host bisa dijangkau & port API terbuka
    ========================================================== */
-function mt_ping(string $host, int $port = 8728, int $timeout = 3): array
+function mt_ping(string $host, int $port = 8728, int $timeout = 4): array
 {
     $host = trim($host);
+    // Bersihkan awalan skema (http:// / https://) jika pengguna menempelkan URL
+    $host = preg_replace('#^https?://#i', '', $host) ?? $host;
+    $host = trim(explode('/', $host, 2)[0]);
+    if (preg_match('/^\[?([^\]]+)\]?:(\d{1,5})$/', $host, $m)) {
+        $host = trim($m[1]);
+        if ($port <= 0 || $port === 8728) {
+            $port = max(1, min(65535, (int) $m[2]));
+        }
+    }
     if ($host === '') {
-        return ['ok' => false, 'msg' => 'Host kosong'];
+        return ['ok' => false, 'msg' => 'Host / IP kosong'];
     }
 
+    $port   = ($port > 0 && $port <= 65535) ? $port : 8728;
     $start  = microtime(true);
     $errno  = 0;
     $errstr = '';
-    $fp     = @fsockopen($host, $port > 0 ? $port : 8728, $errno, $errstr, $timeout);
+    $fp     = @fsockopen($host, $port, $errno, $errstr, $timeout);
     $ms     = round((microtime(true) - $start) * 1000);
+
+    $scope = 'Domain/VPN';
+    if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        $isPublic = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        $scope    = $isPublic ? 'IP Publik' : 'IP Lokal';
+    }
 
     if ($fp) {
         fclose($fp);
-        return ['ok' => true, 'msg' => "Reachable, port $port terbuka", 'latency_ms' => $ms];
+        return ['ok' => true, 'msg' => "Reachable ({$scope}), port {$port} terbuka", 'latency_ms' => $ms, 'scope' => $scope];
     }
-    return ['ok' => false, 'msg' => "Tidak terjangkau: $errstr ($errno)", 'latency_ms' => $ms];
+    return ['ok' => false, 'msg' => "Tidak terjangkau ({$scope} {$host}:{$port}): {$errstr} ({$errno})", 'latency_ms' => $ms, 'scope' => $scope];
 }
 
 /* ==========================================================
@@ -181,7 +197,7 @@ if (!function_exists('tg_upsert_setting')) {
 }
 
 if (!function_exists('tg_load_config')) {
-    function tg_load_config(PDO $pdo): array
+    function tg_load_config(PDO $pdo, ?int $routerId = null): array
     {
         $map = [];
         try {
@@ -195,19 +211,44 @@ if (!function_exists('tg_load_config')) {
             error_log('tg_load_config: ' . $e->getMessage());
         }
 
-        $token = '';
-        foreach (['telegram_token', 'telegram_bot_token', 'tg_bot_token'] as $k) {
-            if (!empty($map[$k])) {
-                $token = $map[$k];
-                break;
+        // Prioritas per-router jika tersedia
+        $rid = $routerId ?? (defined('ROUTER_ID') ? (int) ROUTER_ID : 0);
+        $rTok = '';
+        $rCid = '';
+        if ($rid > 0) {
+            try {
+                if (function_exists('routerEnsureSchema')) {
+                    routerEnsureSchema($pdo);
+                }
+                $stR = $pdo->prepare('SELECT tg_bot_token, tg_chat_id FROM mikrotik_devices WHERE id = ? LIMIT 1');
+                $stR->execute([$rid]);
+                $rr = $stR->fetch(PDO::FETCH_ASSOC);
+                if (is_array($rr)) {
+                    $rTok = trim((string) ($rr['tg_bot_token'] ?? ''));
+                    $rCid = trim((string) ($rr['tg_chat_id'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
             }
         }
 
-        $chatId = '';
-        foreach (['telegram_chat_id', 'tg_admin_chat', 'chat_id'] as $k) {
-            if (!empty($map[$k])) {
-                $chatId = $map[$k];
-                break;
+        $token = $rTok;
+        if ($token === '') {
+            foreach (['telegram_token', 'telegram_bot_token', 'tg_bot_token'] as $k) {
+                if (!empty($map[$k])) {
+                    $token = $map[$k];
+                    break;
+                }
+            }
+        }
+
+        $chatId = $rCid;
+        if ($chatId === '') {
+            foreach (['telegram_chat_id', 'tg_admin_chat', 'chat_id'] as $k) {
+                if (!empty($map[$k])) {
+                    $chatId = $map[$k];
+                    break;
+                }
             }
         }
 
@@ -220,6 +261,136 @@ if (!function_exists('tg_load_config')) {
             'chat_id' => $chatId,
             'api_url' => $apiBase,
         ];
+    }
+}
+
+if (!function_exists('wa_bot_send_message')) {
+    /**
+     * Kirim pesan WhatsApp melalui WA Bot Gateway (mendukung Fonnte, Wablas, Whacenter, maupun HTTP JSON/Form webhook umum).
+     */
+    function wa_bot_send_message(string $endpointUrl, string $token, string $phone, string $message): array
+    {
+        $url = trim($endpointUrl);
+        $tok = trim($token);
+        $wa  = preg_replace('/\D+/', '', $phone) ?? '';
+        if (str_starts_with($wa, '0')) {
+            $wa = '62' . substr($wa, 1);
+        } elseif ($wa !== '' && !str_starts_with($wa, '62')) {
+            $wa = '62' . $wa;
+        }
+        if ($url === '' || !preg_match('#^https?://#i', $url)) {
+            return ['ok' => false, 'msg' => 'URL WA Bot belum diisi atau tidak valid.'];
+        }
+        if (strlen($wa) < 9) {
+            return ['ok' => false, 'msg' => 'Nomor WhatsApp tujuan tidak valid.'];
+        }
+
+        $isFonnte = str_contains(strtolower($url), 'fonnte.com');
+        $headers  = ['Accept: application/json', 'User-Agent: DOiTWiFi-WABot/1.0'];
+        if ($tok !== '') {
+            $headers[] = 'Authorization: ' . $tok;
+        }
+
+        if ($isFonnte) {
+            $postBody = http_build_query([
+                'target'      => $wa,
+                'message'     => $message,
+                'countryCode' => '62',
+            ]);
+            $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+        } else {
+            $postBody = (string) json_encode([
+                'target'  => $wa,
+                'phone'   => $wa,
+                'number'  => $wa,
+                'to'      => $wa,
+                'message' => $message,
+                'text'    => $message,
+                'token'   => $tok,
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $headers[] = 'Content-Type: application/json';
+        }
+
+        $resp = false;
+        $code = 0;
+        $err  = '';
+
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            if ($ch !== false) {
+                curl_setopt_array($ch, [
+                    CURLOPT_POST           => true,
+                    CURLOPT_POSTFIELDS     => $postBody,
+                    CURLOPT_HTTPHEADER     => $headers,
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_CONNECTTIMEOUT => 6,
+                    CURLOPT_TIMEOUT        => 12,
+                    CURLOPT_SSL_VERIFYPEER => false,
+                ]);
+                $resp = curl_exec($ch);
+                $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $err  = curl_error($ch);
+                curl_close($ch);
+            }
+        } else {
+            $ctx = stream_context_create([
+                'http' => [
+                    'method'        => 'POST',
+                    'header'        => implode("\r\n", $headers) . "\r\n",
+                    'content'       => $postBody,
+                    'timeout'       => 12,
+                    'ignore_errors' => true,
+                ],
+                'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+            ]);
+            $resp = @file_get_contents($url, false, $ctx);
+            if (isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', (string) $http_response_header[0], $m)) {
+                $code = (int) $m[1];
+            }
+        }
+
+        if ($resp === false) {
+            return ['ok' => false, 'msg' => 'WA Bot gagal terhubung: ' . ($err ?: 'timeout')];
+        }
+        $j = json_decode((string) $resp, true);
+        if ($code >= 200 && $code < 300) {
+            if (is_array($j) && array_key_exists('status', $j) && $j['status'] === false) {
+                return ['ok' => false, 'msg' => (string) ($j['reason'] ?? $j['message'] ?? 'WA Bot menolak permintaan.')];
+            }
+            return ['ok' => true, 'msg' => 'Pesan WhatsApp terkirim ke ' . $wa];
+        }
+        return ['ok' => false, 'msg' => 'WA Bot HTTP ' . $code . (is_array($j) && !empty($j['message']) ? ': ' . $j['message'] : '')];
+    }
+}
+
+if (!function_exists('notify_send_email')) {
+    /**
+     * Kirim notifikasi email HTML ringan via PHP mail().
+     */
+    function notify_send_email(string $toEmail, string $subject, string $htmlBody, string $brandName = 'DOiTWiFi'): array
+    {
+        $toEmail = trim($toEmail);
+        if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+            return ['ok' => false, 'msg' => 'Alamat email tidak valid.'];
+        }
+        if (!function_exists('mail')) {
+            return ['ok' => false, 'msg' => 'Fungsi mail() tidak aktif di server ini.'];
+        }
+        $host    = preg_replace('/[^A-Za-z0-9.\-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? 'localhost')) ?: 'localhost';
+        $from    = 'noreply@' . $host;
+        $safeBr  = preg_replace('/[\r\n]+/', ' ', trim($brandName)) ?: 'DOiTWiFi';
+        $safeSub = preg_replace('/[\r\n]+/', ' ', trim($subject)) ?: 'Notifikasi DOiTWiFi';
+        $headers = [
+            'MIME-Version: 1.0',
+            'Content-Type: text/html; charset=UTF-8',
+            'From: ' . $safeBr . ' <' . $from . '>',
+            'X-Mailer: DOiTWiFi/2.0',
+        ];
+        $ok = @mail($toEmail, $safeSub, $htmlBody, implode("\r\n", $headers));
+        return $ok
+            ? ['ok' => true, 'msg' => 'Email terkirim ke ' . $toEmail]
+            : ['ok' => false, 'msg' => 'Server belum mengonfigurasi SMTP/sendmail untuk email.'];
     }
 }
 

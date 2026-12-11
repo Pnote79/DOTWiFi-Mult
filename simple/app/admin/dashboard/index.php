@@ -32,12 +32,23 @@ $username = htmlspecialchars((string)($_SESSION['username'] ?? 'admin'), ENT_QUO
 $data = [
     'mt'        => [],
     'tele'      => [],
+    'notif'     => ['wa_admin' => '', 'admin_email' => '', 'wa_bot_url' => '', 'wa_bot_token' => ''],
     'adminname' => $_SESSION['username'] ?? '',
     'device_id' => 0,
+    'slug'      => '',
 ];
+
+$regWelcome = null;
+if (!empty($_GET['welcome']) && !empty($_SESSION['reg_welcome']) && is_array($_SESSION['reg_welcome'])) {
+    $regWelcome = $_SESSION['reg_welcome'];
+    unset($_SESSION['reg_welcome']);
+}
 
 try {
     $pdo = db();
+    if (function_exists('routerEnsureSchema')) {
+        routerEnsureSchema($pdo);
+    }
 
     $activeRid = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
     if ($activeRid > 0) {
@@ -48,6 +59,7 @@ try {
     }
     if ($mt = $st->fetch(PDO::FETCH_ASSOC)) {
         $data['device_id'] = (int)$mt['id'];
+        $data['slug']      = (string)($mt['slug'] ?? '');
         $data['mt'] = [
             'mtip'   => $mt['host']        ?? '',
             'mtport' => $mt['port']        ?? 8728,
@@ -57,13 +69,25 @@ try {
             'mtdns'  => $mt['mt_dns']      ?? '',
             'acsurl' => $mt['acs_url']     ?? '',
         ];
+        $data['notif'] = [
+            'wa_admin'     => (string)($mt['wa_admin'] ?? ''),
+            'admin_email'  => (string)($mt['admin_email'] ?? ''),
+            'wa_bot_url'   => (string)($mt['wa_bot_url'] ?? ''),
+            'wa_bot_token' => (string)($mt['wa_bot_token'] ?? ''),
+        ];
     }
 
     $settings = [];
     foreach ($pdo->query('SELECT key, value FROM app_settings')->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $settings[$row['key']] = $row['value'];
     }
-    $tgConf = tg_load_config($pdo);
+    if ($data['notif']['wa_bot_url'] === '' && !empty($settings['wa_bot_url'])) {
+        $data['notif']['wa_bot_url'] = (string) $settings['wa_bot_url'];
+    }
+    if ($data['notif']['wa_bot_token'] === '' && !empty($settings['wa_bot_token'])) {
+        $data['notif']['wa_bot_token'] = (string) $settings['wa_bot_token'];
+    }
+    $tgConf = tg_load_config($pdo, (int) $data['device_id']);
     $data['tele'] = [
         'teletoken'   => $tgConf['token'],
         'chatid'      => $tgConf['chat_id'],
@@ -73,10 +97,16 @@ try {
     ];
     $data['acsurl_fallback'] = $settings['acs_url'] ?? '';
 
-    $st = $pdo->prepare("SELECT username FROM users WHERE username = ? AND role = 'admin' LIMIT 1");
+    $st = $pdo->prepare("SELECT username, phone, email FROM users WHERE username = ? AND role = 'admin' LIMIT 1");
     $st->execute([$_SESSION['username']]);
     if ($u = $st->fetch(PDO::FETCH_ASSOC)) {
         $data['adminname'] = $u['username'];
+        if ($data['notif']['wa_admin'] === '' && !empty($u['phone'])) {
+            $data['notif']['wa_admin'] = (string) $u['phone'];
+        }
+        if ($data['notif']['admin_email'] === '' && !empty($u['email'])) {
+            $data['notif']['admin_email'] = (string) $u['email'];
+        }
     }
 } catch (Throwable $e) {
     error_log('settings load error: ' . $e->getMessage());
@@ -89,6 +119,7 @@ function esc($v): string
 
 $mt       = $data['mt'];
 $tele     = $data['tele'];
+$notif    = $data['notif'];
 $acsValue = $mt['acsurl'] ?? ($data['acsurl_fallback'] ?? '');
 $deviceId = (int)$data['device_id'];
 ?>
@@ -128,6 +159,26 @@ $deviceId = (int)$data['device_id'];
         </header>
 
         <div class="content">
+            <?php if (is_array($regWelcome)):
+                $nRes = is_array($regWelcome['notif'] ?? null) ? $regWelcome['notif'] : [];
+            ?>
+            <div class="alert alert-success shadow-sm mb-3" style="border-radius:14px;border-left:5px solid #16a34a;">
+                <div class="d-flex flex-wrap align-items-center justify-content-between" style="gap:8px;">
+                    <div>
+                        <h6 class="mb-1 font-weight-bold">🎉 Registrasi Berhasil — Selamat Datang, <?= esc($regWelcome['brand'] ?? '') ?>!</h6>
+                        <div style="font-size:13px;">
+                            Aktivasi QRIS <b><?= esc($regWelcome['paid_rp'] ?? '') ?> (LUNAS)</b>. Silakan lengkapi <b>IP MikroTik (bisa IP Lokal maupun IP Publik/VPN)</b> &amp; User/Password API di bawah ini, lalu klik <b>Simpan Konfigurasi</b>.
+                        </div>
+                        <div class="mt-2 d-flex flex-wrap" style="gap:6px;font-size:12px;">
+                            <span class="badge <?= !empty($nRes['telegram']['sent']) ? 'badge-success' : 'badge-secondary' ?>">✈️ Telegram: <?= !empty($nRes['telegram']['sent']) ? 'Terkirim' : esc($nRes['telegram']['msg'] ?? 'Belum diisi') ?></span>
+                            <span class="badge <?= !empty($nRes['wa_bot']['sent']) ? 'badge-success' : 'badge-secondary' ?>">💬 WA Bot: <?= !empty($nRes['wa_bot']['sent']) ? 'Terkirim' : esc($nRes['wa_bot']['msg'] ?? 'Opsional') ?></span>
+                            <span class="badge <?= !empty($nRes['email']['sent']) ? 'badge-success' : 'badge-secondary' ?>">📧 Email: <?= !empty($nRes['email']['sent']) ? 'Terkirim' : esc($nRes['email']['msg'] ?? 'Opsional') ?></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <section class="grid-settings">
 
                 <!-- ===== KONFIGURASI MIKROTIK ===== -->
@@ -138,9 +189,13 @@ $deviceId = (int)$data['device_id'];
                             <input type="hidden" name="id" value="<?= $deviceId ?>">
 
                             <div class="form-group">
-                                <label><i class="fas fa-network-wired"></i> IP Address / Host</label>
+                                <label class="d-flex align-items-center justify-content-between">
+                                    <span><i class="fas fa-network-wired"></i> IP Address / Host (Lokal / Publik / VPN)</span>
+                                    <span id="ipScopeBadge" class="badge badge-secondary" style="font-size:10.5px;">-</span>
+                                </label>
                                 <input type="text" id="ipmik" name="host" class="form-control"
-                                       value="<?= esc($mt['mtip'] ?? '') ?>" placeholder="192.168.1.1">
+                                       value="<?= esc($mt['mtip'] ?? '') ?>" placeholder="192.168.88.1 / 103.x.x.x / vpn.domain.com">
+                                <small class="muted">Mendukung <b>IP Lokal</b> (<code>192.168.x.x</code>, <code>10.x.x.x</code>, <code>172.16.x.x</code>), <b>IP Publik</b>, maupun <b>Domain/VPN DDNS</b>.</small>
                             </div>
 
                             <div class="row">
@@ -302,6 +357,57 @@ $deviceId = (int)$data['device_id'];
                                     </button>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+
+                    <div class="panel mt-3">
+                        <div class="panel-head"><span>💬 WhatsApp Bot &amp; Email Notifikasi</span></div>
+                        <div class="panel-body">
+                            <form id="formNotifChannel" method="post">
+                                <div class="row">
+                                    <div class="col-md-6">
+                                        <div class="form-group">
+                                            <label>No. WhatsApp Admin</label>
+                                            <input type="text" id="notifWa" name="wa_admin" class="form-control"
+                                                   placeholder="0812xxxxxxxx" value="<?= esc($notif['wa_admin'] ?? '') ?>">
+                                        </div>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <div class="form-group">
+                                            <label>Email Admin</label>
+                                            <input type="email" id="notifEmail" name="admin_email" class="form-control"
+                                                   placeholder="nama@email.com" value="<?= esc($notif['admin_email'] ?? '') ?>">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label>Endpoint URL WA Bot <small class="muted">(Fonnte / Wablas / Webhook)</small></label>
+                                    <input type="url" id="notifWaUrl" name="wa_bot_url" class="form-control"
+                                           placeholder="https://api.fonnte.com/send" value="<?= esc($notif['wa_bot_url'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>Token / API Key WA Bot</label>
+                                    <input type="text" id="notifWaTok" name="wa_bot_token" class="form-control"
+                                           placeholder="API Key WA Gateway..." value="<?= esc($notif['wa_bot_token'] ?? '') ?>">
+                                </div>
+                                <div class="row no-gutters">
+                                    <div class="col-4 pr-1">
+                                        <button type="submit" class="btn btn-green btn-sm btn-block">
+                                            <i class="fas fa-save"></i> Simpan
+                                        </button>
+                                    </div>
+                                    <div class="col-4 px-1">
+                                        <button type="button" onclick="testWaBot()" class="btn btn-blue btn-sm btn-block">
+                                            💬 Test WA
+                                        </button>
+                                    </div>
+                                    <div class="col-4 pl-1">
+                                        <button type="button" onclick="testEmailNotif()" class="btn btn-yellow btn-sm btn-block">
+                                            📧 Test Email
+                                        </button>
+                                    </div>
+                                </div>
+                            </form>
                         </div>
                     </div>
                 </div>

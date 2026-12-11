@@ -53,6 +53,11 @@ if (!function_exists('routerEnsureSchema')) {
             "ALTER TABLE mikrotik_devices ADD COLUMN wa_admin TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE mikrotik_devices ADD COLUMN qris_static TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE mikrotik_devices ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE mikrotik_devices ADD COLUMN tg_bot_token TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE mikrotik_devices ADD COLUMN tg_chat_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE mikrotik_devices ADD COLUMN wa_bot_url TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE mikrotik_devices ADD COLUMN wa_bot_token TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE mikrotik_devices ADD COLUMN admin_email TEXT NOT NULL DEFAULT ''",
         ] as $sql) {
             try {
                 $pdo->exec($sql);
@@ -65,6 +70,7 @@ if (!function_exists('routerEnsureSchema')) {
         foreach ([
             'ALTER TABLE users ADD COLUMN router_id INTEGER DEFAULT NULL',
             'ALTER TABLE users ADD COLUMN is_superadmin INTEGER NOT NULL DEFAULT 0',
+            "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''",
         ] as $sql) {
             try {
                 $pdo->exec($sql);

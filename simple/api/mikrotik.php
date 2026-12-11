@@ -84,6 +84,17 @@ try {
             if (!$isSa && $assignedRid > 0) {
                 $id = $assignedRid;
             }
+            // Bersihkan host (mendukung IP Lokal, IP Publik, maupun Domain/VPN + auto split host:port)
+            $rawHost = trim((string) ($input['host'] ?? ''));
+            $rawHost = preg_replace('#^https?://#i', '', $rawHost) ?? $rawHost;
+            $rawHost = trim(explode('/', $rawHost, 2)[0]);
+            if (preg_match('/^\[?([^\]]+)\]?:(\d{1,5})$/', $rawHost, $hm)) {
+                $rawHost = trim($hm[1]);
+                if (empty($input['port']) || (int) $input['port'] === 8728) {
+                    $input['port'] = (string) max(1, min(65535, (int) $hm[2]));
+                }
+            }
+            $input['host'] = $rawHost;
             $res = $id > 0 ? mt_update($pdo, $id, $input) : mt_save($pdo, $input);
             if (!empty($res['ok'])) {
                 $_SESSION['active_router_id'] = (int) ($res['id'] ?? $id);
@@ -133,12 +144,93 @@ try {
                 break;
             }
             $token = preg_replace('/^bot/i', '', $token) ?? $token;
-            tg_upsert_setting($pdo, 'telegram_token',     $token);
-            tg_upsert_setting($pdo, 'telegram_bot_token', $token);
-            tg_upsert_setting($pdo, 'telegram_chat_id',   $chatId);
-            tg_upsert_setting($pdo, 'telegram_enabled',   '1');
-            tg_upsert_setting($pdo, 'telegram_api_url',   $apiUrl !== '' ? rtrim($apiUrl, '/') : 'https://api.telegram.org');
+            if (function_exists('routerEnsureSchema')) {
+                routerEnsureSchema($pdo);
+            }
+            $isSa      = function_exists('routerIsCurrentUserSuperAdmin') ? routerIsCurrentUserSuperAdmin() : true;
+            $activeRid = defined('ROUTER_ID') ? (int) ROUTER_ID : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 0);
+
+            if ($activeRid > 0) {
+                $pdo->prepare('UPDATE mikrotik_devices SET tg_bot_token = :t, tg_chat_id = :c WHERE id = :id')
+                    ->execute([':t' => $token, ':c' => $chatId, ':id' => $activeRid]);
+            }
+            if ($isSa) {
+                tg_upsert_setting($pdo, 'telegram_token',     $token);
+                tg_upsert_setting($pdo, 'telegram_bot_token', $token);
+                tg_upsert_setting($pdo, 'telegram_chat_id',   $chatId);
+                tg_upsert_setting($pdo, 'telegram_enabled',   '1');
+                tg_upsert_setting($pdo, 'telegram_api_url',   $apiUrl !== '' ? rtrim($apiUrl, '/') : 'https://api.telegram.org');
+            }
             $res = ['ok' => true, 'msg' => 'Pengaturan Telegram berhasil disimpan.'];
+            break;
+
+        case 'save_notif_channel':
+            if (function_exists('routerEnsureSchema')) {
+                routerEnsureSchema($pdo);
+            }
+            $waAdmin  = trim((string) ($input['wa_admin'] ?? ''));
+            $email    = trim((string) ($input['admin_email'] ?? ''));
+            $waBotUrl = trim((string) ($input['wa_bot_url'] ?? ''));
+            $waBotTok = trim((string) ($input['wa_bot_token'] ?? ''));
+
+            if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $res = ['ok' => false, 'msg' => 'Format alamat Email tidak valid.'];
+                break;
+            }
+            if ($waBotUrl !== '' && !preg_match('#^https?://#i', $waBotUrl)) {
+                $res = ['ok' => false, 'msg' => 'URL WA Bot harus diawali http:// atau https://.'];
+                break;
+            }
+
+            $waDigits = preg_replace('/\D+/', '', $waAdmin) ?? '';
+            if (str_starts_with($waDigits, '0')) {
+                $waDigits = '62' . substr($waDigits, 1);
+            } elseif ($waDigits !== '' && !str_starts_with($waDigits, '62')) {
+                $waDigits = '62' . $waDigits;
+            }
+
+            $isSa      = function_exists('routerIsCurrentUserSuperAdmin') ? routerIsCurrentUserSuperAdmin() : true;
+            $activeRid = defined('ROUTER_ID') ? (int) ROUTER_ID : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 0);
+            if ($activeRid > 0) {
+                $pdo->prepare('
+                    UPDATE mikrotik_devices
+                    SET wa_admin = :wa, admin_email = :em, wa_bot_url = :wu, wa_bot_token = :wt
+                    WHERE id = :id
+                ')->execute([
+                    ':wa' => $waDigits,
+                    ':em' => $email,
+                    ':wu' => $waBotUrl,
+                    ':wt' => $waBotTok,
+                    ':id' => $activeRid,
+                ]);
+            }
+            // Sinkronkan juga nomor WA & Email pada profil akun admin aktif
+            $curUser = (string) $_SESSION['username'];
+            $pdo->prepare("UPDATE users SET phone = :p, email = :e WHERE username = :u AND role = 'admin'")
+                ->execute([':p' => $waAdmin, ':e' => $email, ':u' => $curUser]);
+
+            if ($isSa) {
+                tg_upsert_setting($pdo, 'wa_bot_url',   $waBotUrl);
+                tg_upsert_setting($pdo, 'wa_bot_token', $waBotTok);
+            }
+            $res = ['ok' => true, 'msg' => 'Pengaturan WhatsApp Bot & Email berhasil disimpan.'];
+            break;
+
+        case 'test_wa_bot':
+            $waBotUrl = trim((string) ($input['wa_bot_url'] ?? ''));
+            $waBotTok = trim((string) ($input['wa_bot_token'] ?? ''));
+            $waPhone  = trim((string) ($input['wa_admin'] ?? ''));
+            $brandLbl = str_replace('@', '', (string) (defined('HOTSPOT_DNS') && HOTSPOT_DNS !== '' ? HOTSPOT_DNS : 'DOiTWiFi'));
+            $msg      = "*Test WA Bot Berhasil!*\nPanel: *{$brandLbl}*\nWaktu: " . date('Y-m-d H:i:s') . ' WIB';
+            $res      = wa_bot_send_message($waBotUrl, $waBotTok, $waPhone, $msg);
+            break;
+
+        case 'test_email':
+            $email    = trim((string) ($input['admin_email'] ?? ''));
+            $brandLbl = str_replace('@', '', (string) (defined('HOTSPOT_DNS') && HOTSPOT_DNS !== '' ? HOTSPOT_DNS : 'DOiTWiFi'));
+            $html     = '<div style="font-family:Arial,sans-serif;padding:16px;"><h3>✅ Test Notifikasi Email Berhasil</h3><p>Panel: <b>'
+                      . htmlspecialchars($brandLbl, ENT_QUOTES, 'UTF-8') . '</b><br>Waktu: ' . date('Y-m-d H:i:s') . ' WIB</p></div>';
+            $res      = notify_send_email($email, 'Test Notifikasi — ' . $brandLbl, $html, $brandLbl);
             break;
 
         case 'test_telegram':
@@ -268,8 +360,8 @@ try {
         case 'update_admin':
             $newUser = trim((string) ($input['adminname'] ?? ''));
             $newPass = (string) ($input['adminpass'] ?? '');
-            if ($newUser === '') {
-                $res = ['ok' => false, 'msg' => 'Username admin tidak boleh kosong.'];
+            if ($newUser === '' || !preg_match('/^[A-Za-z0-9_.-]{3,32}$/', $newUser)) {
+                $res = ['ok' => false, 'msg' => 'Username admin harus 3–32 karakter (huruf, angka, titik, underscore, strip).'];
                 break;
             }
             if ($newPass !== '' && strlen($newPass) < 6) {
@@ -277,6 +369,14 @@ try {
                 break;
             }
             $curUser = (string) $_SESSION['username'];
+            if (strtolower($newUser) !== strtolower($curUser)) {
+                $dup = $pdo->prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(:nu) LIMIT 1');
+                $dup->execute([':nu' => $newUser]);
+                if ($dup->fetchColumn()) {
+                    $res = ['ok' => false, 'msg' => "Username \"{$newUser}\" sudah digunakan oleh akun lain."];
+                    break;
+                }
+            }
             if ($newPass !== '') {
                 $st = $pdo->prepare("UPDATE users SET username = :nu, password_hash = :ph WHERE username = :cu AND role = 'admin'");
                 $st->execute([

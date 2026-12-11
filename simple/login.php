@@ -187,7 +187,11 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
             </button>
         </form>
 
-        <div class="login-foot">
+        <div class="login-foot" style="display:flex;flex-direction:column;gap:10px;align-items:center;">
+            <a href="<?= htmlspecialchars(URL_REGISTER, ENT_QUOTES, 'UTF-8') ?>"
+               style="display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:10px 14px;border-radius:11px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.42);color:#fde68a;font-size:13px;font-weight:700;text-decoration:none;transition:background .15s;">
+                ☕ Daftar Admin / Router Baru (Registrasi)
+            </a>
             <button type="button" class="login-reset-link" onclick="manualReset()">Ganti Akun / Bersihkan Sesi</button>
         </div>
     </main>

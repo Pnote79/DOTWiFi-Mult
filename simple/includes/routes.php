@@ -33,6 +33,7 @@ if (!function_exists('panelRoutes')) {
         return [
             /* Auth */
             'login'    => ['file' => 'login.php',       'auth' => 'public'],
+            'register' => ['file' => 'register.php',    'auth' => 'public'],
             'do-login' => ['file' => 'auth/login.php',  'auth' => 'public'],
             'auth'     => ['file' => 'auth/login.php',  'auth' => 'public'],
             'logout'   => ['file' => 'auth/logout.php', 'auth' => 'public'],
@@ -95,9 +96,10 @@ if (!function_exists('panelRoutes')) {
 }
 
 /* ---------- KONSTANTA URL BERSIH ---------- */
-if (!defined('URL_LOGIN'))  define('URL_LOGIN',  BASE_URL . '/login');
-if (!defined('URL_AUTH'))   define('URL_AUTH',   BASE_URL . '/do-login');
-if (!defined('URL_LOGOUT')) define('URL_LOGOUT', BASE_URL . '/logout');
+if (!defined('URL_LOGIN'))    define('URL_LOGIN',    BASE_URL . '/login');
+if (!defined('URL_REGISTER')) define('URL_REGISTER', BASE_URL . '/register');
+if (!defined('URL_AUTH'))     define('URL_AUTH',     BASE_URL . '/do-login');
+if (!defined('URL_LOGOUT'))   define('URL_LOGOUT',   BASE_URL . '/logout');
 
 if (!defined('URL_HOME'))          define('URL_HOME',          BASE_URL . '/admin');
 if (!defined('URL_AGENDA'))        define('URL_AGENDA',        BASE_URL . '/admin/agenda');

@@ -121,13 +121,15 @@ define('TRIPAY_API_KEY',       setting('tripay_api_key', ''));
 define('TRIPAY_PRIVATE_KEY',   setting('tripay_private_key', ''));
 define('TRIPAY_MERCHANT_CODE', setting('tripay_merchant_code', ''));
 
-/* ---------- Telegram Bot ---------- */
-$_tgToken = trim((string) (
+/* ---------- Telegram Bot (prioritas per-router jika diisi, fallback global app_settings) ---------- */
+$_routerTgTok  = trim((string) ($router['tg_bot_token'] ?? ''));
+$_routerTgChat = trim((string) ($router['tg_chat_id'] ?? ''));
+$_tgToken = $_routerTgTok !== '' ? $_routerTgTok : trim((string) (
     setting('telegram_token', '')
     ?: setting('telegram_bot_token', '')
     ?: setting('tg_bot_token', '')
 ));
-$_tgChatId = trim((string) (
+$_tgChatId = $_routerTgChat !== '' ? $_routerTgChat : trim((string) (
     setting('telegram_chat_id', '')
     ?: setting('tg_admin_chat', '')
     ?: setting('chat_id', '')

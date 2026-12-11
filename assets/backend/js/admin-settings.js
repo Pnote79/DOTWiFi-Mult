@@ -193,6 +193,61 @@ function checkBotStatus() {
         .fail((xhr, s, e) => failAlert('bot_webhook_info', xhr, s, e));
 }
 
+/* ---------- SIMPAN & TEST WA BOT / EMAIL ---------- */
+$('#formNotifChannel').on('submit', function (e) {
+    e.preventDefault();
+    Swal.fire({ title: 'Menyimpan WA Bot & Email...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    mtAjax('save_notif_channel', $(this).serialize())
+        .done(res => Swal.fire({ icon: res.ok ? 'success' : 'error', title: res.ok ? 'Tersimpan' : 'Gagal', text: res.msg }))
+        .fail((xhr, s, e) => failAlert('save_notif_channel', xhr, s, e));
+});
+
+function testWaBot() {
+    const wa_bot_url   = ($('#notifWaUrl').val() || '').trim();
+    const wa_bot_token = ($('#notifWaTok').val() || '').trim();
+    const wa_admin     = ($('#notifWa').val() || '').trim();
+    Swal.fire({ title: 'Mengirim test WA Bot...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    mtAjax('test_wa_bot', { wa_bot_url, wa_bot_token, wa_admin })
+        .done(res => Swal.fire({ icon: res.ok ? 'success' : 'error', title: res.ok ? 'WA Bot OK' : 'WA Bot Gagal', text: res.msg }))
+        .fail((xhr, s, e) => failAlert('test_wa_bot', xhr, s, e));
+}
+
+function testEmailNotif() {
+    const admin_email = ($('#notifEmail').val() || '').trim();
+    Swal.fire({ title: 'Mengirim test Email...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    mtAjax('test_email', { admin_email })
+        .done(res => Swal.fire({ icon: res.ok ? 'success' : 'error', title: res.ok ? 'Email OK' : 'Email Gagal', text: res.msg }))
+        .fail((xhr, s, e) => failAlert('test_email', xhr, s, e));
+}
+
+/* ---------- DETEKSI IP LOKAL / PUBLIK / DOMAIN ---------- */
+function updateIpScopeBadge() {
+    const el = document.getElementById('ipScopeBadge');
+    if (!el) return;
+    let v = ($('#ipmik').val() || '').trim().replace(/^https?:\/\//i, '').split('/')[0].split(':')[0];
+    if (!v) {
+        el.className = 'badge badge-secondary';
+        el.textContent = 'Belum diisi';
+        return;
+    }
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v);
+    if (ipv4) {
+        const a = Number(ipv4[1]), b = Number(ipv4[2]);
+        const isPriv = (a === 10) || (a === 127) || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127);
+        if (isPriv) {
+            el.className = 'badge badge-info';
+            el.textContent = '🏠 IP Lokal / VPN';
+        } else {
+            el.className = 'badge badge-success';
+            el.textContent = '🌐 IP Publik';
+        }
+    } else {
+        el.className = 'badge badge-primary';
+        el.textContent = '🔗 Domain / DDNS';
+    }
+}
+$('#ipmik').on('input change', updateIpScopeBadge);
+
 /* ---------- MASUK DASHBOARD (KONEK HOME) ---------- */
 function goHome() {
     Swal.fire({ title: 'Menghubungkan...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
@@ -211,6 +266,7 @@ function goHome() {
 }
 /* ---------- CEK STATUS KONEKSI OTOMATIS SAAT HALAMAN DIBUKA ---------- */
 $(function () {
+    updateIpScopeBadge();
     const host = ($('#ipmik').val() || '').trim();
     const port = $('input[name="port"]').val() || 8728;
     if (!host) {
