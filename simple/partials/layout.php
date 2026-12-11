@@ -229,6 +229,9 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
             </li>
             <?php if ($sidebarIsSuperAdmin): ?>
             <li class="nav-item">
+                <a class="nav-link" href="<?= URL_BACKUP ?>">💾 Backup &amp; Restore</a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_UPDATE ?>">
                     <span>🔄 Update GitHub</span>
                     <span id="sidebar-update-badge" class="badge badge-warning badge-pill" style="display:none;font-size:10px;">NEW</span>
@@ -267,6 +270,7 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
 <script>
 window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;
 window.DOIT_UPDATE_URL = <?= $sidebarIsSuperAdmin ? json_encode(URL_UPDATE) : 'null' ?>;
+window.DOIT_BACKUP_URL = <?= $sidebarIsSuperAdmin ? json_encode(URL_BACKUP) : 'null' ?>;
 <?php if ($sidebarIsSuperAdmin && $sidebarRouterCsrf !== ''): ?>
 (function () {
     var sw = document.getElementById('sidebar-router-switcher');

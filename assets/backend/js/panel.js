@@ -108,6 +108,25 @@
             w.setTimeout(runAutoCheck, 350);
             w.setInterval(runAutoCheck, 120000);
         }
+
+        // Auto-backup harian cadangan (jika cron server belum dipasang, jalankan 1x per hari setelah jam jadwal 00:00 WIB)
+        if (w.DOIT_BACKUP_URL) {
+            var todayKey = 'doit_bkp_tick_' + (new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }));
+            var runBackupTick = function () {
+                try {
+                    if (w.localStorage && w.localStorage.getItem(todayKey) === '1') return;
+                } catch (e) {}
+                w.fetch(w.DOIT_BACKUP_URL + '?ajax=auto_tick', { cache: 'no-store' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (res && res.ok && (res.ran || res.reason === 'already_ran_today' || res.reason === 'disabled')) {
+                            try { if (w.localStorage) w.localStorage.setItem(todayKey, '1'); } catch (e) {}
+                        }
+                    })
+                    .catch(function () {});
+            };
+            w.setTimeout(runBackupTick, 2500);
+        }
     });
 
     w.logOut = function () {
