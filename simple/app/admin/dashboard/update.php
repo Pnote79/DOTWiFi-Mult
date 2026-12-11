@@ -260,6 +260,7 @@ function updIsProtectedPath(string $relPath): bool
         || str_starts_with($low, '.git/')
         || str_starts_with($low, 'backups/')
         || str_contains($low, 'coffee_check')
+        || str_contains($low, 'upload-github')
         || $low === '.env'
         || $low === 'config/local.php'
         || $low === 'storage'
@@ -301,7 +302,7 @@ function updIsHiddenRepoPath(string $relPath): bool
         'readme', 'readme.md', 'changelog', 'changelog.md', 'license', 'license.md', 'license.txt',
         'copying', 'composer.json', 'composer.lock', 'package.json', 'package-lock.json',
         'phpunit.xml', 'phpunit.xml.dist', 'dockerfile', 'docker-compose.yml', 'docker-compose.yaml',
-        'makefile', 'thumbs.db', 'desktop.ini',
+        'makefile', 'thumbs.db', 'desktop.ini', 'upload-github.bat',
     ];
     if (in_array($base, $hiddenFiles, true)) {
         return true;

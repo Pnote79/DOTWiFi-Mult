@@ -8,6 +8,7 @@ storage/*.db-shm
 storage/*.db-wal
 storage/*.json
 storage/backups/
+storage/New backup/
 db/*.sqlite
 db/*.sqlite3
 db/*.db
@@ -25,3 +26,12 @@ coffee_check
 **/coffee_check
 coffee_check.*
 **/coffee_check.*
+
+upload-github.bat
+**/upload-github.bat
+upload-github.*
+**/upload-github.*
+upload-github.bat
+**/upload-github.bat
+upload-github.*
+**/upload-github.*
