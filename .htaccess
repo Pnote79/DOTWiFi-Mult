@@ -17,7 +17,7 @@ ServerSignature Off
 </IfModule>
 
 # ---------- BLOKIR FILE SENSITIF (SQLite, env, backup, log, config) ----------
-<FilesMatch "(?i)\.(sqlite|sqlite3|db|db-shm|db-wal|sql|env|ini|log|bak|old|orig|sh|yml|yaml|conf|example|md)$">
+<FilesMatch "(?i)\.(sqlite|sqlite3|db|db-shm|db-wal|sql|env|ini|log|bak|old|orig|sh|yml|yaml|conf|example|md|dwenc)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
 require_once __DIR__ . '/../../../../db/routers.php';
 require_once __DIR__ . '/../../../../db/backup.php';
+require_once __DIR__ . '/../../../../db/storage_sync.php';
 
 session_ensure();
 
@@ -39,7 +40,7 @@ if (empty($_SESSION['csrf_backup'])) {
 }
 $csrfToken = (string) $_SESSION['csrf_backup'];
 
-/* ---------- AJAX AUTO-TICK HARIAN (FALLBACK JIKA TANPA CRON) ---------- */
+/* ---------- AJAX AUTO-TICK HARIAN & AUTO-SYNC STORAGE SAAT BERUBAH ---------- */
 if (($_GET['ajax'] ?? '') === 'auto_tick') {
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -48,6 +49,18 @@ if (($_GET['ajax'] ?? '') === 'auto_tick') {
         echo json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     } catch (Throwable $e) {
         echo json_encode(['ok' => false, 'ran' => false, 'error' => $e->getMessage()]);
+    }
+    exit;
+}
+
+if (($_GET['ajax'] ?? '') === 'sync_tick') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    try {
+        $res = storageSyncRunIfChanged('server_web', false);
+        echo json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    } catch (Throwable $e) {
+        echo json_encode(['ok' => false, 'changed' => false, 'error' => $e->getMessage()]);
     }
     exit;
 }
@@ -212,6 +225,101 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $cronUrl = $scheme . '://' . $hostHdr . $rootUrl . '/cron_backup.php?key=' . rawurlencode($cfg['backup_cron_key']) . '&force=1';
             $r       = backupInstallMikrotikScheduler($cronUrl, $cfg['backup_schedule_time']);
             $_SESSION['backup_flash'] = ['type' => !empty($r['ok']) ? 'success' : 'danger', 'msg' => (string) $r['msg']];
+        } elseif ($act === 'save_sync') {
+            $syncCfg = storageSyncGetConfig();
+            if (!storageSyncIsUploaderAllowed($syncCfg)) {
+                throw new RuntimeException('Hanya pengupload (Super Admin pemilik) yang boleh mengubah konfigurasi Private Storage Sync.');
+            }
+            $repoNorm = storageSyncNormalizeRepo((string) ($_POST['sync_gh_repo'] ?? ''));
+            $pairs = [
+                'sync_enabled'      => isset($_POST['sync_enabled']) ? '1' : '0',
+                'sync_gh_repo'      => $repoNorm,
+                'sync_gh_branch'    => preg_replace('/[^A-Za-z0-9._\-\/]/', '', trim((string) ($_POST['sync_gh_branch'] ?? 'main'))) ?: 'main',
+                'sync_gh_path'      => backupSanitizeFolder((string) ($_POST['sync_gh_path'] ?? 'doitwifi.backups'), 'doitwifi.backups'),
+                'sync_encrypt'      => isset($_POST['sync_encrypt']) ? '1' : '0',
+                'sync_mt_on_change' => isset($_POST['sync_mt_on_change']) ? '1' : '0',
+                'sync_min_interval' => (string) max(15, min(3600, (int) ($_POST['sync_min_interval'] ?? 60))),
+                'sync_owner_uid'    => (string) ((int) ($_SESSION['user_id'] ?? 0)),
+                'sync_owner_user'   => (string) ($_SESSION['username'] ?? ''),
+            ];
+            $newTok = trim((string) ($_POST['sync_gh_token'] ?? ''));
+            if ($newTok !== '') {
+                $pairs['sync_gh_token'] = $newTok;
+            }
+            $newKey = trim((string) ($_POST['sync_enc_key'] ?? ''));
+            if ($newKey !== '' && strlen($newKey) >= 16) {
+                $pairs['sync_enc_key'] = $newKey;
+            }
+            backupSaveSettings($pairs);
+            $_SESSION['backup_flash'] = ['type' => 'success', 'msg' => 'Pengaturan Auto-Upload Privat storage/ berhasil disimpan (dikunci ke pengupload: ' . $pairs['sync_owner_user'] . ').'];
+        } elseif ($act === 'sync_check_repo') {
+            $syncCfg = storageSyncGetConfig();
+            $r = storageSyncEnsurePrivateRepo($syncCfg, true);
+            $_SESSION['backup_flash'] = ['type' => !empty($r['ok']) ? 'success' : 'danger', 'msg' => (string) $r['msg']];
+        } elseif ($act === 'sync_now') {
+            $r = storageSyncRunIfChanged('manual', true);
+            $_SESSION['backup_flash'] = [
+                'type' => !empty($r['ok']) ? 'success' : 'danger',
+                'msg'  => (string) ($r['message'] ?? ($r['reason'] ?? 'Selesai.')),
+            ];
+        } elseif ($act === 'sync_download_private') {
+            $syncCfg = storageSyncGetConfig();
+            if (!storageSyncIsUploaderAllowed($syncCfg)) {
+                throw new RuntimeException('Akses ditolak: hanya pengupload yang dapat mengunduh arsip privat.');
+            }
+            $dl = storageSyncDownloadFromPrivateGithub($syncCfg);
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            header('Content-Type: application/zip');
+            header('Content-Disposition: attachment; filename="doitwifi-private-storage-' . date('Ymd-His') . '.zip"');
+            header('Content-Length: ' . (string) filesize($dl['path']));
+            header('Cache-Control: no-store');
+            readfile($dl['path']);
+            @unlink($dl['path']);
+            exit;
+        } elseif ($act === 'sync_pull_restore') {
+            $syncCfg = storageSyncGetConfig();
+            if (!storageSyncIsUploaderAllowed($syncCfg)) {
+                throw new RuntimeException('Akses ditolak: hanya pengupload yang dapat me-restore arsip privat.');
+            }
+            $dl = storageSyncDownloadFromPrivateGithub($syncCfg);
+            try {
+                $res = backupRestoreFromFile($dl['path'], 'private-storage.zip');
+                $_SESSION['backup_flash'] = [
+                    'type' => 'success',
+                    'msg'  => 'Restore dari Private Cloud berhasil! (' . implode(', ', $res['restored']) . ') · Pengaman: ' . $res['safety_backup'],
+                ];
+            } finally {
+                @unlink($dl['path']);
+            }
+        } elseif ($act === 'sync_install_mt_scheduler') {
+            $syncCfg = storageSyncGetConfig();
+            $syncUrl = $scheme . '://' . $hostHdr . $rootUrl . '/sync_storage.php?key=' . rawurlencode($syncCfg['sync_cron_key']);
+            if (!function_exists('api')) {
+                throw new RuntimeException('RouterOS API tidak tersedia.');
+            }
+            $name = 'doitwifi-storage-sync';
+            $evt  = '/tool fetch url="' . str_replace('"', '', $syncUrl) . '" keep-result=no';
+            $ex   = api('/system/scheduler/print', ['?name=' . $name]);
+            if (!empty($ex[0]['.id'])) {
+                api('/system/scheduler/set', [
+                    '=.id=' . $ex[0]['.id'],
+                    '=interval=00:05:00',
+                    '=on-event=' . $evt,
+                    '=disabled=no',
+                    '=comment=DOiTWiFi Auto-Upload Privat storage/ saat berubah',
+                ]);
+            } else {
+                api('/system/scheduler/add', [
+                    '=name=' . $name,
+                    '=start-time=startup',
+                    '=interval=00:05:00',
+                    '=on-event=' . $evt,
+                    '=comment=DOiTWiFi Auto-Upload Privat storage/ saat berubah',
+                ]);
+            }
+            $_SESSION['backup_flash'] = ['type' => 'success', 'msg' => 'Scheduler MikroTik "doitwifi-storage-sync" (cek perubahan tiap 5 menit) berhasil dipasang!'];
         }
     } catch (Throwable $e) {
         $_SESSION['backup_flash'] = ['type' => 'danger', 'msg' => $e->getMessage()];
@@ -222,6 +330,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $cfg          = backupGetConfig();
+$syncCfg      = storageSyncGetConfig();
+$syncIsOwner  = storageSyncIsUploaderAllowed($syncCfg);
 $dbs          = backupListDatabases();
 $localArcs    = backupListLocalArchives();
 $logs         = backupListLogs(12);
@@ -230,6 +340,9 @@ $mtCreds      = backupResolveMikrotikCreds($cfg);
 $totalDbBytes = array_sum(array_map(static fn(array $d): int => (int) $d['size'], $dbs));
 $cronUrl      = $scheme . '://' . $hostHdr . $rootUrl . '/cron_backup.php?key=' . rawurlencode($cfg['backup_cron_key']) . '&force=1';
 $cliCronCmd   = '0 0 * * * php ' . str_replace('\\', '/', backupRootDir()) . '/cron_backup.php --force';
+$syncUrl      = $scheme . '://' . $hostHdr . $rootUrl . '/sync_storage.php?key=' . rawurlencode($syncCfg['sync_cron_key']);
+$syncCronCmd  = '*/2 * * * * php ' . str_replace('\\', '/', backupRootDir()) . '/sync_storage.php';
+$syncWatchCmd = 'php ' . str_replace('\\', '/', backupRootDir()) . '/sync_storage.php --watch';
 
 $pageTitle = 'Backup & Restore Database';
 $extraHead = <<<'CSS'
@@ -623,6 +736,133 @@ include __DIR__ . '/../../../partials/layout.php';
                 <div class="bkp-code mb-2"><?= bkpEsc($cliCronCmd) ?></div>
                 <div class="small font-weight-bold mb-1">URL Cron HTTP (MikroTik Scheduler / Cron-Job.org):</div>
                 <div class="bkp-code"><?= bkpEsc($cronUrl) ?></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- AUTO-UPLOAD PRIVAT STORAGE (SERVER-SIDE · HANYA ISI storage/ SAAT BERUBAH) -->
+    <div class="bkp-card" style="border-left:4px solid #7c3aed;">
+        <div class="d-flex flex-wrap align-items-center justify-content-between mb-2" style="gap:8px;">
+            <div>
+                <h6 class="m-0">🔒 Server Auto-Upload Privat <code>storage/</code> (Deteksi Perubahan Otomatis)</h6>
+                <small class="text-muted">Hanya mengunggah isi folder <code>storage/</code> saat ada perubahan · Terenkripsi <b>AES-256-GCM</b> · Tersembunyi dari publik (wajib Repo Private) · Hanya pengupload (<b><?= bkpEsc($syncCfg['sync_owner_user'] ?: ($_SESSION['username'] ?? 'Super Admin')) ?></b>) yang dapat mengunduh/mendekripsi.</small>
+            </div>
+            <span class="badge badge-<?= $syncCfg['sync_enabled'] === '1' ? 'success' : 'secondary' ?>" style="font-size:11.5px;padding:6px 10px;">
+                <?= $syncCfg['sync_enabled'] === '1' ? '🟢 Auto-Sync Aktif' : '⚪ Nonaktif' ?>
+            </span>
+        </div>
+
+        <?php if ($syncCfg['sync_last_at'] !== ''): ?>
+            <div class="alert alert-light border py-2 px-3 mb-3" style="font-size:12px;border-radius:10px;">
+                <b>Sync Terakhir:</b> <?= bkpEsc($syncCfg['sync_last_at']) ?> WIB
+                · <b>Hash:</b> <code><?= bkpEsc(substr($syncCfg['sync_last_hash'], 0, 12) ?: '-') ?></code>
+                · <b>Ukuran:</b> <?= bkpEsc(backupFormatBytes((int) $syncCfg['sync_last_size'])) ?>
+                <div class="text-muted mt-1"><?= bkpEsc($syncCfg['sync_last_status']) ?></div>
+            </div>
+        <?php endif; ?>
+
+        <div class="row">
+            <div class="col-lg-6">
+                <form method="post">
+                    <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                    <input type="hidden" name="action" value="save_sync">
+
+                    <div class="custom-control custom-switch mb-2">
+                        <input type="checkbox" class="custom-control-input" id="sw-sync-en" name="sync_enabled" value="1" <?= $syncCfg['sync_enabled'] === '1' ? 'checked' : '' ?>>
+                        <label class="custom-control-label small font-weight-bold" for="sw-sync-en">Aktifkan Upload Otomatis Server saat <code>storage/</code> Berubah</label>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group col-md-8">
+                            <label class="small font-weight-bold">GitHub Private Repository (<code>owner/repo</code>)</label>
+                            <input type="text" name="sync_gh_repo" class="form-control form-control-sm" value="<?= bkpEsc($syncCfg['sync_gh_repo']) ?>" placeholder="Pnote79/doitwifi-storage-private">
+                            <small class="text-muted">Sistem otomatis <b>menolak repo PUBLIC</b> agar database tersembunyi.</small>
+                        </div>
+                        <div class="form-group col-md-4">
+                            <label class="small font-weight-bold">Branch</label>
+                            <input type="text" name="sync_gh_branch" class="form-control form-control-sm" value="<?= bkpEsc($syncCfg['sync_gh_branch']) ?>" placeholder="main">
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group col-md-7">
+                            <label class="small font-weight-bold">GitHub Token (PAT) Pemilik</label>
+                            <input type="password" name="sync_gh_token" class="form-control form-control-sm" placeholder="<?= $syncCfg['sync_gh_token'] !== '' ? '•••••••• (PAT tersimpan)' : 'ghp_xxxx / github_pat_xxxx' ?>">
+                        </div>
+                        <div class="form-group col-md-5">
+                            <label class="small font-weight-bold">Folder Arsip</label>
+                            <input type="text" name="sync_gh_path" class="form-control form-control-sm" value="<?= bkpEsc($syncCfg['sync_gh_path']) ?>" placeholder="doitwifi.backups">
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group col-md-8">
+                            <label class="small font-weight-bold">Kunci Enkripsi Privat AES-256-GCM <span class="text-muted">(simpan baik-baik)</span></label>
+                            <input type="text" name="sync_enc_key" class="form-control form-control-sm" style="font-family:monospace;font-size:11.5px;" value="<?= $syncIsOwner ? bkpEsc($syncCfg['sync_enc_key']) : '•••••••• (khusus pengupload)' ?>" <?= $syncIsOwner ? '' : 'readonly' ?>>
+                        </div>
+                        <div class="form-group col-md-4">
+                            <label class="small font-weight-bold">Jeda Min (detik)</label>
+                            <input type="number" name="sync_min_interval" class="form-control form-control-sm" min="15" max="3600" value="<?= (int) $syncCfg['sync_min_interval'] ?>">
+                        </div>
+                    </div>
+
+                    <div class="custom-control custom-switch mb-1">
+                        <input type="checkbox" class="custom-control-input" id="sw-sync-enc" name="sync_encrypt" value="1" <?= $syncCfg['sync_encrypt'] === '1' ? 'checked' : '' ?>>
+                        <label class="custom-control-label small" for="sw-sync-enc">Enkripsi isi <code>storage/</code> dengan AES-256-GCM (<code>.dwenc</code> — tidak bisa dibuka orang lain)</label>
+                    </div>
+                    <div class="custom-control custom-switch mb-3">
+                        <input type="checkbox" class="custom-control-input" id="sw-sync-mt" name="sync_mt_on_change" value="1" <?= $syncCfg['sync_mt_on_change'] === '1' ? 'checked' : '' ?>>
+                        <label class="custom-control-label small" for="sw-sync-mt">Ikut upload ke folder MikroTik (<code><?= bkpEsc($cfg['backup_mt_folder']) ?></code>) setiap ada perubahan</label>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary btn-sm font-weight-bold" style="border-radius:9px;">💾 Simpan Pengaturan Sync Privat</button>
+                </form>
+
+                <hr class="my-3">
+                <div class="d-flex flex-wrap" style="gap:7px;">
+                    <form method="post" class="d-inline">
+                        <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                        <input type="hidden" name="action" value="sync_check_repo">
+                        <button type="submit" class="btn btn-outline-primary btn-sm" style="border-radius:9px;">🔒 Verifikasi / Buat Repo Private</button>
+                    </form>
+                    <form method="post" class="d-inline">
+                        <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                        <input type="hidden" name="action" value="sync_now">
+                        <button type="submit" class="btn btn-success btn-sm font-weight-bold" style="border-radius:9px;">🚀 Upload Privat Sekarang</button>
+                    </form>
+                    <?php if ($syncIsOwner && $syncCfg['sync_gh_repo'] !== ''): ?>
+                        <form method="post" class="d-inline">
+                            <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                            <input type="hidden" name="action" value="sync_download_private">
+                            <button type="submit" class="btn btn-outline-info btn-sm" style="border-radius:9px;">⬇️ Unduh Arsip Privat</button>
+                        </form>
+                        <form method="post" class="d-inline" onsubmit="return confirm('Unduh, dekripsi, dan restore isi storage/ terbaru dari Private Cloud? Snapshot pengaman akan dibuat otomatis.');">
+                            <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                            <input type="hidden" name="action" value="sync_pull_restore">
+                            <button type="submit" class="btn btn-outline-warning btn-sm font-weight-bold" style="border-radius:9px;">♻️ Restore dari Cloud Privat</button>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <div class="col-lg-6 mt-3 mt-lg-0">
+                <div class="small font-weight-bold mb-1">1. Perintah Cron di Server (Linux / Docker / cPanel · cek perubahan tiap 2 menit):</div>
+                <div class="bkp-code mb-2"><?= bkpEsc($syncCronCmd) ?></div>
+
+                <div class="small font-weight-bold mb-1">2. Perintah Daemon Watcher Real-Time di Server (cek perubahan tiap 30 detik, tanpa .bat):</div>
+                <div class="bkp-code mb-2"><?= bkpEsc($syncWatchCmd) ?></div>
+
+                <div class="small font-weight-bold mb-1">3. URL Pemicu Server Tersembunyi (tanpa kunci = 404 untuk publik, tidak bisa di-download):</div>
+                <div class="bkp-code mb-2"><?= bkpEsc($syncUrl) ?></div>
+
+                <form method="post" class="mt-2" onsubmit="return confirm('Pasang /system/scheduler di MikroTik agar otomatis memicu cek perubahan storage/ di server tiap 5 menit?');">
+                    <input type="hidden" name="csrf" value="<?= bkpEsc($csrfToken) ?>">
+                    <input type="hidden" name="action" value="sync_install_mt_scheduler">
+                    <button type="submit" class="btn btn-outline-dark btn-sm font-weight-bold" style="border-radius:9px;">⏰ Pasang Scheduler Sync (Tiap 5 Menit) di MikroTik</button>
+                </form>
+                <small class="text-muted d-block mt-2">
+                    🔒 Folder <code>storage/</code> sudah dikunci dari akses publik (403/404 via <code>.htaccess</code> &amp; <code>index.php</code>). Saat panel terbuka, server juga otomatis memeriksa perubahan <code>storage/</code> di latar belakang setiap 2 menit.
+                </small>
             </div>
         </div>
     </div>
