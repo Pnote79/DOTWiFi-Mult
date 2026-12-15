@@ -2922,16 +2922,27 @@
     viewIsolir.classList.remove('hidden');
     byId('btn-back-mybill').classList.add('hidden');
 
-    const status = String(data.status || '').trim().toLowerCase();
-    const isPaid = status === 'l' || status === 'lunas' || status === 'paid';
+    const rawStatus = String(data.status || '').trim().toLowerCase();
+    const statusMap = {
+      l: 'l', lunas: 'l', paid: 'l',
+      t: 't', tertunda: 't', tagihan: 't', pending: 't', unpaid: 't',
+      n: 'n', notip: 'n', notif: 'n', reminder: 'n',
+      i: 'i', isolir: 'i', isolated: 'i',
+      b: 'b', blok: 'b', blokir: 'b', blocked: 'b',
+      '!': '!', tenggang: '!'
+    };
+    const addrList = String(data.address_list || '').trim().toUpperCase();
+    const status = statusMap[rawStatus]
+      || (addrList === 'POOL-BLOK' ? 'b' : (addrList === 'POOL-ISOLIR' ? 'i' : (addrList === 'POOL-NOTIP' ? 'n' : rawStatus)));
+    const isPaid = status === 'l';
     const doc = buildDocFromClient(data);
 
     renderInvoiceSheet(data);
 
     byId('summary-total').textContent  = doc.totalRp > 0 ? formatRp(doc.totalRp) : '-';
     byId('summary-name').textContent   = doc.name;
-    byId('summary-id-due').textContent = `${doc.clientId} · ${doc.dueText}`;
-    byId('footer-info').textContent    = `ID Perangkat: ${doc.clientId}`;
+    byId('summary-id-due').textContent = `${data.client_ip ? `${data.client_ip} (ID ${doc.clientId})` : doc.clientId} · ${doc.dueText}`;
+    byId('footer-info').textContent    = data.client_ip ? `IP: ${data.client_ip} · ID: ${doc.clientId}` : `ID Perangkat: ${doc.clientId}`;
 
     const iconEl     = byId('main-status-icon');
     const titleEl    = byId('status-title');
@@ -2947,7 +2958,7 @@
       iconEl.textContent = '✅';
       titleEl.textContent = 'Tagihan Lunas';
       descEl.textContent = 'Terima kasih, pembayaran Anda sudah diterima dan koneksi internet aktif normal. Unduh kwitansi resmi Anda di bawah ini.';
-      setHeaderPill('Aktif · Lunas', 'success');
+      setHeaderPill('Aktif · Lunas (L)', 'success');
       sumBadge.className = 'pill success';
       sumBadge.textContent = 'LUNAS';
       byId('summary-label').textContent = 'Total Dibayar';
@@ -2957,7 +2968,7 @@
       qrisBtn.classList.add('hidden');
       pdfMainBtn.classList.remove('hidden');
     } else {
-      qrisBtn.classList.remove('hidden');
+      qrisBtn.classList.toggle('hidden', !String(data.queue_id || '').trim());
       pdfMainBtn.classList.add('hidden');
       sumBadge.className = 'pill danger';
       sumBadge.textContent = 'BELUM DIBAYAR';
@@ -2966,24 +2977,44 @@
       checkBtn.textContent = '📄 Lihat Invoice';
       isolirPdf.textContent = '📥 Invoice PDF';
 
-      if (status === 'n') {
+      if (status === 't') {
         iconEl.className = 'status-badge-ico primary';
+        iconEl.textContent = '🗓️';
+        titleEl.textContent = 'Tagihan Bulan Ini (Tertunda)';
+        descEl.textContent = 'Tagihan bulanan sudah terbit dan belum dilunasi. Koneksi masih aktif; lakukan pembayaran QRIS sebelum jatuh tempo.';
+        setHeaderPill('Tertunda · Aktif (T)', 'primary');
+        sumBadge.className = 'pill warning';
+        sumBadge.textContent = 'TERTUNDA';
+      } else if (status === 'n') {
+        iconEl.className = 'status-badge-ico warning';
         iconEl.textContent = '🧾';
-        titleEl.textContent = 'Pengingat Tagihan';
+        titleEl.textContent = 'Pengingat Tagihan (Notip)';
         descEl.textContent = 'Tagihan bulanan Anda sudah jatuh tempo. Silakan lakukan pembayaran langsung melalui QRIS otomatis.';
-        setHeaderPill('Pengingat Tagihan', 'primary');
+        setHeaderPill('Notip · Jatuh Tempo (N)', 'warning');
+        sumBadge.className = 'pill warning';
+        sumBadge.textContent = 'NOTIP';
       } else if (status === 'i') {
         iconEl.className = 'status-badge-ico warning';
         iconEl.textContent = '⚠️';
         titleEl.textContent = 'Koneksi Dibatasi (Isolir)';
         descEl.textContent = 'Akses internet sementara dibatasi karena tagihan belum diselesaikan. Bayar QRIS agar langsung aktif otomatis.';
-        setHeaderPill('Isolir Sementara', 'warning');
+        setHeaderPill('Isolir Sementara (I)', 'warning');
+        sumBadge.textContent = 'ISOLIR';
       } else if (status === 'b') {
         iconEl.className = 'status-badge-ico';
         iconEl.textContent = '🔒';
-        titleEl.textContent = 'Akses Internet Dinonaktifkan';
+        titleEl.textContent = 'Akses Internet Diblokir';
         descEl.textContent = 'Layanan sementara diblokir. Selesaikan pembayaran melalui QRIS otomatis untuk mengaktifkan kembali Wi-Fi Anda.';
-        setHeaderPill('Diblokir', 'danger');
+        setHeaderPill('Diblokir (B)', 'danger');
+        sumBadge.textContent = 'DIBLOKIR';
+      } else if (status === '!') {
+        iconEl.className = 'status-badge-ico warning';
+        iconEl.textContent = '⏳';
+        titleEl.textContent = 'Masa Tenggang Pembayaran';
+        descEl.textContent = 'Tagihan melewati tanggal jatuh tempo dan dalam masa tenggang sebelum isolir. Bayar via QRIS otomatis sekarang.';
+        setHeaderPill('Masa Tenggang (!)', 'warning');
+        sumBadge.className = 'pill warning';
+        sumBadge.textContent = 'TENGGANG';
       } else {
         iconEl.className = 'status-badge-ico warning';
         iconEl.textContent = '📌';

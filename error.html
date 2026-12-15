@@ -1,48 +1,1739 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="refresh" content="0;url=http://172.17.0.252:8008/Tagihan/index.php">
-<title>KWHotspot - Portal Tagihan &amp; Layanan</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px;background:linear-gradient(160deg,#0f172a,#1e293b);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
-.card{width:100%;max-width:390px;background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 20px 45px rgba(0,0,0,.35);text-align:center}
-.hd{background:linear-gradient(135deg,#0f172a,#1e293b);padding:18px 20px;border-bottom:4px solid #2563eb;color:#fff}
-.brand{font-size:22px;font-weight:900;letter-spacing:.2px}
-.brand .a{color:#ef4444}
-.brand .b{color:#fff}
-.sub{font-size:12px;color:#cbd5e1;margin-top:3px}
-.bd{padding:22px 20px 24px}
-.sp{width:34px;height:34px;margin:0 auto 12px;border:3px solid #e2e8f0;border-top-color:#2563eb;border-radius:50%;animation:r .8s linear infinite}
-@keyframes r{to{transform:rotate(360deg)}}
-h1{margin:0 0 6px;font-size:17px;font-weight:800;color:#0f172a}
-p{margin:0 0 16px;font-size:13px;color:#475569;line-height:1.5}
-.btn{display:block;width:100%;padding:12px 14px;border-radius:11px;text-decoration:none;font-size:14px;font-weight:800;margin-bottom:9px}
-.btn-p{background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff}
-.btn-w{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;margin-bottom:0}
-</style>
-<script>
-(function(){
-  var u='http://172.17.0.252:8008/Tagihan/index.php';
-  try{window.location.replace(u);}catch(e){window.location.href=u;}
-})();
-</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>KWHotspot — Layanan &amp; Status Koneksi</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-2: #475569;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --warning: #d97706;
+      --warning-soft: #fffbeb;
+      --success: #16a34a;
+      --success-soft: #f0fdf4;
+      --radius: 20px;
+      --shadow: 0 18px 45px -12px rgba(15, 23, 42, .12), 0 4px 12px rgba(15, 23, 42, .05);
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% 10%, rgba(37, 99, 235, .11), transparent 36%),
+        radial-gradient(circle at 88% 90%, rgba(14, 165, 233, .10), transparent 38%),
+        var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 14px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* ==================== CARD SHELL ==================== */
+    .shell {
+      width: 100%;
+      max-width: 460px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      position: relative;
+      transition: max-width .25s ease;
+    }
+
+    .shell.promo-wide {
+      max-width: 540px;
+    }
+
+    /* Header Brand Strip */
+    .brand-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    }
+
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      box-shadow: 0 6px 14px rgba(37, 99, 235, .25);
+    }
+
+    .brand-mark svg {
+      width: 22px;
+      height: 22px;
+      fill: #ffffff;
+    }
+
+    .brand-name {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -.3px;
+      line-height: 1.1;
+    }
+
+    .brand-name .kw { color: #e11d48; }
+    .brand-name .hs { color: var(--primary); }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .2px;
+      white-space: nowrap;
+      background: var(--surface-soft);
+      color: var(--text-2);
+      border: 1px solid var(--border);
+    }
+
+    .pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .pill.danger  { background: var(--danger-soft);  color: var(--danger);  border-color: #fecaca; }
+    .pill.warning { background: var(--warning-soft); color: var(--warning); border-color: #fde68a; }
+    .pill.success { background: var(--success-soft); color: var(--success); border-color: #bbf7d0; }
+    .pill.primary { background: var(--primary-soft); color: var(--primary); border-color: #bfdbfe; }
+
+    .body-pad {
+      padding: 24px 22px 22px;
+    }
+
+    /* ==================== LOADING VIEW ==================== */
+    .loading-state {
+      padding: 44px 22px;
+      text-align: center;
+    }
+
+    .spinner {
+      width: 38px;
+      height: 38px;
+      margin: 0 auto 14px;
+      border: 3px solid #e2e8f0;
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin .75s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-state p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    /* ==================== MODE A: ISOLIR / STATUS ==================== */
+    .isolir-hero {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    .status-badge-ico {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 14px;
+      border-radius: 18px;
+      display: grid;
+      place-items: center;
+      font-size: 30px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid #fecaca;
+    }
+
+    .status-badge-ico.warning { background: var(--warning-soft); color: var(--warning); border-color: #fde68a; }
+    .status-badge-ico.success { background: var(--success-soft); color: var(--success); border-color: #bbf7d0; }
+    .status-badge-ico.primary { background: var(--primary-soft); color: var(--primary); border-color: #bfdbfe; }
+
+    .isolir-hero h1 {
+      margin: 0 0 6px;
+      font-size: 21px;
+      font-weight: 800;
+      letter-spacing: -.3px;
+      color: var(--text);
+    }
+
+    .isolir-hero p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-2);
+      line-height: 1.55;
+    }
+
+    /* Summary Card inside Isolir */
+    .summary-card {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+    }
+
+    .summary-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      margin-bottom: 10px;
+      border-bottom: 1px dashed #cbd5e1;
+    }
+
+    .summary-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .5px;
+    }
+
+    .summary-amount {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--primary);
+      letter-spacing: -.4px;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px;
+      font-size: 12.5px;
+    }
+
+    .meta-item span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .meta-item strong {
+      color: var(--text);
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.3;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background .18s, border-color .18s, transform .15s, box-shadow .18s;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+    .btn:active { transform: translateY(0); }
+    .btn:disabled { opacity: .6; cursor: wait; transform: none; }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: #ffffff;
+      box-shadow: 0 8px 18px rgba(37, 99, 235, .24);
+    }
+    .btn-primary:hover { filter: brightness(1.05); }
+
+    .btn-outline {
+      background: #ffffff;
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-outline:hover { background: var(--surface-soft); border-color: #cbd5e1; }
+
+    .btn-soft {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-color: #dbeafe;
+    }
+    .btn-soft:hover { background: #dbeafe; }
+
+    .btn-wa {
+      background: #16a34a;
+      color: #ffffff;
+    }
+    .btn-wa:hover { background: #15803d; }
+
+    .btn-stack {
+      display: grid;
+      gap: 10px;
+    }
+
+    .btn-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    /* ==================== MODE B: PROMOSI & TAGIHAN ==================== */
+    .promo-banner {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #2563eb 100%);
+      color: #ffffff;
+      border-radius: 16px;
+      padding: 20px 18px;
+      margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .promo-banner::after {
+      content: "";
+      position: absolute;
+      width: 180px;
+      height: 180px;
+      right: -45px;
+      top: -55px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(56, 189, 248, .35), transparent 70%);
+      pointer-events: none;
+    }
+
+    .promo-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .14);
+      border: 1px solid rgba(255, 255, 255, .2);
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+
+    .promo-banner h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 800;
+      line-height: 1.25;
+      letter-spacing: -.3px;
+    }
+
+    .promo-banner p {
+      margin: 0;
+      font-size: 13px;
+      color: rgba(241, 245, 249, .88);
+      line-height: 1.5;
+    }
+
+    .promo-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 12px;
+    }
+
+    .promo-chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, .32);
+      color: #e0f2fe;
+    }
+
+    /* Quick Bill / Voucher Search */
+    .section-box {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px;
+      margin-bottom: 16px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .section-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .search-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .search-row input {
+      flex: 1;
+      min-width: 0;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      font-size: 13.5px;
+      color: var(--text);
+      outline: none;
+    }
+
+    .search-row input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, .12);
+    }
+
+    .search-row button {
+      width: auto;
+      padding: 11px 16px;
+      flex-shrink: 0;
+    }
+
+    .search-result {
+      margin-top: 12px;
+      padding: 13px;
+      border-radius: 12px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+
+    .search-result-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .search-result-name {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    /* Package Tabs & Grid */
+    .seg-tabs {
+      display: inline-flex;
+      background: #e2e8f0;
+      padding: 3px;
+      border-radius: 10px;
+      gap: 3px;
+    }
+
+    .seg-tab {
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 11px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+
+    .seg-tab.active {
+      background: #ffffff;
+      color: var(--primary);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, .1);
+    }
+
+    .paket-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .paket-item {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color .18s, transform .15s, box-shadow .18s;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .paket-item:hover {
+      border-color: var(--primary);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 18px rgba(37, 99, 235, .1);
+    }
+
+    .paket-name {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .paket-val {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .paket-price {
+      margin-top: 4px;
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--primary);
+    }
+
+    .paket-cta {
+      margin-top: 2px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #0284c7;
+    }
+
+    .offline-note {
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--warning-soft);
+      border: 1px solid #fde68a;
+      color: #92400e;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    /* Footer */
+    .card-footer {
+      padding: 13px 22px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .link-btn {
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--primary);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .link-btn:hover { text-decoration: underline; }
+
+    /* ==================== MODALS ==================== */
+    .modal-overlay {
+      position: fixed;
+      z-index: 5000;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(15, 23, 42, .58);
+      backdrop-filter: blur(4px);
+    }
+
+    .modal-overlay.show { display: flex; }
+
+    .modal-box {
+      position: relative;
+      width: 100%;
+      max-width: 390px;
+      max-height: calc(100vh - 36px);
+      overflow-y: auto;
+      padding: 24px 20px 20px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, .25);
+      animation: modalIn .18s ease-out;
+    }
+
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(10px) scale(.98); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .modal-close {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      width: 32px;
+      height: 32px;
+      border: 0;
+      border-radius: 50%;
+      background: #f1f5f9;
+      color: var(--text-2);
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .modal-close:hover { background: #e2e8f0; }
+
+    .modal-box h2 {
+      margin: 0 36px 6px 0;
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .modal-desc {
+      margin: 0 0 16px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .invoice-box {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+    }
+
+    .invoice-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px dashed #cbd5e1;
+      margin-bottom: 6px;
+    }
+
+    .invoice-head h3 {
+      margin: 0;
+      font-size: 12px;
+      letter-spacing: 1px;
+      color: var(--text-2);
+    }
+
+    .invoice-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .invoice-table th,
+    .invoice-table td {
+      padding: 9px 0;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 13px;
+    }
+
+    .invoice-table th {
+      width: 42%;
+      text-align: left;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .invoice-table td {
+      text-align: right;
+      font-weight: 600;
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+
+    .invoice-table tr.total th,
+    .invoice-table tr.total td {
+      padding-top: 12px;
+      border-bottom: 0;
+      color: var(--primary);
+      font-size: 15px;
+      font-weight: 800;
+    }
+
+    .field {
+      margin-bottom: 12px;
+    }
+
+    .field label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-2);
+    }
+
+    .field input {
+      width: 100%;
+      padding: 11px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 14.5px;
+      outline: none;
+    }
+
+    .field input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, .12);
+    }
+
+    .qris-amount {
+      text-align: center;
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--primary);
+      margin: 4px 0 8px;
+    }
+
+    #qris-image {
+      width: 100%;
+      max-width: 230px;
+      margin: 10px auto;
+      display: block;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      padding: 8px;
+      background: #ffffff;
+    }
+
+    .qris-status {
+      text-align: center;
+      font-size: 13px;
+      color: var(--text-2);
+      line-height: 1.5;
+      margin: 8px 0 0;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      z-index: 9999;
+      top: 18px;
+      left: 50%;
+      width: min(400px, calc(100% - 28px));
+      padding: 13px 16px;
+      border-radius: 12px;
+      color: #ffffff;
+      font-size: 13.5px;
+      font-weight: 700;
+      text-align: center;
+      box-shadow: 0 14px 34px rgba(15, 23, 42, .22);
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -16px);
+      transition: opacity .22s ease, transform .22s ease;
+    }
+
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.success { background: #15803d; }
+    .toast.error   { background: #dc2626; }
+
+    @media (max-width: 420px) {
+      .brand-bar { padding: 15px 16px; }
+      .body-pad { padding: 20px 16px 18px; }
+      .card-footer { padding: 12px 16px; flex-direction: column; align-items: flex-start; }
+      .btn-row-2, .paket-grid { grid-template-columns: 1fr; }
+      .search-row { flex-direction: column; }
+      .search-row button { width: 100%; }
+    }
+  </style>
 </head>
 <body>
-<div class="card">
-  <div class="hd">
-    <div class="brand"><span class="a">KWH</span><span class="b">otspot</span></div>
-    <div class="sub">Portal Tagihan &amp; Layanan Wi-Fi</div>
+  <div id="toast" class="toast" role="alert" aria-live="assertive"></div>
+
+  <main class="shell" id="main-shell">
+    <!-- HEADER BRAND -->
+    <header class="brand-bar">
+      <div class="brand-left">
+        <div class="brand-mark" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+            <path d="M256 416a32 32 0 1 0 32 32 32 32 0 0 0-32-32Zm0-128a160 160 0 0 0-113.14 46.86l22.63 22.63a128 128 0 0 1 181 0l22.63-22.63A160 160 0 0 0 256 288Zm0-128a288 288 0 0 0-203.14 84.86l22.63 22.63a256 256 0 0 1 360.94 0l22.63-22.63A288 288 0 0 0 256 160Z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name"><span class="kw">KWH</span><span class="hs">otspot</span></div>
+          <div class="brand-sub" id="brand-sub">Internet untuk kebaikan</div>
+        </div>
+      </div>
+      <span class="pill primary" id="header-pill">
+        <span class="dot"></span>
+        <span id="header-pill-text">Memeriksa...</span>
+      </span>
+    </header>
+
+    <!-- LOADING -->
+    <section class="loading-state" id="view-loading">
+      <div class="spinner" aria-hidden="true"></div>
+      <p>Memeriksa status koneksi perangkat Anda...</p>
+    </section>
+
+    <!-- ==================== MODE A: ISOLIR / STATUS PELANGGAN ==================== -->
+    <section class="body-pad hidden" id="view-isolir">
+      <div class="isolir-hero">
+        <div class="status-badge-ico" id="main-status-icon" aria-hidden="true">🔒</div>
+        <h1 id="status-title">Layanan Dibatasi</h1>
+        <p id="status-desc">Silakan selesaikan tagihan bulanan untuk mengaktifkan kembali koneksi internet Anda.</p>
+      </div>
+
+      <div class="summary-card">
+        <div class="summary-top">
+          <div>
+            <div class="summary-label">Total Tagihan</div>
+            <div class="summary-amount" id="summary-total">Rp 0</div>
+          </div>
+          <span class="pill danger" id="summary-badge">BELUM DIBAYAR</span>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-item">
+            <span>Pelanggan</span>
+            <strong id="summary-name">-</strong>
+          </div>
+          <div class="meta-item">
+            <span>ID / Jatuh Tempo</span>
+            <strong id="summary-id-due">-</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="btn-stack">
+        <button class="btn btn-primary" id="btn-pay-qris-direct" type="button">
+          Bayar Otomatis via QRIS
+        </button>
+        <div class="btn-row-2">
+          <button class="btn btn-outline" id="check-button" type="button">
+            Rincian Tagihan
+          </button>
+          <button class="btn btn-soft" id="topup-button" type="button">
+            Top Up Voucher
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== MODE B: MEDIA PROMOSI & PORTAL TAGIHAN ==================== -->
+    <section class="body-pad hidden" id="view-promo">
+      <div class="offline-note hidden" id="promo-offline-note">
+        Status jaringan Anda berada di luar daftar isolir bulanan. Gunakan menu di bawah untuk cek tagihan, beli voucher, atau pasang Wi-Fi baru.
+      </div>
+
+      <div class="promo-banner">
+        <span class="promo-tag">⚡ Wi-Fi Cepat &amp; Stabil · Aktivasi Otomatis</span>
+        <h1>Internet Cepat Tanpa Ribet untuk Rumah &amp; Hotspot</h1>
+        <p>Nikmati koneksi stabil 24 jam, bebas FUP untuk paket rumahan, serta beli voucher &amp; bayar tagihan langsung lewat QRIS otomatis.</p>
+        <div class="promo-chips">
+          <span class="promo-chip">🚀 Tanpa Antri</span>
+          <span class="promo-chip">📱 Bayar QRIS Instan</span>
+          <span class="promo-chip">🛠️ Support Lokal Cepat</span>
+        </div>
+      </div>
+
+      <!-- Cek Tagihan / Voucher -->
+      <div class="section-box">
+        <div class="section-head">
+          <h2 class="section-title">Cek Tagihan &amp; Voucher</h2>
+          <span class="section-sub">ID / No. WA / Kode Voucher</span>
+        </div>
+        <form class="search-row" id="promo-search-form" autocomplete="off">
+          <input id="promo-search-input" type="text" placeholder="Contoh: 015 / 0812xxxx / kode voucher" maxlength="64" required>
+          <button class="btn btn-primary" id="promo-search-btn" type="submit">Cek</button>
+        </form>
+        <div class="search-result hidden" id="promo-search-result"></div>
+      </div>
+
+      <!-- Paket Promo -->
+      <div class="section-box">
+        <div class="section-head">
+          <h2 class="section-title">Pilihan Paket Wi-Fi</h2>
+          <div class="seg-tabs" role="tablist">
+            <button class="seg-tab active" data-paket-tab="hotspot" type="button">Hotspot</button>
+            <button class="seg-tab" data-paket-tab="bulanan" type="button">Bulanan</button>
+          </div>
+        </div>
+        <div class="paket-grid" id="promo-paket-grid"></div>
+      </div>
+
+      <div class="btn-row-2">
+        <a class="btn btn-primary" id="promo-portal-link" href="tagihan">
+          Buka Portal Tagihan
+        </a>
+        <a class="btn btn-wa" id="promo-wa-link" href="https://wa.me/6288216096137" target="_blank" rel="noopener noreferrer">
+          Chat WhatsApp Admin
+        </a>
+      </div>
+    </section>
+
+    <!-- FOOTER -->
+    <footer class="card-footer">
+      <span id="footer-info">KWHotspot · Layanan 24/7</span>
+      <div style="display:flex;gap:12px;align-items:center;">
+        <button class="link-btn hidden" id="btn-switch-promo" type="button">Portal &amp; Promo</button>
+        <button class="link-btn" id="btn-retry-check" type="button">Muat Ulang Status</button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- ==================== MODAL 1: RINCIAN TAGIHAN ==================== -->
+  <div class="modal-overlay" id="invoice-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-modal-title">
+    <section class="modal-box">
+      <button class="modal-close" data-close="invoice-modal" type="button" aria-label="Tutup">&times;</button>
+      <h2 id="invoice-modal-title">Rincian Tagihan</h2>
+      <p class="modal-desc">Periksa rincian tagihan Wi-Fi Anda lalu pilih metode pembayaran QRIS atau Top Up Voucher.</p>
+
+      <div class="invoice-box">
+        <div class="invoice-head">
+          <h3>INVOICE PELANGGAN</h3>
+          <span class="pill danger" id="invoice-badge">BELUM DIBAYAR</span>
+        </div>
+        <table class="invoice-table">
+          <tbody>
+            <tr><th scope="row">ID Pelanggan</th><td id="client-ip">-</td></tr>
+            <tr><th scope="row">Nama</th><td id="queue-name">-</td></tr>
+            <tr><th scope="row">No. WhatsApp</th><td id="nowa">-</td></tr>
+            <tr><th scope="row">Paket Bulanan</th><td id="paket">-</td></tr>
+            <tr><th scope="row">Tunggakan</th><td id="tunggak">-</td></tr>
+            <tr><th scope="row">Jatuh Tempo</th><td id="due-date">-</td></tr>
+            <tr class="total"><th scope="row">Total Bayar</th><td id="queue-comment">-</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="btn-stack">
+        <button class="btn btn-primary" id="invoice-qris-button" type="button">Bayar dengan QRIS</button>
+        <button class="btn btn-outline" id="invoice-topup-button" type="button">Top Up Voucher</button>
+      </div>
+    </section>
   </div>
-  <div class="bd">
-    <div class="sp"></div>
-    <h1>Mengalihkan ke Portal Tagihan...</h1>
-    <p>Jika halaman tidak berpindah otomatis, silakan tekan tombol di bawah untuk melihat status tagihan, pembayaran QRIS, atau beli voucher Wi-Fi.</p>
-    <a class="btn btn-p" href="http://172.17.0.252:8008/Tagihan/index.php">Buka Portal Tagihan &amp; Voucher</a>
-    <a class="btn btn-w" href="https://wa.me/6288216096137">Hubungi Admin via WhatsApp</a>
+
+  <!-- ==================== MODAL 2: TOP UP VOUCHER ==================== -->
+  <div class="modal-overlay" id="voucher-modal" role="dialog" aria-modal="true" aria-labelledby="voucher-modal-title">
+    <section class="modal-box">
+      <button class="modal-close" data-close="voucher-modal" type="button" aria-label="Tutup">&times;</button>
+      <h2 id="voucher-modal-title">Top Up Voucher</h2>
+      <p class="modal-desc">Masukkan kode voucher dari admin atau reseller untuk mengaktifkan kembali koneksi Anda.</p>
+
+      <form id="voucher-form">
+        <div class="field">
+          <label for="voucher">Kode Voucher</label>
+          <input id="voucher" name="voucher" type="text" placeholder="Masukkan kode voucher" autocomplete="off" required maxlength="64">
+        </div>
+        <button class="btn btn-primary" id="voucher-button" type="submit">Aktifkan Voucher</button>
+      </form>
+    </section>
   </div>
-</div>
+
+  <!-- ==================== MODAL 3: BELI PAKET PROMO ==================== -->
+  <div class="modal-overlay" id="buy-modal" role="dialog" aria-modal="true" aria-labelledby="buy-modal-title">
+    <section class="modal-box">
+      <button class="modal-close" data-close="buy-modal" type="button" aria-label="Tutup">&times;</button>
+      <h2 id="buy-modal-title">Beli Paket Wi-Fi</h2>
+      <p class="modal-desc" id="buy-paket-summary">Lengkapi data singkat untuk membuat QRIS otomatis.</p>
+
+      <form id="buy-form">
+        <input type="hidden" id="buy-paket-id" value="">
+        <div class="field">
+          <label for="buy-name">Nama</label>
+          <input id="buy-name" type="text" placeholder="Nama Anda" required maxlength="50">
+        </div>
+        <div class="field">
+          <label for="buy-wa">No. WhatsApp</label>
+          <input id="buy-wa" type="tel" placeholder="08xxxxxxxxxx" required maxlength="20">
+        </div>
+        <button class="btn btn-primary" id="buy-submit-btn" type="submit">Buat QRIS Pembayaran</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- ==================== MODAL 4: PEMBAYARAN QRIS ==================== -->
+  <div class="modal-overlay" id="qris-modal" role="dialog" aria-modal="true" aria-labelledby="qris-modal-title">
+    <section class="modal-box">
+      <button class="modal-close" data-close="qris-modal" type="button" aria-label="Tutup">&times;</button>
+      <h2 id="qris-modal-title">Pembayaran QRIS</h2>
+      <p class="modal-desc" id="qris-info">Menyiapkan QRIS pembayaran...</p>
+      <p class="qris-amount" id="qris-amount"></p>
+      <img id="qris-image" alt="QRIS pembayaran" class="hidden">
+      <p class="qris-status" id="qris-status" aria-live="polite"></p>
+    </section>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  // Konfigurasi & Deteksi Otomatis API (kompatibel WebProxy MikroTik, LAN HTTP, maupun HTTPS)
+  const ADMIN_WA = '6288216096137';
+  const PAGE_PARAMS = new URLSearchParams(window.location.search);
+  const OVERRIDE_API = (PAGE_PARAMS.get('api') || '').trim();
+  const rawIpParam = (PAGE_PARAMS.get('ip') || '').trim();
+  const OVERRIDE_IP = /^\d{1,3}(\.\d{1,3}){3}$/.test(rawIpParam) ? rawIpParam : '';
+
+  const DEFAULT_HTTP_APIS = [
+    'http://172.17.0.252:8008/shop/ppp.php',
+    'http://192.168.45.252:8080/shop/ppp.php',
+    'http://192.168.45.252:8008/shop/ppp.php'
+  ];
+
+  function isAppHost(hostname, port) {
+    if (!hostname) return false;
+    if (port === '8099') return false; // Port WebProxy MikroTik bukan host PHP
+    if (window.location.protocol === 'https:') return true;
+    return /^(127\.0\.0\.1|localhost|172\.17\.0\.252|192\.168\.45\.252)$/i.test(hostname)
+      || /\.(kwhotspot|kwmedia|doitwifi)\./i.test(hostname)
+      || (port === '8080' || port === '8008');
+  }
+
+  function buildApiCandidates() {
+    const list = [];
+    const pushUnique = (u) => {
+      if (u && !list.includes(u)) list.push(u);
+    };
+
+    if (OVERRIDE_API) pushUnique(OVERRIDE_API);
+
+    if (window.location.protocol === 'https:') {
+      pushUnique(new URL('shop/ppp.php', window.location.href).href);
+      return list;
+    }
+
+    if (window.location.protocol === 'http:' && isAppHost(window.location.hostname, window.location.port)) {
+      pushUnique(new URL('shop/ppp.php', window.location.href).href);
+    }
+
+    DEFAULT_HTTP_APIS.forEach(pushUnique);
+    return list;
+  }
+
+  const API_CANDIDATES = buildApiCandidates();
+  let ACTIVE_API_URL = API_CANDIDATES[0] || 'http://172.17.0.252:8008/shop/ppp.php';
+
+  function getPortalUrlFromApi(apiUrl) {
+    return String(apiUrl || '').replace(/\/shop\/ppp\.php.*$/i, '/Tagihan/index.php');
+  }
+
+  function buildApiUrl(baseUrl, queryObj = {}) {
+    const u = new URL(baseUrl, window.location.href);
+    if (OVERRIDE_IP && !u.searchParams.has('ip')) {
+      u.searchParams.set('ip', OVERRIDE_IP);
+    }
+    Object.entries(queryObj).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') {
+        u.searchParams.set(k, String(v));
+      }
+    });
+    return u.toString();
+  }
+
+  function setActiveApi(apiUrl) {
+    ACTIVE_API_URL = apiUrl;
+    $('promo-portal-link').href = getPortalUrlFromApi(apiUrl);
+  }
+
+  const FALLBACK_PAKET = {
+    hotspot: [
+      { id: 0, name: 'Voucher 1 Hari',  validity: 'Aktif 24 Jam',  amount: 2000,  type: 'hotspot' },
+      { id: 0, name: 'Voucher 1 Minggu', validity: 'Aktif 6 Hari',  amount: 7000,  type: 'hotspot' },
+      { id: 0, name: 'Voucher 2 Minggu', validity: 'Aktif 13 Hari', amount: 13000, type: 'hotspot' },
+      { id: 0, name: 'Voucher 1 Bulan', validity: 'Aktif 30 Hari', amount: 30000, type: 'hotspot' }
+    ],
+    bulanan: [
+      { id: 0, name: 'Home Basic',  validity: 'Bulanan Unlimited', amount: 100000, type: 'member' },
+      { id: 0, name: 'Home Family', validity: 'Bulanan Unlimited', amount: 150000, type: 'member' }
+    ]
+  };
+
+  let toastTimer = null;
+  let qrisTimer  = null;
+  let currentClientData = null;
+  let promoConfig = { paket: FALLBACK_PAKET, qris: true };
+  let activePaketTab = 'hotspot';
+
+  const $ = (id) => document.getElementById(id);
+
+  const shellEl      = $('main-shell');
+  const viewLoading  = $('view-loading');
+  const viewIsolir   = $('view-isolir');
+  const viewPromo    = $('view-promo');
+  const invoiceModal = $('invoice-modal');
+  const voucherModal = $('voucher-modal');
+  const buyModal     = $('buy-modal');
+  const qrisModal    = $('qris-modal');
+  const voucherInput = $('voucher');
+
+  setActiveApi(ACTIVE_API_URL);
+  $('promo-wa-link').href = `https://wa.me/${ADMIN_WA}?text=${encodeURIComponent('Halo Admin KWHotspot, saya ingin info layanan / pemasangan Wi-Fi.')}`;
+
+  /* ==================== HELPERS ==================== */
+  function formatRp(num) {
+    const n = Number(num);
+    return Number.isFinite(n) ? 'Rp ' + Math.round(n).toLocaleString('id-ID') : '-';
+  }
+
+  function formatDueDate(raw) {
+    const val = String(raw || '').trim();
+    if (val) {
+      const datePart = val.slice(0, 10);
+      const parsed = new Date(datePart + 'T00:00:00');
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric'
+        });
+      }
+      return val;
+    }
+    const today = new Date();
+    const fallback = new Date(today.getFullYear(), today.getMonth(), 5);
+    return fallback.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+  }
+
+  function escHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function showToast(message, type = 'error') {
+    const el = $('toast');
+    clearTimeout(toastTimer);
+    el.textContent = message;
+    el.className = `toast ${type} show`;
+    toastTimer = setTimeout(() => el.classList.remove('show'), 4000);
+  }
+
+  function openModal(modal) {
+    modal.classList.add('show');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeModal(modal) {
+    modal.classList.remove('show');
+    if (!document.querySelector('.modal-overlay.show')) {
+      document.body.style.overflow = '';
+    }
+    if (modal === qrisModal) {
+      clearInterval(qrisTimer);
+    }
+  }
+
+  function closeAllModals() {
+    [invoiceModal, voucherModal, buyModal, qrisModal].forEach(closeModal);
+  }
+
+  async function requestJson(url, options = {}) {
+    const { timeoutMs = 5000, ...fetchOptions } = options;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    let response;
+    try {
+      response = await fetch(url, {
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+        ...fetchOptions
+      });
+    } catch {
+      if (timer) clearTimeout(timer);
+      const err = new Error('Tidak dapat terhubung ke server.');
+      err.code = 'network_error';
+      throw err;
+    }
+    if (timer) clearTimeout(timer);
+
+    const text = await response.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      const err = new Error(`Respons server tidak valid (HTTP ${response.status}).`);
+      err.status = response.status;
+      throw err;
+    }
+
+    if (!response.ok || data.error || data.ok === false || data.success === false) {
+      const err = new Error(data.message || data.error || `Permintaan gagal (HTTP ${response.status}).`);
+      err.status = response.status;
+      err.code = data.error || '';
+      err.data = data;
+      throw err;
+    }
+
+    return data;
+  }
+
+  function normalizeStatus(data) {
+    const raw = String(data?.status ?? '').trim().toLowerCase();
+    const map = {
+      l: 'l', lunas: 'l', paid: 'l',
+      t: 't', tertunda: 't', tagihan: 't', pending: 't', unpaid: 't',
+      n: 'n', notip: 'n', notif: 'n', reminder: 'n',
+      i: 'i', isolir: 'i', isolated: 'i',
+      b: 'b', blok: 'b', blokir: 'b', blocked: 'b',
+      '!': '!', tenggang: '!'
+    };
+    if (map[raw]) return map[raw];
+
+    const list = String(data?.address_list ?? '').trim().toUpperCase();
+    if (list === 'POOL-BLOK') return 'b';
+    if (list === 'POOL-ISOLIR') return 'i';
+    if (list === 'POOL-NOTIP') return 'n';
+
+    const priceK = Number(data?.price);
+    const totalK = Number(data?.total);
+    if (data?.found === true && ((Number.isFinite(totalK) && totalK > 0) || (Number.isFinite(priceK) && priceK > 0))) {
+      return 't';
+    }
+    return raw;
+  }
+
+  /* ==================== VIEW SWITCHER ==================== */
+  function setHeaderPill(text, tone) {
+    const pill = $('header-pill');
+    pill.className = `pill ${tone}`;
+    $('header-pill-text').textContent = text;
+  }
+
+  function showLoadingView() {
+    shellEl.classList.remove('promo-wide');
+    viewLoading.classList.remove('hidden');
+    viewIsolir.classList.add('hidden');
+    viewPromo.classList.add('hidden');
+    setHeaderPill('Memeriksa...', 'primary');
+  }
+
+  function showIsolirView(data) {
+    shellEl.classList.remove('promo-wide');
+    viewLoading.classList.add('hidden');
+    viewPromo.classList.add('hidden');
+    viewIsolir.classList.remove('hidden');
+    $('btn-switch-promo').classList.remove('hidden');
+
+    const status = normalizeStatus(data);
+    const priceK = Number(data.price);
+    const totalK = Number(data.total);
+    const totalRp = Number.isFinite(totalK) && totalK > 0 ? totalK * 1000 : (Number.isFinite(priceK) && priceK > 0 ? priceK * 1000 : 0);
+    const dendaRp = (Number.isFinite(totalK) && Number.isFinite(priceK)) ? Math.max(0, (totalK - priceK) * 1000) : 0;
+    const clientId = data.ip || data.ip_suffix || '-';
+    const clientIp = data.client_ip || '';
+    const idDisplay = clientIp ? `${clientIp} (ID ${clientId})` : `ID ${clientId}`;
+    const dueText = data.due_date ? formatDueDate(data.due_date) : '-';
+    const hasQueueId = Boolean(String(data.queue_id || '').trim());
+
+    // Isi rincian modal & ringkasan
+    $('client-ip').textContent     = idDisplay;
+    $('queue-name').textContent    = data.queue_name || '-';
+    $('nowa').textContent          = data.wa || '-';
+    $('paket').textContent         = Number.isFinite(priceK) && priceK > 0 ? formatRp(priceK * 1000) : '-';
+    $('tunggak').textContent       = formatRp(dendaRp);
+    $('due-date').textContent      = dueText;
+    $('queue-comment').textContent = totalRp > 0 ? formatRp(totalRp) : '-';
+
+    $('summary-total').textContent  = totalRp > 0 ? formatRp(totalRp) : '-';
+    $('summary-name').textContent   = data.queue_name || '-';
+    $('summary-id-due').textContent = `${idDisplay} · ${dueText}`;
+    $('footer-info').textContent    = clientIp ? `IP: ${clientIp} · ID: ${clientId}` : `ID Perangkat: ${clientId}`;
+
+    const iconEl   = $('main-status-icon');
+    const titleEl  = $('status-title');
+    const descEl   = $('status-desc');
+    const sumBadge = $('summary-badge');
+    const invBadge = $('invoice-badge');
+    const qrisBtn  = $('btn-pay-qris-direct');
+
+    if (status === 'l') {
+      iconEl.className = 'status-badge-ico success';
+      iconEl.textContent = '✅';
+      titleEl.textContent = 'Tagihan Lunas';
+      descEl.textContent = 'Terima kasih, pembayaran Anda sudah diterima dan koneksi internet aktif normal.';
+      setHeaderPill('Aktif · Lunas (L)', 'success');
+      sumBadge.className = invBadge.className = 'pill success';
+      sumBadge.textContent = invBadge.textContent = 'LUNAS';
+      qrisBtn.classList.add('hidden');
+      $('invoice-qris-button').classList.add('hidden');
+    } else {
+      qrisBtn.classList.toggle('hidden', !hasQueueId);
+      $('invoice-qris-button').classList.toggle('hidden', !hasQueueId);
+
+      if (status === 't') {
+        iconEl.className = 'status-badge-ico primary';
+        iconEl.textContent = '🗓️';
+        titleEl.textContent = 'Tagihan Bulan Ini (Tertunda)';
+        descEl.textContent = 'Tagihan bulanan sudah terbit dan belum dilunasi. Koneksi masih aktif; lakukan pembayaran QRIS sebelum jatuh tempo.';
+        setHeaderPill('Tertunda · Aktif (T)', 'primary');
+        sumBadge.className = invBadge.className = 'pill warning';
+        sumBadge.textContent = invBadge.textContent = 'TERTUNDA';
+      } else if (status === 'n') {
+        iconEl.className = 'status-badge-ico warning';
+        iconEl.textContent = '🧾';
+        titleEl.textContent = 'Pengingat Tagihan (Notip)';
+        descEl.textContent = 'Tagihan bulanan Anda sudah jatuh tempo. Segera bayar via QRIS otomatis atau Top Up Voucher agar tidak masuk isolir.';
+        setHeaderPill('Notip · Jatuh Tempo (N)', 'warning');
+        sumBadge.className = invBadge.className = 'pill warning';
+        sumBadge.textContent = invBadge.textContent = 'NOTIP';
+      } else if (status === 'i') {
+        iconEl.className = 'status-badge-ico warning';
+        iconEl.textContent = '⚠️';
+        titleEl.textContent = 'Koneksi Dibatasi (Isolir)';
+        descEl.textContent = 'Akses internet sementara dibatasi karena tagihan belum diselesaikan. Bayar QRIS agar langsung aktif otomatis.';
+        setHeaderPill('Isolir Sementara (I)', 'warning');
+        sumBadge.className = invBadge.className = 'pill danger';
+        sumBadge.textContent = invBadge.textContent = 'ISOLIR';
+      } else if (status === 'b') {
+        iconEl.className = 'status-badge-ico';
+        iconEl.textContent = '🔒';
+        titleEl.textContent = 'Akses Internet Diblokir';
+        descEl.textContent = 'Layanan sementara diblokir karena tunggakan melewati batas waktu. Selesaikan pembayaran QRIS atau Top Up Voucher untuk aktif kembali.';
+        setHeaderPill('Diblokir (B)', 'danger');
+        sumBadge.className = invBadge.className = 'pill danger';
+        sumBadge.textContent = invBadge.textContent = 'DIBLOKIR';
+      } else if (status === '!') {
+        iconEl.className = 'status-badge-ico warning';
+        iconEl.textContent = '⏳';
+        titleEl.textContent = 'Masa Tenggang Pembayaran';
+        descEl.textContent = 'Tagihan melewati tanggal jatuh tempo dan dalam masa tenggang sebelum isolir. Bayar via QRIS otomatis untuk mencegah pembatasan.';
+        setHeaderPill('Masa Tenggang (!)', 'warning');
+        sumBadge.className = invBadge.className = 'pill warning';
+        sumBadge.textContent = invBadge.textContent = 'TENGGANG';
+      } else {
+        iconEl.className = 'status-badge-ico warning';
+        iconEl.textContent = '📌';
+        titleEl.textContent = 'Tagihan Belum Dibayar';
+        descEl.textContent = 'Silakan cek rincian tagihan Anda dan lakukan pembayaran QRIS otomatis atau Top Up Voucher.';
+        setHeaderPill('Menunggu Bayar', 'warning');
+        sumBadge.className = invBadge.className = 'pill danger';
+        sumBadge.textContent = invBadge.textContent = 'BELUM DIBAYAR';
+      }
+    }
+  }
+
+  function showPromoView(showOfflineBanner = false, detectedIp = '') {
+    shellEl.classList.add('promo-wide');
+    viewLoading.classList.add('hidden');
+    viewIsolir.classList.add('hidden');
+    viewPromo.classList.remove('hidden');
+    $('btn-switch-promo').classList.add('hidden');
+    $('promo-offline-note').classList.toggle('hidden', !showOfflineBanner);
+    setHeaderPill('Portal Layanan', 'success');
+    $('footer-info').textContent = detectedIp
+      ? `IP Terdeteksi: ${detectedIp} · Portal Promo & Tagihan`
+      : 'KWHotspot · Portal Promo & Tagihan';
+
+    renderPaketGrid();
+    loadPromoConfig();
+  }
+
+  /* ==================== LOAD STATUS & PROMO CONFIG ==================== */
+  async function loadInfo() {
+    const forcedMode = PAGE_PARAMS.get('mode');
+    if (forcedMode === 'promo') {
+      currentClientData = null;
+      showPromoView(false);
+      return;
+    }
+
+    showLoadingView();
+
+    let lastError = null;
+    for (const candidate of API_CANDIDATES) {
+      try {
+        const data = await requestJson(buildApiUrl(candidate));
+        setActiveApi(candidate);
+        const status = normalizeStatus(data);
+
+        if (data && data.found === true && (status !== '' || data.address_list)) {
+          currentClientData = data;
+          showIsolirView(data);
+          return;
+        }
+
+        currentClientData = null;
+        showPromoView(false, data?.client_ip || '');
+        return;
+      } catch (error) {
+        lastError = error;
+        // Endpoint merespons JSON 404 queue_not_found -> endpoint valid, IP memang di luar PPPoE
+        if (error.code === 'queue_not_found' || error.status === 404) {
+          setActiveApi(candidate);
+          currentClientData = null;
+          showPromoView(false, error.data?.client_ip || '');
+          return;
+        }
+        // Coba kandidat berikutnya jika jaringan/CORS/invalid response
+      }
+    }
+
+    currentClientData = null;
+    showPromoView(true, lastError?.data?.client_ip || OVERRIDE_IP || '');
+  }
+
+  async function loadPromoConfig() {
+    try {
+      const cfg = await requestJson(buildApiUrl(ACTIVE_API_URL, { action: 'config' }));
+      if (cfg && cfg.paket) {
+        promoConfig = {
+          qris: cfg.qris !== false,
+          paket: {
+            hotspot: Array.isArray(cfg.paket.hotspot) && cfg.paket.hotspot.length ? cfg.paket.hotspot : FALLBACK_PAKET.hotspot,
+            bulanan: Array.isArray(cfg.paket.bulanan) && cfg.paket.bulanan.length ? cfg.paket.bulanan : FALLBACK_PAKET.bulanan
+          }
+        };
+        renderPaketGrid();
+      }
+    } catch {
+      // Gunakan paket fallback dengan rapi
+    }
+  }
+
+  function renderPaketGrid() {
+    const grid = $('promo-paket-grid');
+    const items = (promoConfig.paket && promoConfig.paket[activePaketTab]) || [];
+
+    if (!items.length) {
+      grid.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:#64748b;text-align:center;padding:12px;">Daftar paket belum tersedia.</div>';
+      return;
+    }
+
+    grid.innerHTML = items.map((p, idx) => `
+      <button type="button" class="paket-item" data-paket-idx="${idx}">
+        <span class="paket-name">${escHtml(p.name)}</span>
+        <span class="paket-val">${escHtml(p.validity || (activePaketTab === 'hotspot' ? 'Voucher Hotspot' : 'Paket Bulanan'))}</span>
+        <span class="paket-price">${formatRp(p.amount)}</span>
+        <span class="paket-cta">${p.id > 0 ? 'Beli via QRIS →' : 'Info via WhatsApp →'}</span>
+      </button>
+    `).join('');
+
+    grid.querySelectorAll('.paket-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = items[Number(btn.dataset.paketIdx)];
+        if (!item) return;
+        if (item.id > 0) {
+          $('buy-paket-id').value = String(item.id);
+          $('buy-modal-title').textContent = `Beli ${item.name}`;
+          $('buy-paket-summary').textContent = `${item.name} (${formatRp(item.amount)}) · Isi nama & No. WA untuk menerima kode via WhatsApp/layar.`;
+          openModal(buyModal);
+          setTimeout(() => $('buy-name').focus(), 80);
+        } else {
+          const msg = `Halo Admin KWHotspot, saya tertarik paket ${item.name} (${formatRp(item.amount)}).`;
+          window.open(`https://wa.me/${ADMIN_WA}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+        }
+      });
+    });
+  }
+
+  /* ==================== QRIS PAYMENT (TAGIHAN & BELI PAKET) ==================== */
+  function openQrisModalWithOrder(result, fallbackRp = 0) {
+    const info     = $('qris-info');
+    const image    = $('qris-image');
+    const statusEl = $('qris-status');
+    const amountEl = $('qris-amount');
+
+    const totalNum = Number(result.total ?? fallbackRp);
+    amountEl.textContent = Number.isFinite(totalNum) && totalNum > 0 ? formatRp(totalNum) : '';
+
+    if (result.qr_image) {
+      image.src = result.qr_image;
+    } else if (result.qr_string) {
+      image.src = 'https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=' + encodeURIComponent(result.qr_string);
+    } else {
+      throw new Error('Format QRIS dari server tidak valid.');
+    }
+
+    image.classList.remove('hidden');
+    info.textContent = 'Pindai QRIS di bawah ini menggunakan m-Banking atau e-Wallet (DANA, OVO, GoPay, ShopeePay).';
+    statusEl.textContent = 'Menunggu pembayaran masuk...';
+
+    if (result.order_id) {
+      pollOrderStatus(result.order_id);
+    }
+  }
+
+  async function startInvoiceQris(queueId, clientId, fallbackRp = 0) {
+    if (!queueId || !clientId) {
+      showToast('Data tagihan belum lengkap.', 'error');
+      return;
+    }
+
+    clearInterval(qrisTimer);
+    closeModal(invoiceModal);
+    openModal(qrisModal);
+
+    $('qris-info').textContent = 'Menyiapkan QRIS pembayaran...';
+    $('qris-amount').textContent = '';
+    $('qris-status').textContent = '';
+    $('qris-image').classList.add('hidden');
+    $('qris-image').removeAttribute('src');
+
+    try {
+      const result = await requestJson(buildApiUrl(ACTIVE_API_URL, { action: 'pay' }), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ queue_id: queueId, id: clientId })
+      });
+      openQrisModalWithOrder(result, fallbackRp);
+    } catch (error) {
+      $('qris-info').textContent = error.message || 'Gagal membuat QRIS pembayaran.';
+    }
+  }
+
+  function pollOrderStatus(orderId) {
+    clearInterval(qrisTimer);
+    const statusEl = $('qris-status');
+
+    qrisTimer = setInterval(async () => {
+      try {
+        const result = await requestJson(buildApiUrl(ACTIVE_API_URL, { action: 'status', order_id: orderId }));
+        if (result.paid === true || result.status === 'paid') {
+          clearInterval(qrisTimer);
+          statusEl.textContent = result.voucher
+            ? `✅ Pembayaran berhasil! Kode Voucher: ${result.voucher}`
+            : '✅ Pembayaran berhasil! Koneksi Anda segera aktif kembali.';
+          showToast('Pembayaran QRIS berhasil!', 'success');
+
+          if (currentClientData) {
+            setTimeout(() => window.location.reload(), 2800);
+          }
+        } else if (result.status === 'expired' || result.status === 'failed') {
+          clearInterval(qrisTimer);
+          statusEl.textContent = result.message || 'QRIS kedaluwarsa atau gagal. Silakan coba lagi.';
+        }
+      } catch {
+        // lanjutkan polling berikutnya
+      }
+    }, 4000);
+  }
+
+  /* ==================== EVENTS ==================== */
+  $('check-button').addEventListener('click', () => openModal(invoiceModal));
+
+  $('btn-pay-qris-direct').addEventListener('click', () => {
+    if (!currentClientData) return;
+    const totalRp = Number(currentClientData.total) * 1000;
+    startInvoiceQris(currentClientData.queue_id, currentClientData.ip || currentClientData.ip_suffix, totalRp);
+  });
+
+  $('invoice-qris-button').addEventListener('click', () => {
+    if (!currentClientData) return;
+    const totalRp = Number(currentClientData.total) * 1000;
+    startInvoiceQris(currentClientData.queue_id, currentClientData.ip || currentClientData.ip_suffix, totalRp);
+  });
+
+  $('topup-button').addEventListener('click', () => {
+    openModal(voucherModal);
+    setTimeout(() => voucherInput.focus(), 80);
+  });
+
+  $('invoice-topup-button').addEventListener('click', () => {
+    closeModal(invoiceModal);
+    openModal(voucherModal);
+    setTimeout(() => voucherInput.focus(), 80);
+  });
+
+  $('btn-switch-promo').addEventListener('click', () => showPromoView(false));
+  $('btn-retry-check').addEventListener('click', loadInfo);
+
+  document.querySelectorAll('.seg-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.seg-tab').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      activePaketTab = tab.dataset.paketTab || 'hotspot';
+      renderPaketGrid();
+    });
+  });
+
+  document.querySelectorAll('.modal-close').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = $(btn.dataset.close);
+      if (target) closeModal(target);
+    });
+  });
+
+  [invoiceModal, voucherModal, buyModal, qrisModal].forEach((modal) => {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal(modal);
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllModals();
+  });
+
+  // Form Cari Tagihan / Voucher (Mode Promo)
+  $('promo-search-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = $('promo-search-input').value.trim();
+    const btn = $('promo-search-btn');
+    const box = $('promo-search-result');
+    if (!q) return;
+
+    btn.disabled = true;
+    box.classList.remove('hidden');
+    box.innerHTML = '<div style="color:#64748b;">Mencari data...</div>';
+
+    try {
+      const res = await requestJson(buildApiUrl(ACTIVE_API_URL, { action: 'search', q }));
+      if (res.kind === 'member') {
+        const isPaid = Boolean(res.paid);
+        box.innerHTML = `
+          <div class="search-result-head">
+            <span class="search-result-name">${escHtml(res.name || '-')} (ID ${escHtml(res.id || '-')})</span>
+            <span class="pill ${isPaid ? 'success' : 'danger'}">${escHtml(res.status_label || (isPaid ? 'LUNAS' : 'BELUM BAYAR'))}</span>
+          </div>
+          <div class="meta-grid" style="margin-bottom:${isPaid ? '0' : '12px'};">
+            <div class="meta-item"><span>Tagihan</span><strong>${escHtml(res.tagihan || formatRp(res.tagihan_rp))}</strong></div>
+            <div class="meta-item"><span>Jatuh Tempo</span><strong>${escHtml(res.jatuh_tempo || formatDueDate(res.due_date))}</strong></div>
+          </div>
+          ${!isPaid && res.queue_id ? '<button type="button" class="btn btn-primary" id="btn-search-pay">Bayar Tagihan via QRIS</button>' : ''}
+        `;
+        const payBtn = $('btn-search-pay');
+        if (payBtn) {
+          payBtn.addEventListener('click', () => startInvoiceQris(res.queue_id, res.id, Number(res.tagihan_rp || 0)));
+        }
+      } else {
+        box.innerHTML = `
+          <div class="search-result-head">
+            <span class="search-result-name">Voucher: ${escHtml(res.name || q)}</span>
+            <span class="pill primary">${escHtml(res.status_label || 'Ditemukan')}</span>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item"><span>Paket</span><strong>${escHtml(res.paket || '-')}</strong></div>
+            <div class="meta-item"><span>Aktif Sampai</span><strong>${escHtml(res.aktif_at || '-')}</strong></div>
+          </div>
+        `;
+      }
+    } catch (error) {
+      box.innerHTML = `<div style="color:#dc2626;font-weight:600;">${escHtml(error.message || 'Data tidak ditemukan.')}</div>`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Form Beli Paket Promo -> QRIS
+  $('buy-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('buy-submit-btn');
+    const paket = Number($('buy-paket-id').value);
+    const nama  = $('buy-name').value.trim();
+    const wa    = $('buy-wa').value.trim();
+
+    if (!nama || wa.length < 8 || !paket) {
+      showToast('Lengkapi Nama dan No. WhatsApp dengan benar.', 'error');
+      return;
+    }
+
+    btn.disabled = true;
+    try {
+      const result = await requestJson(buildApiUrl(ACTIVE_API_URL, { action: 'buy' }), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ nama, wa, paket })
+      });
+      closeModal(buyModal);
+      openModal(qrisModal);
+      openQrisModalWithOrder(result, 0);
+    } catch (error) {
+      showToast(error.message || 'Gagal membuat QRIS pembelian.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Form Top Up Voucher (Mode Isolir)
+  $('voucher-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('voucher-button');
+    const voucher = voucherInput.value.trim();
+    if (!voucher) {
+      showToast('Masukkan kode voucher.', 'error');
+      voucherInput.focus();
+      return;
+    }
+
+    btn.disabled = true;
+    try {
+      await requestJson(buildApiUrl(ACTIVE_API_URL), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ voucher })
+      });
+      showToast('Voucher berhasil diaktifkan!', 'success');
+      voucherInput.value = '';
+      closeModal(voucherModal);
+      setTimeout(() => { window.location.href = 'https://www.youtube.com/'; }, 1500);
+    } catch (error) {
+      let msg = error.message || 'Voucher tidak valid atau terjadi kesalahan.';
+      if (msg === 'voucher_used') msg = 'Voucher sudah pernah dipakai.';
+      else if (msg === 'voucher_not_found') msg = 'Kode voucher tidak ditemukan.';
+      else if (msg === 'queue_not_found') msg = 'Perangkat tidak terdaftar di layanan bulanan.';
+      showToast(msg, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  loadInfo();
+})();
+</script>
 </body>
 </html>
