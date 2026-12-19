@@ -516,13 +516,23 @@ if (isset($_POST['ajax']) && $_POST['ajax'] === 'test_acs_server') {
             exit;
         }
         $cntInfo = 0;
+        $qCookies = is_array($login['cookies'] ?? null) ? $login['cookies'] : [];
         try {
             $qRes = oltHttpPostJson($login['base'] . '/getModules', [
                 'onuLightInfo' => ['slotNumber' => -1, 'ponPort' => -1, 'sn' => '', 'ontName' => '', 'pageNum' => 1, 'pageCount' => 1, 'sortProp' => '', 'sortType' => ''],
-            ], $login['token'], 6);
+            ], $login['token'], 6, $qCookies);
+            if (!$qRes['ok']) {
+                echo json_encode(['ok' => false, 'message' => ($qRes['error'] ?: 'Gagal membaca Optical Module OLT') . " ({$ms} ms)"], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $qEc = (int) ($qRes['data']['errorCode'] ?? 0);
+            if ($qEc !== 0 && !isset($qRes['data']['onuLightInfo'])) {
+                echo json_encode(['ok' => false, 'message' => oltErrorText($qEc) . " ({$ms} ms)"], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
             $cntInfo = (int) ($qRes['data']['onuLightInfo']['total'] ?? 0);
         } finally {
-            oltLogoutToken($login['base'], $login['token']);
+            oltLogoutToken($login['base'], $login['token'], $qCookies);
         }
         echo json_encode([
             'ok'      => true,
@@ -648,6 +658,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (!$login['ok']) {
                         $errorMessage = $login['error'];
                     } else {
+                        $refCookies = is_array($login['cookies'] ?? null) ? $login['cookies'] : [];
                         try {
                             $refRes = oltHttpPostJson($login['base'] . '/getModules', [
                                 'refreshLightInfo' => [
@@ -656,17 +667,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     'authorizationNumber' => (int) $m[3],
                                     'sn'                  => trim($sn),
                                 ],
-                            ], $login['token'], 10);
+                            ], $login['token'], 10, $refCookies);
                             $info = $refRes['data']['refreshLightInfo'] ?? null;
                             if (is_array($info)) {
                                 $rxTxt = (string) ($info['receivePower'] ?? '-');
                                 $txTxt = (string) ($info['sendPower'] ?? '-');
                                 $successMessage = "Refresh Optical {$sn} (ONT {$ontPath}) berhasil: RX {$rxTxt} dBm · TX {$txTxt} dBm.";
                             } else {
-                                $errorMessage = 'Gagal refresh data optical dari OLT.';
+                                $errorMessage = $refRes['error'] ?: 'Gagal refresh data optical dari OLT.';
                             }
                         } finally {
-                            oltLogoutToken($login['base'], $login['token']);
+                            oltLogoutToken($login['base'], $login['token'], $refCookies);
                         }
                     }
                 } else {
@@ -1265,6 +1276,215 @@ include __DIR__ . '/../../../partials/layout.php';
 </div><!-- /#main-content -->
 
 <script>window.MK_ACS_CFG = { initialFilter: <?= json_encode($initialFilter) ?>, csrfToken: <?= json_encode($csrfToken) ?>, acsUrl: <?= json_encode(URL_ACS) ?> };</script>
-<script src="<?= htmlspecialchars(backend_asset('js/mikrotik-acs.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
+<script>
+(function () {
+    'use strict';
+
+    let activeFilter = (window.MK_ACS_CFG && window.MK_ACS_CFG.initialFilter) || 'all';
+    const searchEl   = document.getElementById('q');
+    const rows       = Array.from(document.querySelectorAll('.acs-row'));
+    const emptyRow   = document.getElementById('emptyRow');
+    const infoEl     = document.getElementById('visibleInfo');
+
+    function showModalSafe(id) {
+        if (typeof $ !== 'undefined' && $.fn && $.fn.modal) {
+            $('#' + id).modal('show');
+            return;
+        }
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.display = 'block';
+        el.classList.add('show');
+        el.setAttribute('aria-hidden', 'false');
+        el.querySelectorAll('[data-dismiss="modal"]').forEach(btn => {
+            btn.onclick = function () {
+                el.style.display = 'none';
+                el.classList.remove('show');
+                el.setAttribute('aria-hidden', 'true');
+            };
+        });
+    }
+
+    function applyTheme(mode) {
+        const dark = mode === 'dark';
+        document.body.classList.toggle('light', !dark);
+        const btn = document.getElementById('btn-theme');
+        if (btn) btn.textContent = dark ? '☀️ Terang' : '🌙 Gelap';
+    }
+    window.toggleMkTheme = function () {
+        const next = document.body.classList.contains('light') ? 'dark' : 'light';
+        localStorage.setItem('theme', next);
+        applyTheme(next);
+    };
+
+    window.openWifiModal = function (id, serial, ssid) {
+        document.getElementById('wfDeviceId').value = id;
+        document.getElementById('wfDeviceLabel').textContent = serial || id;
+        document.getElementById('wfSsid').value = ssid || '';
+        document.getElementById('wfPass').value = '';
+        showModalSafe('wifiModal');
+    };
+
+    window.resetAcsServerForm = function () {
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        set('acsSrvId', '0');
+        set('acsSrvType', 'genieacs');
+        set('acsSrvName', '');
+        set('acsSrvUrl', '');
+        set('acsSrvUser', '');
+        set('acsSrvPass', '');
+        set('acsSrvToken', '');
+        set('acsSrvNotes', '');
+        const act = document.getElementById('acsSrvActive');
+        if (act) act.checked = true;
+        const hd = document.getElementById('acsFormHeading');
+        if (hd) hd.textContent = '➕ Tambah Server ACS Baru';
+        const tr = document.getElementById('acsTestResult');
+        if (tr) tr.textContent = '';
+    };
+
+    window.openAcsServersModal = function (resetForm) {
+        if (resetForm) window.resetAcsServerForm();
+        showModalSafe('acsServersModal');
+    };
+
+    window.editAcsServer = function (id, name, url, user, notes, isActive, serverType) {
+        const set = (elId, v) => { const el = document.getElementById(elId); if (el) el.value = v; };
+        set('acsSrvId', String(id));
+        set('acsSrvType', serverType || 'genieacs');
+        set('acsSrvName', name || '');
+        set('acsSrvUrl', url || '');
+        set('acsSrvUser', user || '');
+        set('acsSrvPass', '');
+        set('acsSrvToken', '');
+        set('acsSrvNotes', notes || '');
+        const act = document.getElementById('acsSrvActive');
+        if (act) act.checked = !!isActive;
+        const hd = document.getElementById('acsFormHeading');
+        if (hd) hd.textContent = '✏️ Edit Server ACS #' + id;
+        const tr = document.getElementById('acsTestResult');
+        if (tr) tr.textContent = '';
+        document.getElementById('acsSrvName')?.focus();
+    };
+
+    async function runAcsTest(payload, btn) {
+        const cfg = window.MK_ACS_CFG || {};
+        const tr  = document.getElementById('acsTestResult');
+        const oldTxt = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
+        if (tr)  { tr.style.color = '#64748b'; tr.textContent = 'Menguji koneksi server...'; }
+        try {
+            const fd = new FormData();
+            fd.append('ajax', 'test_acs_server');
+            fd.append('csrf_token', cfg.csrfToken || '');
+            Object.entries(payload).forEach(([k, v]) => fd.append(k, String(v ?? '')));
+            const res = await fetch(cfg.acsUrl || window.location.pathname, {
+                method: 'POST',
+                body: fd,
+                cache: 'no-store',
+                credentials: 'same-origin'
+            });
+            const data = await res.json();
+            if (tr) {
+                tr.style.color = data.ok ? '#16a34a' : '#dc2626';
+                tr.textContent = (data.ok ? '✅ ' : '❌ ') + (data.message || '');
+            }
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: data.ok ? 'success' : 'error',
+                    title: data.message || (data.ok ? 'Terhubung' : 'Gagal terhubung'),
+                    showConfirmButton: false,
+                    timer: 3200
+                });
+            }
+        } catch (err) {
+            if (tr) { tr.style.color = '#dc2626'; tr.textContent = '❌ Gagal menghubungi endpoint tes.'; }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+        }
+    }
+
+    window.testAcsServer = function (id, btn) {
+        runAcsTest({ server_id: id }, btn);
+    };
+
+    window.testAcsForm = function (btn) {
+        runAcsTest({
+            server_id:   document.getElementById('acsSrvId')?.value || '0',
+            server_type: document.getElementById('acsSrvType')?.value || 'genieacs',
+            url:         document.getElementById('acsSrvUrl')?.value || '',
+            username:    document.getElementById('acsSrvUser')?.value || '',
+            password:    document.getElementById('acsSrvPass')?.value || '',
+            api_token:   document.getElementById('acsSrvToken')?.value || ''
+        }, btn);
+    };
+
+    window.setAcsFilter = function (st) {
+        activeFilter = st;
+        document.querySelectorAll('[data-st]').forEach(b =>
+            b.classList.toggle('active', b.dataset.st === st)
+        );
+        applyFilters();
+    };
+
+    function applyFilters() {
+        const q = (searchEl?.value || '').trim().toLowerCase();
+        let visible = 0;
+
+        rows.forEach(row => {
+            let okS = true;
+            if (activeFilter === 'online')  okS = row.dataset.online === 'yes';
+            if (activeFilter === 'offline') okS = row.dataset.online === 'no';
+            if (activeFilter === 'lowrx')   okS = row.dataset.lowrx === 'yes';
+            const okQ = !q || (row.dataset.search || '').includes(q);
+            const show = okS && okQ;
+            row.hidden = !show;
+            if (show) visible++;
+        });
+
+        if (emptyRow) emptyRow.style.display = visible === 0 ? '' : 'none';
+        if (infoEl) infoEl.textContent = `Menampilkan ${visible} dari ${rows.length} perangkat`;
+    }
+
+    document.querySelectorAll('[data-st]').forEach(b =>
+        b.addEventListener('click', () => window.setAcsFilter(b.dataset.st))
+    );
+    searchEl?.addEventListener('input', applyFilters);
+
+    document.querySelectorAll('.act-form').forEach(form => {
+        form.addEventListener('submit', e => {
+            if (form.dataset.ok === '1') return;
+            e.preventDefault();
+            const title = form.dataset.title || 'Konfirmasi';
+            const text  = form.dataset.text || 'Lanjutkan aksi ini?';
+            const btn   = form.dataset.confirm || 'Ya';
+            const color = form.dataset.color || '#2563eb';
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    title,
+                    text,
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonColor: color,
+                    confirmButtonText: btn,
+                    cancelButtonText: 'Batal'
+                }).then(r => {
+                    if (r.isConfirmed) {
+                        form.dataset.ok = '1';
+                        form.submit();
+                    }
+                });
+            } else if (confirm(text)) {
+                form.dataset.ok = '1';
+                form.submit();
+            }
+        });
+    });
+
+    applyFilters();
+})();
+</script>
 </body>
 </html>
