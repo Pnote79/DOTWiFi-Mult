@@ -378,8 +378,8 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
         for ($page = 1; $page <= 10; $page++) {
             $res = oltHttpPostJson($base . '/getModules', [
                 'onuLightInfo' => [
-                    'slotNumber' => -1,
-                    'ponPort'    => -1,
+                    'slotNumber' => 1,
+                    'ponPort'    => 0,
                     'sn'         => '',
                     'ontName'    => '',
                     'pageNum'    => $page,
@@ -549,7 +549,7 @@ if (isset($_POST['ajax']) && $_POST['ajax'] === 'test_acs_server') {
         $qCookies = is_array($login['cookies'] ?? null) ? $login['cookies'] : [];
         try {
             $qRes = oltHttpPostJson($login['base'] . '/getModules', [
-                'onuLightInfo' => ['slotNumber' => -1, 'ponPort' => -1, 'sn' => '', 'ontName' => '', 'pageNum' => 1, 'pageCount' => 1, 'sortProp' => '', 'sortType' => ''],
+                'onuLightInfo' => ['slotNumber' => 1, 'ponPort' => 0, 'sn' => '', 'ontName' => '', 'pageNum' => 1, 'pageCount' => 1, 'sortProp' => '', 'sortType' => ''],
             ], $login['token'], 6, $qCookies);
             if (!$qRes['ok']) {
                 echo json_encode(['ok' => false, 'message' => ($qRes['error'] ?: 'Gagal membaca Optical Module OLT') . " ({$ms} ms)"], JSON_UNESCAPED_UNICODE);
