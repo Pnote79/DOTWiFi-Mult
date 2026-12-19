@@ -397,7 +397,16 @@ if (!function_exists('notify_send_email')) {
 }
 
 if (!function_exists('tg_send_message')) {
-    function tg_send_message(string $token, string $chatId, string $text, array $extra = [], string $apiBase = 'https://api.telegram.org'): array
+    function tg_send_message(
+        string $token,
+        string $chatId,
+        string $text,
+        array $extra = [],
+        string $apiBase = 'https://api.telegram.org',
+        int $ttlSeconds = 86400,
+        string $category = 'notif',
+        int $routerId = 0
+    ): array
     {
         $token = trim($token);
         $token = preg_replace('/^bot/i', '', $token) ?? $token;
@@ -485,6 +494,15 @@ if (!function_exists('tg_send_message')) {
         }
 
         if ($sentAny) {
+            if ($sentMessages !== [] && $ttlSeconds > 0) {
+                $cleanupFile = __DIR__ . '/../../../../db/tg_cleanup.php';
+                if (!function_exists('tgTrackMessages') && is_file($cleanupFile)) {
+                    require_once $cleanupFile;
+                }
+                if (function_exists('tgTrackMessages')) {
+                    tgTrackMessages($sentMessages, $category, $ttlSeconds, $routerId);
+                }
+            }
             return ['ok' => true, 'msg' => 'Pesan Telegram berhasil terkirim!', 'messages' => $sentMessages];
         }
 
@@ -659,7 +677,7 @@ if (!function_exists('tg_sync_deposit_status_messages')) {
 
         // Fallback: jika tiket lama belum menyimpan message_id atau gagal edit, kirim pesan status baru ke admin
         if (!$editedAny && $tgCfg['chat_id'] !== '') {
-            $fb = tg_send_message($tgCfg['token'], $tgCfg['chat_id'], $adminText, [], $tgCfg['api_url']);
+            $fb = tg_send_message($tgCfg['token'], $tgCfg['chat_id'], $adminText, [], $tgCfg['api_url'], 86400, 'deposit_status', $rid);
             $result['admin_notified'] = !empty($fb['ok']);
         }
 
@@ -683,7 +701,7 @@ if (!function_exists('tg_sync_deposit_status_messages')) {
                     . 'Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
                     . 'Silakan hubungi admin jika ada kesalahan.';
             }
-            $sr = tg_send_message($tgCfg['token'], $sellerCid, $sellerText, [], $tgCfg['api_url']);
+            $sr = tg_send_message($tgCfg['token'], $sellerCid, $sellerText, [], $tgCfg['api_url'], 86400, 'deposit_status', $rid);
             $result['seller_notified'] = !empty($sr['ok']);
         }
 

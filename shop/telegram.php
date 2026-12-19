@@ -215,9 +215,10 @@ function shopTgPost(string $method, array $body): ?array
  * Kirim pesan Telegram ke seluruh Chat ID tujuan (IPv4-first, tahan SSL bundle Docker, non-fatal).
  * Mengembalikan daftar pesan terkirim: [['chat_id' => '...', 'message_id' => 123], ...]
  *
+ * @param int    $ttlSeconds 0 = tidak dihapus otomatis (dikecualikan), >0 = auto-delete setelah N detik
  * @return array<int, array{chat_id: string, message_id: int}>
  */
-function shopTgSend(string $htmlMessage, ?array $replyMarkup = null): array
+function shopTgSend(string $htmlMessage, ?array $replyMarkup = null, int $ttlSeconds = 86400, string $category = 'notif', int $routerId = 0): array
 {
     $sent = [];
     try {
@@ -246,6 +247,16 @@ function shopTgSend(string $htmlMessage, ?array $replyMarkup = null): array
                         'message_id' => $msgId,
                     ];
                 }
+            }
+        }
+
+        if ($sent !== [] && $ttlSeconds > 0) {
+            $cleanupFile = __DIR__ . '/../db/tg_cleanup.php';
+            if (!function_exists('tgTrackMessages') && is_file($cleanupFile)) {
+                require_once $cleanupFile;
+            }
+            if (function_exists('tgTrackMessages')) {
+                tgTrackMessages($sent, $category, $ttlSeconds, $routerId);
             }
         }
     } catch (Throwable $e) {
@@ -295,6 +306,14 @@ function shopTgDeletePendingOrderMessages(array|string $orderOrId): void
                 'chat_id'    => $chatId,
                 'message_id' => $msgId,
             ]);
+        }
+
+        $cleanupFile = __DIR__ . '/../db/tg_cleanup.php';
+        if (!function_exists('tgUntrackMessages') && is_file($cleanupFile)) {
+            require_once $cleanupFile;
+        }
+        if (function_exists('tgUntrackMessages')) {
+            tgUntrackMessages($items);
         }
 
         if ($orderId !== '' && function_exists('orderUpdate')) {
@@ -378,7 +397,8 @@ function shopNotifyOrderNew(array $order): array
         }
 
         $msg = implode("\n", array_values(array_filter($lines, static fn(string $l): bool => $l !== '')));
-        return shopTgSend($msg);
+        // Notifikasi order baru / menunggu pembayaran otomatis dihapus setelah 24 jam
+        return shopTgSend($msg, null, 86400, 'order_pending', (int) ($order['router_id'] ?? 0));
     } catch (Throwable $e) {
         error_log('[shop/telegram] shopNotifyOrderNew error: ' . $e->getMessage());
         return [];
@@ -486,7 +506,11 @@ function shopNotifyOrderPaid(array $order, string $voucher, int $paidAmount, str
         }
 
         $msg = implode("\n", array_values(array_filter($lines, static fn(string $l): bool => $l !== '')));
-        shopTgSend($msg, $markup);
+        // KECUALI: hasil pembelian voucher sukses (kind === 'buy') TIDAK dihapus otomatis (ttl = 0).
+        // Notifikasi topup / tagihan lunas tetap dihapus setelah 24 jam.
+        $ttl = ($kind === 'buy') ? 0 : 86400;
+        $cat = ($kind === 'buy') ? 'voucher_buy_paid' : 'order_paid';
+        shopTgSend($msg, $markup, $ttl, $cat, (int) ($order['router_id'] ?? 0));
     } catch (Throwable $e) {
         error_log('[shop/telegram] shopNotifyOrderPaid error: ' . $e->getMessage());
     }

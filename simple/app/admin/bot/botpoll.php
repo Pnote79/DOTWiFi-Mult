@@ -77,6 +77,14 @@ while ($running) {
         }
     }
 
+    // Auto-hapus pesan hasil voucher (30 menit) & notifikasi (24 jam) secara berkala
+    if (function_exists('tgRunAutoCleanup')) {
+        $cleanRes = tgRunAutoCleanup($pdo, 40, false, $cfg['token'], $cfg['api_url']);
+        if (!empty($cleanRes['deleted'])) {
+            echo '[' . date('H:i:s') . "] Auto-cleanup menghapus {$cleanRes['deleted']} pesan Telegram.\n";
+        }
+    }
+
     $updates = botRequest('getUpdates', [
         'offset'          => $offset,
         'timeout'         => 30,

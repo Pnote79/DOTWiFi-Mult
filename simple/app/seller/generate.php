@@ -821,7 +821,7 @@ if ($action === 'deposit') {
                         ['text' => '❌ Tolak', 'callback_data' => $rejCb],
                     ]],
                 ],
-            ], $tgConf['api_url']);
+            ], $tgConf['api_url'], 86400, 'deposit_request', $routerId);
 
             if (!empty($send['ok'])) {
                 $tgSent = true;

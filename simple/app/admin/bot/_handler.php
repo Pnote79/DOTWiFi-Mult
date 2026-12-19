@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../../../db/db.php';
 require_once __DIR__ . '/../../../../db/agenda.php';
+require_once __DIR__ . '/../../../../db/tg_cleanup.php';
 require_once __DIR__ . '/../../../includes/routeros_api.class.php';
 
 function botEsc(string|int|float|null $val): string
@@ -476,6 +477,118 @@ function botGetStarlinkStatus(array $cfg): string
         . '🕒 Update: ' . date('H:i:s');
 }
 
+/* ==========================================================================
+ * BOT STATE & BILLING HELPERS (SQLITE, KOMPATIBEL WEBHOOK + POLLING)
+ * ========================================================================== */
+
+function botEnsureStateTable(PDO $pdo): void
+{
+    $pdo->exec('
+        CREATE TABLE IF NOT EXISTS bot_user_state (
+            chat_id    TEXT PRIMARY KEY,
+            state      TEXT NOT NULL DEFAULT \'\',
+            data       TEXT NOT NULL DEFAULT \'\',
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )
+    ');
+}
+
+function botStateSet(PDO $pdo, string $chatId, string $state, array $data = []): void
+{
+    try {
+        botEnsureStateTable($pdo);
+        $st = $pdo->prepare(
+            'INSERT INTO bot_user_state (chat_id, state, data, updated_at)
+             VALUES (:cid, :st, :dt, :ts)
+             ON CONFLICT(chat_id) DO UPDATE SET state = excluded.state, data = excluded.data, updated_at = excluded.updated_at'
+        );
+        $st->execute([
+            ':cid' => $chatId,
+            ':st'  => $state,
+            ':dt'  => (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ':ts'  => time(),
+        ]);
+    } catch (Throwable $e) {
+        error_log('[bot] botStateSet error: ' . $e->getMessage());
+    }
+}
+
+function botStateGet(PDO $pdo, string $chatId): ?array
+{
+    try {
+        botEnsureStateTable($pdo);
+        $st = $pdo->prepare('SELECT state, data, updated_at FROM bot_user_state WHERE chat_id = :cid LIMIT 1');
+        $st->execute([':cid' => $chatId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || trim((string) ($row['state'] ?? '')) === '') {
+            return null;
+        }
+        // State kadaluarsa setelah 15 menit
+        if ((time() - (int) ($row['updated_at'] ?? 0)) > 900) {
+            botStateClear($pdo, $chatId);
+            return null;
+        }
+        return [
+            'state' => (string) $row['state'],
+            'data'  => json_decode((string) ($row['data'] ?? '{}'), true) ?: [],
+        ];
+    } catch (Throwable) {
+        return null;
+    }
+}
+
+function botStateClear(PDO $pdo, string $chatId): void
+{
+    try {
+        botEnsureStateTable($pdo);
+        $pdo->prepare('DELETE FROM bot_user_state WHERE chat_id = :cid')->execute([':cid' => $chatId]);
+    } catch (Throwable) {
+        // abaikan
+    }
+}
+
+function botTrackSent(array $tgRes, string $category, int $ttlSeconds, array $cfg, string $fallbackChatId = ''): void
+{
+    if ($ttlSeconds <= 0 || empty($tgRes['ok']) || !function_exists('tgTrackMessage')) {
+        return;
+    }
+    $mid = (int) ($tgRes['result']['message_id'] ?? 0);
+    $cid = (string) ($tgRes['result']['chat']['id'] ?? $fallbackChatId);
+    if ($mid > 0 && $cid !== '') {
+        tgTrackMessage($cid, $mid, $category, $ttlSeconds, (int) ($cfg['router_id'] ?? 0));
+    }
+}
+
+function botParseQueueComment(string $comment): ?array
+{
+    $fields = array_map('trim', explode('|', $comment));
+    if (count($fields) < 4) {
+        return null;
+    }
+    $field1 = preg_replace('/[^\d]/', '', $fields[0] ?? '') ?? '';
+    $status = strtolower(trim($fields[3] ?? ''));
+    if ($field1 === '' || $status === '') {
+        return null;
+    }
+    $field2Digits = preg_replace('/[^\d]/', '', $fields[1] ?? '') ?? '';
+    return [
+        'field1' => (int) $field1,
+        'field2' => $field2Digits !== '' ? (int) $field2Digits : (int) $field1,
+        'date'   => trim($fields[2] ?? ''),
+        'status' => $status,
+        'note'   => trim($fields[4] ?? '0'),
+        'phone'  => trim($fields[5] ?? ''),
+        'fields' => $fields,
+    ];
+}
+
+function botGetQueueHost(string $target): string
+{
+    $parts = preg_split('/[,;]/', $target) ?: [];
+    $first = trim((string) ($parts[0] ?? ''));
+    return str_contains($first, '/') ? explode('/', $first, 2)[0] : $first;
+}
+
 function botGetMainMenu(PDO $pdo, string $chatId, array $cfg): array
 {
     $user  = botGetUserByChatId($pdo, $chatId);
@@ -496,35 +609,67 @@ function botGetMainMenu(PDO $pdo, string $chatId, array $cfg): array
     $role    = strtoupper((string) ($user['role'] ?? 'SELLER'));
     $uname   = botEsc((string) ($user['username'] ?? ''));
     $balance = number_format((int) ($user['balance'] ?? 0), 0, ',', '.');
+    $isAdmin = botIsAdmin($user, $chatId, $cfg);
 
     $text = "─── <b>DASHBOARD {$role} ({$brand})</b> ───\n\n"
         . "👤 User: <b>{$uname}</b>\n"
         . "💳 Saldo: <b>Rp {$balance}</b>\n"
+        . '🕒 Update: <code>' . date('H:i:s') . " WIB</code>\n"
         . '────────────────────';
 
-    $kb = [
-        [
-            ['text' => '🎟 Beli Voucher', 'callback_data' => 'menu_vch'],
-            ['text' => '💰 Isi Saldo', 'callback_data' => 'menu_tp'],
-        ],
-    ];
+    if ($isAdmin) {
+        $depOpen = 0;
+        try {
+            if (function_exists('agendaEnsureTable')) {
+                $apdo = agendaEnsureTable();
+                $depOpen = (int) ($apdo->query("SELECT COUNT(*) FROM agenda_tickets WHERE type = 'deposit' AND status IN ('baru','proses')")->fetchColumn() ?: 0);
+            }
+        } catch (Throwable) {
+            $depOpen = 0;
+        }
+        $depLabel = $depOpen > 0 ? "✅ ACC Deposit ({$depOpen})" : '✅ ACC Deposit';
 
-    if (botIsAdmin($user, $chatId, $cfg)) {
-        $kb[] = [
-            ['text' => '🌐 PPPoE', 'callback_data' => 'pop_pppoe'],
-            ['text' => '📍 Static', 'callback_data' => 'pop_static'],
-            ['text' => '🚫 Isolir', 'callback_data' => 'pop_isolir'],
+        $kb = [
+            [
+                ['text' => '🎟 Beli Voucher', 'callback_data' => 'menu_vch'],
+                ['text' => '💰 Request Saldo', 'callback_data' => 'menu_tp'],
+            ],
+            [
+                ['text' => '🧾 Bayar Tagihan', 'callback_data' => 'menu_bill'],
+                ['text' => '📊 Saldo & Riwayat', 'callback_data' => 'menu_history'],
+            ],
+            [
+                ['text' => $depLabel, 'callback_data' => 'menu_acc_dep'],
+                ['text' => '📋 Agenda & Income', 'callback_data' => 'menu_agenda_income'],
+            ],
+            [
+                ['text' => '🌐 PPPoE', 'callback_data' => 'pop_pppoe'],
+                ['text' => '📍 Static', 'callback_data' => 'pop_static'],
+                ['text' => '🚫 Isolir', 'callback_data' => 'pop_isolir'],
+            ],
+            [
+                ['text' => '🔥 Hotspot', 'callback_data' => 'pop_hsp'],
+                ['text' => '📊 Resource', 'callback_data' => 'pop_res'],
+            ],
+            [
+                ['text' => '📡 ACS ONT', 'callback_data' => 'acs_all'],
+                ['text' => '🛰 Starlink', 'callback_data' => 'pop_starlink'],
+            ],
+            [
+                ['text' => '🏠 Voucher Rumahan', 'callback_data' => 'menu_member'],
+                ['text' => '🔄 Refresh', 'callback_data' => 'bot_refresh'],
+            ],
         ];
-        $kb[] = [
-            ['text' => '📡 ACS Devices', 'callback_data' => 'acs_all'],
-            ['text' => '🛰 STARLINK', 'callback_data' => 'pop_starlink'],
-        ];
-        $kb[] = [
-            ['text' => '🔥 HSP', 'callback_data' => 'pop_hsp'],
-            ['text' => '📊 RES', 'callback_data' => 'pop_res'],
-        ];
-        $kb[] = [
-            ['text' => '🏠 Voucher Rumahan', 'callback_data' => 'menu_member'],
+    } else {
+        $kb = [
+            [
+                ['text' => '🎟 Beli Voucher', 'callback_data' => 'menu_vch'],
+                ['text' => '💰 Request Saldo', 'callback_data' => 'menu_tp'],
+            ],
+            [
+                ['text' => '🧾 Bayar Tagihan', 'callback_data' => 'menu_bill'],
+                ['text' => '📊 Saldo & Riwayat', 'callback_data' => 'menu_history'],
+            ],
         ];
     }
 
@@ -538,6 +683,11 @@ function botGetMainMenu(PDO $pdo, string $chatId, array $cfg): array
 function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
 {
     $brand = (string) ($cfg['brand'] ?? 'KWHotspot');
+
+    // Jalankan auto-cleanup pesan Telegram terjadwal (throttle maks 1x/60 detik)
+    if (function_exists('tgRunAutoCleanup')) {
+        tgRunAutoCleanup($pdo, 20, false, (string) ($cfg['token'] ?? ''), (string) ($cfg['api_url'] ?? ''));
+    }
 
     /* -------------------- 1. MESSAGE -------------------- */
     if (isset($upd['message']) && is_array($upd['message'])) {
@@ -558,15 +708,18 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         $user = botGetUserByChatId($pdo, $chatId);
 
         if ($cmd === '/id') {
-            botRequest('sendMessage', [
+            $resId = botRequest('sendMessage', [
                 'chat_id'    => $chatId,
                 'text'       => "🆔 Chat ID Anda: <code>" . botEsc($chatId) . '</code>',
                 'parse_mode' => 'HTML',
             ], $cfg);
+            botTrackSent($resId, 'bot_info', TG_TTL_VOUCHER_RESULT, $cfg, $chatId);
             return;
         }
 
         if ($cmd === '/start' || $cmd === '/menu' || $cmd === '/help') {
+            botStateClear($pdo, $chatId);
+            // Menu utama Home TIDAK di-track (tidak pernah dihapus otomatis)
             [$textMsg, $kb] = botGetMainMenu($pdo, $chatId, $cfg);
             botRequest('sendMessage', [
                 'chat_id'      => $chatId,
@@ -575,6 +728,150 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                 'reply_markup' => json_encode(['inline_keyboard' => $kb], JSON_UNESCAPED_UNICODE),
             ], $cfg);
             return;
+        }
+
+        // Tangani pencarian tagihan bulanan jika user berada di state 'bill_search'
+        if ($user && $text !== '' && !str_starts_with($text, '/')) {
+            $stInfo = botStateGet($pdo, $chatId);
+            if ($stInfo !== null && $stInfo['state'] === 'bill_search') {
+                botStateClear($pdo, $chatId);
+                $API = botConnectMikrotik($cfg);
+                if (!$API) {
+                    $r = botRequest('sendMessage', [
+                        'chat_id'      => $chatId,
+                        'text'         => '❌ Tidak dapat terhubung ke MikroTik. Coba lagi nanti.',
+                        'parse_mode'   => 'HTML',
+                        'reply_markup' => json_encode(['inline_keyboard' => [[['text' => '🔙 Kembali ke Menu', 'callback_data' => 'back_main']]]], JSON_UNESCAPED_UNICODE),
+                    ], $cfg);
+                    botTrackSent($r, 'bot_temp', TG_TTL_VOUCHER_RESULT, $cfg, $chatId);
+                    return;
+                }
+
+                try {
+                    $allQueues = $API->comm('/queue/simple/print', [
+                        '.proplist' => '.id,name,parent,target,max-limit,comment',
+                    ]) ?: [];
+                } finally {
+                    $API->disconnect();
+                }
+
+                $qLower        = strtolower($text);
+                $qDigits       = preg_replace('/\D+/', '', $text) ?? '';
+                $qSuffix       = ($qDigits !== '' && strlen($qDigits) <= 3) ? str_pad($qDigits, 3, '0', STR_PAD_LEFT) : '';
+                $defaultParent = trim((string) ($cfg['queue_parent'] ?? ''));
+
+                $matches = [];
+                foreach ($allQueues as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    $qId     = trim((string) ($row['.id'] ?? ''));
+                    $qName   = trim((string) ($row['name'] ?? ''));
+                    $qParent = trim((string) ($row['parent'] ?? ''));
+                    $qTarget = trim((string) ($row['target'] ?? ''));
+                    $qCmt    = trim((string) ($row['comment'] ?? ''));
+                    if ($qId === '' || $qName === '') {
+                        continue;
+                    }
+                    if ($defaultParent !== '' && $qParent !== $defaultParent) {
+                        continue;
+                    }
+                    $parsed = botParseQueueComment($qCmt);
+                    if ($parsed === null) {
+                        continue;
+                    }
+
+                    $host    = botGetQueueHost($qTarget);
+                    $ipParts = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? explode('.', $host) : [];
+                    $custId  = $ipParts !== [] ? str_pad((string) end($ipParts), 3, '0', STR_PAD_LEFT) : '';
+                    $phone   = (string) ($parsed['phone'] ?? '');
+                    $phDig   = preg_replace('/\D+/', '', $phone) ?? '';
+
+                    $score = 0;
+                    if ($qSuffix !== '' && $custId === $qSuffix) {
+                        $score = 100;
+                    } elseif ($host !== '' && strtolower($host) === $qLower) {
+                        $score = 95;
+                    } elseif ($qDigits !== '' && strlen($qDigits) >= 4 && $phDig !== '' && str_contains($phDig, $qDigits)) {
+                        $score = 85;
+                    } elseif (str_contains(strtolower($qName), $qLower)) {
+                        $score = 70;
+                    } elseif ($host !== '' && str_contains(strtolower($host), $qLower)) {
+                        $score = 60;
+                    }
+                    if ($score === 0) {
+                        continue;
+                    }
+
+                    $amt     = max(0, (int) $parsed['field2'] * 1000);
+                    $isPaid  = $parsed['status'] === 'l';
+                    $matches[] = [
+                        'score'   => $score,
+                        'id'      => $qId,
+                        'name'    => $qName,
+                        'host'    => $host,
+                        'cust_id' => $custId,
+                        'phone'   => $phone,
+                        'date'    => (string) $parsed['date'],
+                        'status'  => (string) $parsed['status'],
+                        'paid'    => $isPaid,
+                        'amount'  => $amt,
+                    ];
+                }
+
+                usort($matches, static function (array $a, array $b): int {
+                    if ($a['score'] !== $b['score']) {
+                        return $b['score'] <=> $a['score'];
+                    }
+                    if ($a['paid'] !== $b['paid']) {
+                        return $a['paid'] <=> $b['paid'];
+                    }
+                    return strcmp($a['name'], $b['name']);
+                });
+                $matches = array_slice($matches, 0, 8);
+
+                if ($matches === []) {
+                    $r = botRequest('sendMessage', [
+                        'chat_id'      => $chatId,
+                        'text'         => '🔍 Tagihan untuk <b>' . botEsc($text) . "</b> tidak ditemukan.\nCoba cari dengan ID (mis. 015), Nama, No. WA, atau IP.",
+                        'parse_mode'   => 'HTML',
+                        'reply_markup' => json_encode(['inline_keyboard' => [
+                            [['text' => '🔍 Cari Lagi', 'callback_data' => 'menu_bill'], ['text' => '🔙 Menu', 'callback_data' => 'back_main']],
+                        ]], JSON_UNESCAPED_UNICODE),
+                    ], $cfg);
+                    botTrackSent($r, 'bot_temp', TG_TTL_VOUCHER_RESULT, $cfg, $chatId);
+                    return;
+                }
+
+                $lines = ["🧾 <b>HASIL PENCARIAN TAGIHAN</b>", 'Kata kunci: <code>' . botEsc($text) . "</code>\n"];
+                $kb    = [];
+                foreach ($matches as $m) {
+                    $stIcon = $m['paid'] ? '🟢 LUNAS' : ($m['status'] === 'i' ? '🔴 ISOLIR' : '🟡 BELUM BAYAR');
+                    $lines[] = '• <b>' . botEsc($m['name']) . '</b>' . ($m['cust_id'] !== '' ? ' (ID:' . botEsc($m['cust_id']) . ')' : '')
+                        . "\n  IP: <code>" . botEsc($m['host'] ?: '-') . '</code> | Rp ' . number_format($m['amount'], 0, ',', '.')
+                        . "\n  Tempo: <code>" . botEsc($m['date'] ?: '-') . "</code> | {$stIcon}";
+                    if (!$m['paid'] && $m['amount'] > 0) {
+                        $shortName = mb_substr($m['name'], 0, 18);
+                        $kb[] = [[
+                            'text'          => '💳 Bayar ' . $shortName . ' (Rp ' . number_format($m['amount'], 0, ',', '.') . ')',
+                            'callback_data' => 'bill_pay_' . $m['id'],
+                        ]];
+                    }
+                }
+                $kb[] = [
+                    ['text' => '🔍 Cari Lagi', 'callback_data' => 'menu_bill'],
+                    ['text' => '🔙 Menu', 'callback_data' => 'back_main'],
+                ];
+
+                $r = botRequest('sendMessage', [
+                    'chat_id'      => $chatId,
+                    'text'         => implode("\n", $lines),
+                    'parse_mode'   => 'HTML',
+                    'reply_markup' => json_encode(['inline_keyboard' => $kb], JSON_UNESCAPED_UNICODE),
+                ], $cfg);
+                botTrackSent($r, 'bot_temp', TG_TTL_VOUCHER_RESULT, $cfg, $chatId);
+                return;
+            }
         }
 
         // Link akun otomatis bila user belum tertaut dan mengirim username web di chat pribadi
@@ -651,13 +948,600 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         return;
     }
 
-    // 2. KEMBALI KE MENU UTAMA
-    if ($data === 'back_main') {
+    // 2. KEMBALI KE MENU UTAMA / REFRESH
+    if ($data === 'back_main' || $data === 'bot_refresh') {
+        botStateClear($pdo, $chatId);
         [$text, $kb] = botGetMainMenu($pdo, $chatId, $cfg);
         botRequest('editMessageText', [
             'chat_id'      => $chatId,
             'message_id'   => $msgId,
             'text'         => $text,
+            'parse_mode'   => 'HTML',
+            'reply_markup' => json_encode(['inline_keyboard' => $kb], JSON_UNESCAPED_UNICODE),
+        ], $cfg);
+        botRequest('answerCallbackQuery', [
+            'callback_query_id' => $cbId,
+            'text'              => $data === 'bot_refresh' ? '✅ Dashboard diperbarui!' : '',
+        ], $cfg);
+        return;
+    }
+
+    // 2b. BAYAR TAGIHAN BULANAN (CARI -> KONFIRMASI -> BAYAR POTONG SALDO)
+    if ($data === 'menu_bill') {
+        if (!$user) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Akun belum tertaut. Kirim /start terlebih dahulu.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        botStateSet($pdo, $chatId, 'bill_search');
+        botRequest('editMessageText', [
+            'chat_id'      => $chatId,
+            'message_id'   => $msgId,
+            'text'         => "🧾 <b>BAYAR TAGIHAN BULANAN</b>\n\n"
+                . "Silakan ketikkan:\n"
+                . "• <b>ID Pelanggan</b> (mis. <code>015</code>)\n"
+                . "• <b>Nama Pelanggan</b>\n"
+                . "• <b>No. WhatsApp</b> atau <b>IP</b>",
+            'parse_mode'   => 'HTML',
+            'reply_markup' => json_encode(['inline_keyboard' => [
+                [['text' => '🔙 Batal / Kembali', 'callback_data' => 'back_main']],
+            ]], JSON_UNESCAPED_UNICODE),
+        ], $cfg);
+        botRequest('answerCallbackQuery', ['callback_query_id' => $cbId], $cfg);
+        return;
+    }
+
+    if (str_starts_with($data, 'bill_pay_') && !str_starts_with($data, 'bill_pay_ok_')) {
+        if (!$user) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Akun belum tertaut.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        $qId = trim(substr($data, 9));
+        $API = botConnectMikrotik($cfg);
+        if (!$API) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Tidak dapat terhubung ke MikroTik.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        try {
+            $resQ = $API->comm('/queue/simple/print', ['?.id=' . $qId]) ?: [];
+        } finally {
+            $API->disconnect();
+        }
+        $queue = is_array($resQ) && !empty($resQ[0]['.id']) ? $resQ[0] : null;
+        if ($queue === null) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Data tagihan tidak ditemukan di MikroTik.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        $parsed = botParseQueueComment((string) ($queue['comment'] ?? ''));
+        if ($parsed === null || $parsed['status'] === 'l') {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => 'ℹ️ Tagihan ini sudah LUNAS atau format tidak valid.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        $qName  = (string) ($queue['name'] ?? '-');
+        $host   = botGetQueueHost((string) ($queue['target'] ?? ''));
+        $amt    = max(0, (int) $parsed['field2'] * 1000);
+        $curBal = (int) ($user['balance'] ?? 0);
+        $remBal = $curBal - $amt;
+
+        $kb = [
+            [
+                ['text' => '✅ Konfirmasi Bayar', 'callback_data' => 'bill_pay_ok_' . $qId],
+                ['text' => '❌ Batal', 'callback_data' => 'back_main'],
+            ],
+        ];
+        botRequest('editMessageText', [
+            'chat_id'      => $chatId,
+            'message_id'   => $msgId,
+            'text'         => "🧾 <b>KONFIRMASI BAYAR TAGIHAN</b>\n\n"
+                . '👤 Pelanggan: <b>' . botEsc($qName) . "</b>\n"
+                . '🌐 IP: <code>' . botEsc($host ?: '-') . "</code>\n"
+                . '📅 Jatuh Tempo: <code>' . botEsc((string) $parsed['date']) . "</code>\n"
+                . '💰 Nominal: <b>Rp ' . number_format($amt, 0, ',', '.') . "</b>\n"
+                . "────────────────────\n"
+                . '💳 Saldo Anda: <b>Rp ' . number_format($curBal, 0, ',', '.') . "</b>\n"
+                . '📉 Sisa Saldo: <b>' . ($remBal >= 0 ? 'Rp ' . number_format($remBal, 0, ',', '.') : '❌ Saldo Kurang!') . '</b>',
+            'parse_mode'   => 'HTML',
+            'reply_markup' => json_encode(['inline_keyboard' => $remBal >= 0 ? $kb : [[['text' => '💰 Request Saldo', 'callback_data' => 'menu_tp'], ['text' => '🔙 Batal', 'callback_data' => 'back_main']]]], JSON_UNESCAPED_UNICODE),
+        ], $cfg);
+        botRequest('answerCallbackQuery', ['callback_query_id' => $cbId], $cfg);
+        return;
+    }
+
+    if (str_starts_with($data, 'bill_pay_ok_')) {
+        if (!$user) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Akun belum tertaut.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        $qId = trim(substr($data, 12));
+        $API = botConnectMikrotik($cfg);
+        if (!$API) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Tidak dapat terhubung ke MikroTik.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+
+        $resQ = $API->comm('/queue/simple/print', ['?.id=' . $qId]) ?: [];
+        $queue = is_array($resQ) && !empty($resQ[0]['.id']) ? $resQ[0] : null;
+        if ($queue === null) {
+            $API->disconnect();
+            botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '❌ Queue tidak ditemukan.', 'show_alert' => true], $cfg);
+            return;
+        }
+        $comment = (string) ($queue['comment'] ?? '');
+        $parsed  = botParseQueueComment($comment);
+        if ($parsed === null || $parsed['status'] === 'l') {
+            $API->disconnect();
+            botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => 'ℹ️ Tagihan sudah berstatus LUNAS.', 'show_alert' => true], $cfg);
+            return;
+        }
+
+        $qName       = (string) ($queue['name'] ?? '');
+        $target      = (string) ($queue['target'] ?? '');
+        $host        = botGetQueueHost($target);
+        $amount      = max(0, (int) $parsed['field2'] * 1000);
+        $userId      = (int) $user['id'];
+        $sellerName  = (string) $user['username'];
+        $today       = date('Y-m-d');
+        $nowStr      = date('Y-m-d H:i:s');
+        $nextDueDate = date('Y-m-d', strtotime('+30 days'));
+        $balBefore   = 0;
+        $balAfter    = 0;
+
+        try {
+            $pdo->exec('BEGIN IMMEDIATE');
+            $stBal = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
+            $stBal->execute([':id' => $userId]);
+            $balBefore = (int) $stBal->fetchColumn();
+            if ($balBefore < $amount) {
+                $pdo->exec('ROLLBACK');
+                $API->disconnect();
+                botRequest('answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => '❌ Saldo tidak cukup!',
+                    'show_alert'        => true,
+                ], $cfg);
+                return;
+            }
+            $balAfter = $balBefore - $amount;
+            $pdo->prepare('UPDATE users SET balance = :b WHERE id = :id')->execute([':b' => $balAfter, ':id' => $userId]);
+            $pdo->exec('COMMIT');
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->exec('ROLLBACK');
+            }
+            $API->disconnect();
+            error_log('[bot] bill_pay_ok db error: ' . $e->getMessage());
+            botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '❌ Gagal potong saldo.', 'show_alert' => true], $cfg);
+            return;
+        }
+
+        try {
+            $addScr = $API->comm('/system/script/add', [
+                'name'    => 'PPPoE|' . $qName . '|' . $amount . '|' . $today,
+                'comment' => 'DoITWifi source=bot seller=' . $sellerName . ' paid own=' . $today,
+                'source'  => ':log info "Queue paid via bot ' . $sellerName . '";',
+            ]);
+            if (is_array($addScr) && isset($addScr['!trap'])) {
+                throw new RuntimeException((string) ($addScr['!trap'][0]['message'] ?? 'Gagal catat script MikroTik'));
+            }
+
+            $addrLists = $API->comm('/ip/firewall/address-list/print') ?: [];
+            if (is_array($addrLists)) {
+                foreach ($addrLists as $al) {
+                    $alCmt  = trim((string) ($al['comment'] ?? ''));
+                    $alAddr = trim((string) ($al['address'] ?? ''));
+                    if (($alCmt === $qName || $alAddr === $host || $alAddr === $target) && !empty($al['.id'])) {
+                        $API->comm('/ip/firewall/address-list/remove', ['.id' => $al['.id']]);
+                    }
+                }
+            }
+
+            $cFields = array_map('trim', explode('|', $comment));
+            while (count($cFields) < 4) {
+                $cFields[] = '';
+            }
+            $cFields[1] = (string) $parsed['field1'];
+            $cFields[2] = $nextDueDate;
+            $cFields[3] = 'l';
+
+            $setRes = $API->comm('/queue/simple/set', [
+                '.id'     => $qId,
+                'comment' => implode(' | ', $cFields),
+            ]);
+            if (is_array($setRes) && isset($setRes['!trap'])) {
+                throw new RuntimeException((string) ($setRes['!trap'][0]['message'] ?? 'Gagal update status queue'));
+            }
+            $API->disconnect();
+        } catch (Throwable $e) {
+            $API->disconnect();
+            // Refund saldo bila gagal di MikroTik
+            try {
+                $pdo->exec('BEGIN IMMEDIATE');
+                $pdo->prepare('UPDATE users SET balance = balance + :amt WHERE id = :id')->execute([':amt' => $amount, ':id' => $userId]);
+                $pdo->exec('COMMIT');
+            } catch (Throwable) {
+                if ($pdo->inTransaction()) {
+                    $pdo->exec('ROLLBACK');
+                }
+            }
+            error_log('[bot] bill_pay_ok router error: ' . $e->getMessage());
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Gagal di MikroTik, saldo dikembalikan.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+
+        $receiptNo = 'KWT-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(2)));
+        try {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS seller_billing_logs (
+                    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                    receipt_no     TEXT NOT NULL UNIQUE,
+                    user_id        INTEGER NOT NULL,
+                    seller_name    TEXT NOT NULL,
+                    queue_id       TEXT NOT NULL DEFAULT '',
+                    customer_name  TEXT NOT NULL,
+                    customer_id    TEXT NOT NULL DEFAULT '',
+                    target_ip      TEXT NOT NULL DEFAULT '',
+                    phone          TEXT NOT NULL DEFAULT '',
+                    amount         INTEGER NOT NULL DEFAULT 0,
+                    due_date_old   TEXT NOT NULL DEFAULT '',
+                    due_date_new   TEXT NOT NULL DEFAULT '',
+                    balance_before INTEGER NOT NULL DEFAULT 0,
+                    balance_after  INTEGER NOT NULL DEFAULT 0,
+                    invoice_url    TEXT NOT NULL DEFAULT '',
+                    invoice_pdf    TEXT NOT NULL DEFAULT '',
+                    created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+                )
+            ");
+            $ipParts = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? explode('.', $host) : [];
+            $custId  = $ipParts !== [] ? str_pad((string) end($ipParts), 3, '0', STR_PAD_LEFT) : '';
+            $pdo->prepare(
+                'INSERT INTO seller_billing_logs
+                    (receipt_no, user_id, seller_name, queue_id, customer_name, customer_id,
+                     target_ip, phone, amount, due_date_old, due_date_new,
+                     balance_before, balance_after, invoice_url, invoice_pdf, created_at)
+                 VALUES
+                    (:rno, :uid, :sn, :qid, :cn, :cid, :tip, :ph, :amt, :dold, :dnew, :bb, :ba, \'\', \'\', :cat)'
+            )->execute([
+                ':rno'  => $receiptNo,
+                ':uid'  => $userId,
+                ':sn'   => $sellerName,
+                ':qid'  => $qId,
+                ':cn'   => $qName,
+                ':cid'  => $custId,
+                ':tip'  => $host ?: $target,
+                ':ph'   => (string) ($parsed['phone'] ?? ''),
+                ':amt'  => $amount,
+                ':dold' => (string) $parsed['date'],
+                ':dnew' => $nextDueDate,
+                ':bb'   => $balBefore,
+                ':ba'   => $balAfter,
+                ':cat'  => $nowStr,
+            ]);
+        } catch (Throwable $e) {
+            error_log('[bot] seller_billing_logs error: ' . $e->getMessage());
+        }
+
+        $doneText = "✅ <b>PEMBAYARAN TAGIHAN SUKSES!</b>\n\n"
+            . "🧾 Kwitansi: <code>{$receiptNo}</code>\n"
+            . '👤 Pelanggan: <b>' . botEsc($qName) . "</b>\n"
+            . '💰 Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+            . "📅 Tempo Baru: <code>{$nextDueDate}</code>\n"
+            . '💳 Sisa Saldo: <b>Rp ' . number_format($balAfter, 0, ',', '.') . "</b>\n"
+            . "🕒 Waktu: <code>{$nowStr}</code>";
+
+        botRequest('editMessageText', [
+            'chat_id'      => $chatId,
+            'message_id'   => $msgId,
+            'text'         => $doneText,
+            'parse_mode'   => 'HTML',
+            'reply_markup' => json_encode(['inline_keyboard' => [
+                [['text' => '🔙 Kembali ke Menu', 'callback_data' => 'back_main']],
+            ]], JSON_UNESCAPED_UNICODE),
+        ], $cfg);
+
+        // Kirim notif ke admin (auto-delete 24 jam) jika dibayar oleh seller non-admin
+        if (!$isAdmin) {
+            $adminCids = $cfg['admin_chat_ids'] ?? [];
+            $admText = "🧾 <b>PEMBAYARAN TAGIHAN VIA BOT</b>\n\n"
+                . "Kwitansi: <code>{$receiptNo}</code>\n"
+                . 'Pelanggan: <b>' . botEsc($qName) . "</b>\n"
+                . 'Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+                . "Tempo Baru: <code>{$nextDueDate}</code>\n"
+                . 'Seller: <b>' . botEsc($sellerName) . '</b> (Sisa: Rp ' . number_format($balAfter, 0, ',', '.') . ')';
+            foreach ($adminCids as $aCid) {
+                $rAdm = botRequest('sendMessage', [
+                    'chat_id'    => $aCid,
+                    'text'       => $admText,
+                    'parse_mode' => 'HTML',
+                ], $cfg);
+                botTrackSent($rAdm, 'bill_paid_notif', TG_TTL_NOTIFICATION, $cfg, $aCid);
+            }
+        }
+
+        botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Pembayaran tagihan sukses!'], $cfg);
+        return;
+    }
+
+    // 2c. SALDO & RIWAYAT (ADMIN & SELLER)
+    if ($data === 'menu_history') {
+        if (!$user) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Akun belum tertaut.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        $uid     = (int) $user['id'];
+        $uname   = botEsc((string) $user['username']);
+        $balance = number_format((int) ($user['balance'] ?? 0), 0, ',', '.');
+        $today   = date('Y-m-d');
+        $month   = date('Y-m');
+
+        $tCnt = 0; $tOmset = 0; $tProfit = 0;
+        $mCnt = 0; $mOmset = 0; $mProfit = 0;
+        $recentVc = [];
+        try {
+            $stT = $pdo->prepare('SELECT COUNT(*) AS c, COALESCE(SUM(sell_price),0) AS o, COALESCE(SUM(profit),0) AS p FROM seller_voucher_logs WHERE user_id = :u AND substr(created_at,1,10) = :d');
+            $stT->execute([':u' => $uid, ':d' => $today]);
+            $rt = $stT->fetch(PDO::FETCH_ASSOC) ?: [];
+            $tCnt = (int) ($rt['c'] ?? 0); $tOmset = (int) ($rt['o'] ?? 0); $tProfit = (int) ($rt['p'] ?? 0);
+
+            $stM = $pdo->prepare('SELECT COUNT(*) AS c, COALESCE(SUM(sell_price),0) AS o, COALESCE(SUM(profit),0) AS p FROM seller_voucher_logs WHERE user_id = :u AND substr(created_at,1,7) = :m');
+            $stM->execute([':u' => $uid, ':m' => $month]);
+            $rm = $stM->fetch(PDO::FETCH_ASSOC) ?: [];
+            $mCnt = (int) ($rm['c'] ?? 0); $mOmset = (int) ($rm['o'] ?? 0); $mProfit = (int) ($rm['p'] ?? 0);
+
+            $stV = $pdo->prepare('SELECT voucher_code, profile_name, sell_price, created_at FROM seller_voucher_logs WHERE user_id = :u ORDER BY id DESC LIMIT 5');
+            $stV->execute([':u' => $uid]);
+            $recentVc = $stV->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable) {
+            // tabel belum ada
+        }
+
+        $recentTp = [];
+        try {
+            $stTp = $pdo->prepare('SELECT amount, balance_after, message, created_at FROM topup_logs WHERE user_id = :u ORDER BY id DESC LIMIT 5');
+            $stTp->execute([':u' => $uid]);
+            $recentTp = $stTp->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable) {
+            // tabel belum ada
+        }
+
+        $lines = [
+            "📊 <b>SALDO &amp; RIWAYAT — {$uname}</b>",
+            '━━━━━━━━━━━━━━━━━━━━',
+            "💳 Saldo Saat Ini: <b>Rp {$balance}</b>",
+            "📅 Hari Ini: <b>{$tCnt} vc</b> · Omset Rp " . number_format($tOmset, 0, ',', '.') . ' · Profit Rp ' . number_format($tProfit, 0, ',', '.'),
+            "🗓 Bulan Ini: <b>{$mCnt} vc</b> · Omset Rp " . number_format($mOmset, 0, ',', '.') . ' · Profit Rp ' . number_format($mProfit, 0, ',', '.'),
+        ];
+
+        $lines[] = "\n🎟 <b>5 Voucher Terakhir:</b>";
+        if ($recentVc === []) {
+            $lines[] = '<i>Belum ada transaksi voucher.</i>';
+        } else {
+            foreach ($recentVc as $v) {
+                $lines[] = '• <code>' . botEsc((string) $v['voucher_code']) . '</code> (' . botEsc((string) $v['profile_name']) . ') — Rp ' . number_format((int) $v['sell_price'], 0, ',', '.');
+            }
+        }
+
+        $lines[] = "\n💰 <b>5 Riwayat Top Up Terakhir:</b>";
+        if ($recentTp === []) {
+            $lines[] = '<i>Belum ada riwayat top up.</i>';
+        } else {
+            foreach ($recentTp as $tp) {
+                $amt = (int) ($tp['amount'] ?? 0);
+                $sign = $amt >= 0 ? '+' : '-';
+                $lines[] = "• {$sign}Rp " . number_format(abs($amt), 0, ',', '.') . ' (Saldo: Rp ' . number_format((int) $tp['balance_after'], 0, ',', '.') . ') · <code>' . botEsc(substr((string) $tp['created_at'], 5, 11)) . '</code>';
+            }
+        }
+
+        botRequest('editMessageText', [
+            'chat_id'      => $chatId,
+            'message_id'   => $msgId,
+            'text'         => implode("\n", $lines),
+            'parse_mode'   => 'HTML',
+            'reply_markup' => json_encode(['inline_keyboard' => [
+                [['text' => '🔄 Refresh', 'callback_data' => 'menu_history'], ['text' => '🔙 Kembali', 'callback_data' => 'back_main']],
+            ]], JSON_UNESCAPED_UNICODE),
+        ], $cfg);
+        botRequest('answerCallbackQuery', ['callback_query_id' => $cbId], $cfg);
+        return;
+    }
+
+    // 2d. ACC DEPOSIT (ADMIN — DAFTAR ANTREAN REQUEST DEPOSIT)
+    if ($data === 'menu_acc_dep') {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '❌ Menu ini khusus admin.', 'show_alert' => true], $cfg);
+            return;
+        }
+        $rows = [];
+        try {
+            if (function_exists('agendaEnsureTable')) {
+                $apdo = agendaEnsureTable();
+                $rows = $apdo->query(
+                    "SELECT id, ticket_no, customer_name, package_amount, description, created_at
+                     FROM agenda_tickets
+                     WHERE type = 'deposit' AND status IN ('baru','proses')
+                     ORDER BY id DESC LIMIT 10"
+                )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            }
+        } catch (Throwable $e) {
+            error_log('[bot] menu_acc_dep error: ' . $e->getMessage());
+        }
+
+        if ($rows === []) {
+            botRequest('editMessageText', [
+                'chat_id'      => $chatId,
+                'message_id'   => $msgId,
+                'text'         => "✅ <b>ANTREAN DEPOSIT SELLER</b>\n\nTidak ada permintaan deposit yang menunggu ACC.",
+                'parse_mode'   => 'HTML',
+                'reply_markup' => json_encode(['inline_keyboard' => [
+                    [['text' => '🔄 Refresh', 'callback_data' => 'menu_acc_dep'], ['text' => '🔙 Kembali', 'callback_data' => 'back_main']],
+                ]], JSON_UNESCAPED_UNICODE),
+            ], $cfg);
+            botRequest('answerCallbackQuery', ['callback_query_id' => $cbId], $cfg);
+            return;
+        }
+
+        $lines = ['✅ <b>ANTREAN DEPOSIT (' . count($rows) . ')</b>', '━━━━━━━━━━━━━━━━━━━━'];
+        $kb    = [];
+        foreach ($rows as $r) {
+            $id  = (int) $r['id'];
+            $tNo = botEsc((string) $r['ticket_no']);
+            $sn  = botEsc((string) $r['customer_name']);
+            $amt = number_format((int) $r['package_amount'], 0, ',', '.');
+            $dt  = botEsc(substr((string) $r['created_at'], 5, 11));
+            $lines[] = "🎫 <code>{$tNo}</code> · <b>{$sn}</b> — <b>Rp {$amt}</b> ({$dt})";
+            $kb[] = [
+                ['text' => "✅ ACC {$r['customer_name']} Rp {$amt}", 'callback_data' => "acc_dep_{$id}"],
+                ['text' => '❌ Tolak', 'callback_data' => "rej_dep_{$id}"],
+            ];
+        }
+        $kb[] = [
+            ['text' => '🔄 Refresh', 'callback_data' => 'menu_acc_dep'],
+            ['text' => '🔙 Kembali', 'callback_data' => 'back_main'],
+        ];
+
+        botRequest('editMessageText', [
+            'chat_id'      => $chatId,
+            'message_id'   => $msgId,
+            'text'         => implode("\n", $lines),
+            'parse_mode'   => 'HTML',
+            'reply_markup' => json_encode(['inline_keyboard' => $kb], JSON_UNESCAPED_UNICODE),
+        ], $cfg);
+        botRequest('answerCallbackQuery', ['callback_query_id' => $cbId], $cfg);
+        return;
+    }
+
+    // 2e. AGENDA & INCOME (ADMIN)
+    if ($data === 'menu_agenda_income') {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '❌ Menu ini khusus admin.', 'show_alert' => true], $cfg);
+            return;
+        }
+        $sum = ['psb_open' => 0, 'trouble_open' => 0, 'deposit_open' => 0, 'done_total' => 0];
+        $openList = [];
+        try {
+            if (function_exists('agendaEnsureTable')) {
+                $apdo = agendaEnsureTable();
+                $stC  = $apdo->query("SELECT type, status, COUNT(*) AS cnt FROM agenda_tickets GROUP BY type, status")->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($stC as $r) {
+                    $tp = (string) $r['type']; $st = (string) $r['status']; $c = (int) $r['cnt'];
+                    if (in_array($st, ['baru', 'proses'], true)) {
+                        if ($tp === 'psb') $sum['psb_open'] += $c;
+                        elseif ($tp === 'trouble') $sum['trouble_open'] += $c;
+                        elseif ($tp === 'deposit') $sum['deposit_open'] += $c;
+                    } elseif ($st === 'selesai') {
+                        $sum['done_total'] += $c;
+                    }
+                }
+                $openList = $apdo->query(
+                    "SELECT type, ticket_no, customer_name, package_amount FROM agenda_tickets
+                     WHERE status IN ('baru','proses') ORDER BY id DESC LIMIT 4"
+                )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        // Ringkasan Income dari MikroTik /system/script (aman jika offline)
+        $incToday = 0; $incMonth = 0; $mtOk = false;
+        $API = botConnectMikrotik($cfg);
+        if ($API) {
+            $mtOk = true;
+            try {
+                $scripts = $API->comm('/system/script/print', ['.proplist' => 'name,source']) ?: [];
+                $todayStr = date('Y-m-d');
+                $monthStr = date('Y-m');
+                foreach ($scripts as $sc) {
+                    $name = (string) ($sc['name'] ?? '');
+                    if (str_contains($name, '-|-')) {
+                        $p = explode('-|-', $name);
+                        if (count($p) >= 4) {
+                            $dt  = trim($p[0]);
+                            $amt = (int) preg_replace('/\D+/', '', $p[3]);
+                            if ($dt === $todayStr) $incToday += $amt;
+                            if (str_starts_with($dt, $monthStr)) $incMonth += $amt;
+                        }
+                    } elseif (str_starts_with($name, 'PPPoE|')) {
+                        $p = explode('|', $name);
+                        if (count($p) >= 4) {
+                            $dt  = trim($p[3]);
+                            $amt = (int) preg_replace('/\D+/', '', $p[2]);
+                            if ($dt === $todayStr) $incToday += $amt;
+                            if (str_starts_with($dt, $monthStr)) $incMonth += $amt;
+                        }
+                    }
+                }
+            } finally {
+                $API->disconnect();
+            }
+        }
+
+        $lines = [
+            "📋 <b>AGENDA &amp; INCOME</b>",
+            '━━━━━━━━━━━━━━━━━━━━',
+            "🏠 PSB Aktif: <b>{$sum['psb_open']}</b>",
+            "🛠️ Trouble Aktif: <b>{$sum['trouble_open']}</b>",
+            "💰 Deposit Pending: <b>{$sum['deposit_open']}</b>",
+            "✅ Total Selesai/ACC: <b>{$sum['done_total']}</b>",
+            '────────────────────',
+            $mtOk
+                ? ('💵 Income Hari Ini: <b>Rp ' . number_format($incToday, 0, ',', '.') . "</b>\n💰 Income Bulan Ini: <b>Rp " . number_format($incMonth, 0, ',', '.') . '</b>')
+                : '⚠️ <i>Income MikroTik: Router offline</i>',
+        ];
+        if ($openList !== []) {
+            $lines[] = "\n📌 <b>Antrean Terbaru:</b>";
+            foreach ($openList as $it) {
+                $ico = $it['type'] === 'deposit' ? '💰' : ($it['type'] === 'psb' ? '🏠' : '🛠️');
+                $amtLbl = ((int) $it['package_amount']) > 0 ? (' — Rp ' . number_format((int) $it['package_amount'], 0, ',', '.')) : '';
+                $lines[] = "• {$ico} <code>" . botEsc((string) $it['ticket_no']) . '</code> ' . botEsc((string) $it['customer_name']) . $amtLbl;
+            }
+        }
+        $kb = [
+            [
+                ['text' => '✅ ACC Deposit', 'callback_data' => 'menu_acc_dep'],
+                ['text' => '🔄 Refresh', 'callback_data' => 'menu_agenda_income'],
+            ],
+            [
+                ['text' => '🔙 Kembali', 'callback_data' => 'back_main'],
+            ],
+        ];
+        botRequest('editMessageText', [
+            'chat_id'      => $chatId,
+            'message_id'   => $msgId,
+            'text'         => implode("\n", $lines),
             'parse_mode'   => 'HTML',
             'reply_markup' => json_encode(['inline_keyboard' => $kb], JSON_UNESCAPED_UNICODE),
         ], $cfg);
@@ -723,7 +1607,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
 
                 $targetChatId = trim((string) ($info['chat_id'] ?? ''));
                 if ($targetChatId !== '') {
-                    botRequest('sendMessage', [
+                    $rSel = botRequest('sendMessage', [
                         'chat_id'    => $targetChatId,
                         'text'       => "💰 <b>TOPUP / DEPOSIT BERHASIL (SUKSES)!</b>\n"
                             . 'Tiket: <code>' . botEsc((string) $info['ticket_no']) . "</code>\n"
@@ -732,6 +1616,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                             . 'Disetujui oleh: <b>' . botEsc($actor) . '</b>',
                         'parse_mode' => 'HTML',
                     ], $cfg);
+                    botTrackSent($rSel, 'deposit_status', TG_TTL_NOTIFICATION, $cfg, $targetChatId);
                 }
 
                 botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Deposit disetujui (SUKSES)!'], $cfg);
@@ -742,7 +1627,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
 
                 $targetChatId = trim((string) ($info['chat_id'] ?? ''));
                 if ($targetChatId !== '') {
-                    botRequest('sendMessage', [
+                    $rSel = botRequest('sendMessage', [
                         'chat_id'    => $targetChatId,
                         'text'       => "❌ <b>Permintaan deposit Anda ditolak oleh admin.</b>\n"
                             . 'Tiket: <code>' . botEsc((string) $info['ticket_no']) . "</code>\n"
@@ -750,6 +1635,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                             . 'Silakan hubungi admin jika ada kesalahan.',
                         'parse_mode' => 'HTML',
                     ], $cfg);
+                    botTrackSent($rSel, 'deposit_status', TG_TTL_NOTIFICATION, $cfg, $targetChatId);
                 }
 
                 botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => 'Permintaan deposit ditolak.'], $cfg);
@@ -855,7 +1741,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
 
                 $targetChatId = trim((string) ($info['chat_id'] ?? ''));
                 if ($targetChatId !== '') {
-                    botRequest('sendMessage', [
+                    $rSel = botRequest('sendMessage', [
                         'chat_id'    => $targetChatId,
                         'text'       => "💰 <b>TOPUP / DEPOSIT BERHASIL (SUKSES)!</b>\n"
                             . 'Tiket: <code>' . botEsc((string) $info['ticket_no']) . "</code>\n"
@@ -863,6 +1749,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                             . 'Saldo sekarang: <b>Rp ' . number_format((int) $info['balance_after'], 0, ',', '.') . '</b>',
                         'parse_mode' => 'HTML',
                     ], $cfg);
+                    botTrackSent($rSel, 'deposit_status', TG_TTL_NOTIFICATION, $cfg, $targetChatId);
                 }
                 botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Topup disetujui.'], $cfg);
                 return;
@@ -910,13 +1797,14 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
 
             $targetChatId = trim((string) ($targetUser['chat_id'] ?? ''));
             if ($targetChatId !== '') {
-                botRequest('sendMessage', [
+                $rSel = botRequest('sendMessage', [
                     'chat_id'    => $targetChatId,
                     'text'       => "💰 <b>TOPUP BERHASIL (SUKSES)!</b>\n"
                         . 'Saldo ditambahkan: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
                         . 'Saldo sekarang: <b>Rp ' . number_format($saldoAkhir, 0, ',', '.') . '</b>',
                     'parse_mode' => 'HTML',
                 ], $cfg);
+                botTrackSent($rSel, 'deposit_status', TG_TTL_NOTIFICATION, $cfg, $targetChatId);
             }
 
             botRequest('editMessageText', [
@@ -982,11 +1870,12 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         }
 
         if ($tUser && !empty($tUser['chat_id'])) {
-            botRequest('sendMessage', [
+            $rSel = botRequest('sendMessage', [
                 'chat_id'    => (string) $tUser['chat_id'],
                 'text'       => '❌ <b>Permintaan topup Anda ditolak oleh admin.</b> Silakan hubungi admin jika ada kesalahan.',
                 'parse_mode' => 'HTML',
             ], $cfg);
+            botTrackSent($rSel, 'deposit_status', TG_TTL_NOTIFICATION, $cfg, (string) $tUser['chat_id']);
         }
         botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => 'Permintaan ditolak.'], $cfg);
         return;
@@ -1391,7 +2280,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             $waText  = "*{$brand}*\nKode: {$vc}\nPaket: {$sel['name']}\nLogin: http://{$mtDns}";
             $dataLbl = $sel['limit_bytes'] !== '' ? ($sel['limit_bytes'] . (ctype_digit($sel['limit_bytes']) ? ' GB' : '')) : 'Unlimited';
 
-            botRequest('sendMessage', [
+            $rVc = botRequest('sendMessage', [
                 'chat_id'    => $chatId,
                 'text'       => "─── <b>VOUCHER " . botEsc($brand) . "</b> ───\n\n"
                     . "=========================\n"
@@ -1402,7 +2291,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     . '🌐 Login: <code>http://' . botEsc($mtDns) . "</code>\n"
                     . '💳 Sisa Saldo: <b>Rp ' . number_format($sisaBal, 0, ',', '.') . "</b>\n\n"
                     . "=========================\n"
-                    . '<i>Internet Untuk Kebaikan.</i>',
+                    . "<i>Internet Untuk Kebaikan.</i>\n"
+                    . '<i>(Pesan ini otomatis terhapus dalam 30 menit)</i>',
                 'parse_mode'   => 'HTML',
                 'reply_markup' => json_encode([
                     'inline_keyboard' => [[
@@ -1410,6 +2300,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     ]],
                 ], JSON_UNESCAPED_UNICODE),
             ], $cfg);
+            // Hasil Voucher Bot otomatis terhapus setelah 30 menit
+            botTrackSent($rVc, 'voucher_result', TG_TTL_VOUCHER_RESULT, $cfg, $chatId);
             botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Voucher berhasil dibuat!'], $cfg);
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -1541,6 +2433,10 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         if ($ticketId > 0 && $sentMsgs !== [] && function_exists('agendaSetTicketTgMessages')) {
             agendaSetTicketTgMessages($ticketId, $sentMsgs);
         }
+        // Notifikasi request deposit ke admin otomatis dihapus setelah 24 jam
+        if ($sentMsgs !== [] && function_exists('tgTrackMessages')) {
+            tgTrackMessages($sentMsgs, 'deposit_request', TG_TTL_NOTIFICATION, (int) ($cfg['router_id'] ?? 0));
+        }
 
         if ($sentMsgs !== []) {
             botRequest('answerCallbackQuery', [
@@ -1644,7 +2540,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     . '🌐 Login: <code>http://' . botEsc($mtDns) . "</code>\n"
                     . "<b>Dapat digunakan di semua jaringan " . botEsc($brand) . ".</b>\n\n"
                     . "=========================\n"
-                    . '<i>Internet Untuk Kebaikan.</i>',
+                    . "<i>Internet Untuk Kebaikan.</i>\n"
+                    . '<i>(Pesan ini otomatis terhapus dalam 30 menit)</i>',
                 'parse_mode'   => 'HTML',
                 'reply_markup' => json_encode([
                     'inline_keyboard' => [[
@@ -1652,6 +2549,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     ]],
                 ], JSON_UNESCAPED_UNICODE),
             ], $cfg);
+            // Hasil Voucher Rumahan / Member otomatis terhapus setelah 30 menit
+            botTrackSent($tgRes, 'voucher_result', TG_TTL_VOUCHER_RESULT, $cfg, $chatId);
 
             botRequest('answerCallbackQuery', [
                 'callback_query_id' => $cbId,

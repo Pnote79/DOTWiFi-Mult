@@ -1114,7 +1114,16 @@ if (!function_exists('tg_load_config')) {
 }
 
 if (!function_exists('tg_send_message')) {
-    function tg_send_message(string $token, string $chatId, string $text, array $extra = [], string $apiBase = 'https://api.telegram.org'): array
+    function tg_send_message(
+        string $token,
+        string $chatId,
+        string $text,
+        array $extra = [],
+        string $apiBase = 'https://api.telegram.org',
+        int $ttlSeconds = 86400,
+        string $category = 'notif',
+        int $routerId = 0
+    ): array
     {
         // Bersihkan spasi & prefix "bot" bila admin tidak sengaja memasukkannya
         $token = trim($token);
@@ -1210,6 +1219,15 @@ if (!function_exists('tg_send_message')) {
         }
 
         if ($sentAny) {
+            if ($sentMessages !== [] && $ttlSeconds > 0) {
+                $cleanupFile = __DIR__ . '/../../../db/tg_cleanup.php';
+                if (!function_exists('tgTrackMessages') && is_file($cleanupFile)) {
+                    require_once $cleanupFile;
+                }
+                if (function_exists('tgTrackMessages')) {
+                    tgTrackMessages($sentMessages, $category, $ttlSeconds, $routerId);
+                }
+            }
             return ['ok' => true, 'msg' => 'Pesan Telegram berhasil terkirim!', 'messages' => $sentMessages];
         }
 
