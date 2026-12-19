@@ -48,23 +48,27 @@ if (!function_exists('acsServersEnsureTable')) {
         if (!$ready) {
             $pdo->exec("
                 CREATE TABLE IF NOT EXISTS acs_servers (
-                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                    router_id  INTEGER NOT NULL DEFAULT 0,
-                    name       TEXT NOT NULL,
-                    url        TEXT NOT NULL,
-                    username   TEXT NOT NULL DEFAULT '',
-                    password   TEXT NOT NULL DEFAULT '',
-                    api_token  TEXT NOT NULL DEFAULT '',
-                    notes      TEXT NOT NULL DEFAULT '',
-                    is_active  INTEGER NOT NULL DEFAULT 0,
-                    created_at DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
-                    updated_at DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    router_id   INTEGER NOT NULL DEFAULT 0,
+                    server_type TEXT NOT NULL DEFAULT 'genieacs',
+                    name        TEXT NOT NULL,
+                    url         TEXT NOT NULL,
+                    username    TEXT NOT NULL DEFAULT '',
+                    password    TEXT NOT NULL DEFAULT '',
+                    api_token   TEXT NOT NULL DEFAULT '',
+                    notes       TEXT NOT NULL DEFAULT '',
+                    is_active   INTEGER NOT NULL DEFAULT 0,
+                    created_at  DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
+                    updated_at  DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
                 )
             ");
             try {
                 $cols = $pdo->query('PRAGMA table_info(acs_servers)')->fetchAll(PDO::FETCH_COLUMN, 1) ?: [];
                 if (!in_array('router_id', $cols, true)) {
                     $pdo->exec('ALTER TABLE acs_servers ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0');
+                }
+                if (!in_array('server_type', $cols, true)) {
+                    $pdo->exec("ALTER TABLE acs_servers ADD COLUMN server_type TEXT NOT NULL DEFAULT 'genieacs'");
                 }
                 $firstRid = (int) ($pdo->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 1);
                 if ($firstRid <= 0) {
@@ -209,6 +213,10 @@ if (!function_exists('acsServersSave')) {
     {
         $pdo   = acsServersEnsureTable();
         $id    = max(0, (int) ($in['id'] ?? 0));
+        $type  = strtolower(trim((string) ($in['server_type'] ?? 'genieacs')));
+        if (!in_array($type, ['genieacs', 'olt'], true)) {
+            $type = 'genieacs';
+        }
         $name  = trim((string) ($in['name'] ?? ''));
         $url   = trim((string) ($in['url'] ?? ''));
         $user  = trim((string) ($in['username'] ?? ''));
@@ -260,10 +268,11 @@ if (!function_exists('acsServersSave')) {
                 $isActVal = $makeActive ? 1 : (int) ($existing['is_active'] ?? 0);
                 $pdo->prepare('
                     UPDATE acs_servers
-                    SET name = :n, url = :u, username = :usr, password = :pwd,
+                    SET server_type = :st, name = :n, url = :u, username = :usr, password = :pwd,
                         api_token = :tok, notes = :nt, is_active = :act, updated_at = :up
                     WHERE id = :id AND router_id = :rid
                 ')->execute([
+                    ':st'  => $type,
                     ':n'   => substr($name, 0, 80),
                     ':u'   => $url,
                     ':usr' => substr($user, 0, 80),
@@ -280,10 +289,11 @@ if (!function_exists('acsServersSave')) {
                 }
             } else {
                 $pdo->prepare('
-                    INSERT INTO acs_servers (router_id, name, url, username, password, api_token, notes, is_active, created_at, updated_at)
-                    VALUES (:rid, :n, :u, :usr, :pwd, :tok, :nt, :act, :c, :up)
+                    INSERT INTO acs_servers (router_id, server_type, name, url, username, password, api_token, notes, is_active, created_at, updated_at)
+                    VALUES (:rid, :st, :n, :u, :usr, :pwd, :tok, :nt, :act, :c, :up)
                 ')->execute([
                     ':rid' => $rid,
+                    ':st'  => $type,
                     ':n'   => substr($name, 0, 80),
                     ':u'   => $url,
                     ':usr' => substr($user, 0, 80),

@@ -32,6 +32,7 @@
     window.resetAcsServerForm = function () {
         const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
         set('acsSrvId', '0');
+        set('acsSrvType', 'genieacs');
         set('acsSrvName', '');
         set('acsSrvUrl', '');
         set('acsSrvUser', '');
@@ -53,9 +54,10 @@
         }
     };
 
-    window.editAcsServer = function (id, name, url, user, notes, isActive) {
+    window.editAcsServer = function (id, name, url, user, notes, isActive, serverType) {
         const set = (elId, v) => { const el = document.getElementById(elId); if (el) el.value = v; };
         set('acsSrvId', String(id));
+        set('acsSrvType', serverType || 'genieacs');
         set('acsSrvName', name || '');
         set('acsSrvUrl', url || '');
         set('acsSrvUser', user || '');
@@ -116,11 +118,12 @@
 
     window.testAcsForm = function (btn) {
         runAcsTest({
-            server_id: document.getElementById('acsSrvId')?.value || '0',
-            url:       document.getElementById('acsSrvUrl')?.value || '',
-            username:  document.getElementById('acsSrvUser')?.value || '',
-            password:  document.getElementById('acsSrvPass')?.value || '',
-            api_token: document.getElementById('acsSrvToken')?.value || ''
+            server_id:   document.getElementById('acsSrvId')?.value || '0',
+            server_type: document.getElementById('acsSrvType')?.value || 'genieacs',
+            url:         document.getElementById('acsSrvUrl')?.value || '',
+            username:    document.getElementById('acsSrvUser')?.value || '',
+            password:    document.getElementById('acsSrvPass')?.value || '',
+            api_token:   document.getElementById('acsSrvToken')?.value || ''
         }, btn);
     };
 

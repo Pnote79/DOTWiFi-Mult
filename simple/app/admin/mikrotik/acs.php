@@ -173,6 +173,239 @@ function parseRxPower(mixed $raw): ?float
     return round($val, 2);
 }
 
+/* ==========================================================================
+ * ALTERNATIF ACS: GPON OLT OPTICAL MODULE INFORMATION (WEB API /setModules & /getModules)
+ * ========================================================================== */
+
+function oltHttpPostJson(string $url, array $payload, string $token = '', int $timeout = 8): array
+{
+    if (!function_exists('curl_init')) {
+        return ['ok' => false, 'code' => 0, 'data' => [], 'headers' => [], 'error' => 'cURL tidak tersedia'];
+    }
+    $jsonBody    = (string) json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $respHeaders = [];
+    $headers     = ['Content-Type: application/json;charset=utf-8', 'Accept: application/json'];
+    if ($token !== '') {
+        $headers[] = 'token: ' . $token;
+    }
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => $jsonBody,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT        => $timeout,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYHOST => 0,
+        CURLOPT_HEADERFUNCTION => static function ($chObj, string $line) use (&$respHeaders): int {
+            $parts = explode(':', $line, 2);
+            if (count($parts) === 2) {
+                $respHeaders[strtolower(trim($parts[0]))] = trim($parts[1]);
+            }
+            return strlen($line);
+        },
+    ]);
+
+    $body = curl_exec($ch);
+    $err  = curl_error($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($body === false) {
+        return ['ok' => false, 'code' => 0, 'data' => [], 'headers' => $respHeaders, 'error' => $err ?: 'Koneksi OLT gagal'];
+    }
+    $decoded = json_decode((string) $body, true);
+    return [
+        'ok'      => ($code >= 200 && $code < 300) && is_array($decoded),
+        'code'    => $code,
+        'data'    => is_array($decoded) ? $decoded : [],
+        'headers' => $respHeaders,
+        'error'   => is_array($decoded) ? '' : "Respon OLT bukan JSON (HTTP {$code})",
+    ];
+}
+
+function oltErrorText(int $code): string
+{
+    return match ($code) {
+        6       => 'Username / password salah (errorCode 6)',
+        14      => 'Password OLT salah (errorCode 14)',
+        15      => 'Sesi login OLT penuh / maks 10 koneksi (errorCode 15)',
+        16      => 'Token OLT tidak valid (errorCode 16)',
+        22      => 'ONT tidak merespons (errorCode 22)',
+        default => "OLT errorCode {$code}",
+    };
+}
+
+function oltLoginToken(string $baseUrl, string $user, string $pass): array
+{
+    $base = rtrim(trim($baseUrl), '/');
+    if ($base === '') {
+        return ['ok' => false, 'token' => '', 'error' => 'URL OLT kosong'];
+    }
+    if (!preg_match('#^https?://#i', $base)) {
+        $base = 'http://' . $base;
+    }
+
+    $usr = $user !== '' ? $user : 'admin';
+    $pwd = $pass !== '' ? $pass : 'admin';
+
+    // GPON OLT Web API menggunakan md5("an3400" + password)
+    $candidates = [
+        md5('an3400' . $pwd),
+        md5($pwd),
+        $pwd,
+    ];
+
+    $lastErr = 'Login OLT gagal';
+    foreach ($candidates as $hashPwd) {
+        $res = oltHttpPostJson($base . '/setModules', [
+            'login' => ['username' => $usr, 'password' => $hashPwd],
+        ], '', 6);
+
+        if (!$res['ok']) {
+            $lastErr = $res['error'] ?: 'Gagal terhubung ke OLT';
+            break;
+        }
+        $ec = (int) ($res['data']['errorCode'] ?? -1);
+        if ($ec === 0) {
+            $tok = trim((string) ($res['headers']['token'] ?? ''));
+            return ['ok' => true, 'base' => $base, 'token' => $tok, 'error' => ''];
+        }
+        $lastErr = oltErrorText($ec);
+        if ($ec !== 14 && $ec !== 6) {
+            break;
+        }
+    }
+
+    return ['ok' => false, 'base' => $base, 'token' => '', 'error' => $lastErr];
+}
+
+function oltLogoutToken(string $base, string $token): void
+{
+    if ($base === '' || $token === '') {
+        return;
+    }
+    oltHttpPostJson($base . '/setModules', ['logout' => ''], $token, 3);
+}
+
+/**
+ * Ambil seluruh data Optical Module Information (onuLightInfo) dari GPON OLT.
+ *
+ * @return array{ok: bool, total: int, devices: array<int, array<string, mixed>>, error: string}
+ */
+function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): array
+{
+    $login = oltLoginToken($baseUrl, $user, $pass);
+    if (!$login['ok']) {
+        return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => $login['error']];
+    }
+
+    $base  = $login['base'];
+    $token = $login['token'];
+    $all   = [];
+    $total = 0;
+
+    try {
+        for ($page = 1; $page <= 10; $page++) {
+            $res = oltHttpPostJson($base . '/getModules', [
+                'onuLightInfo' => [
+                    'slotNumber' => -1,
+                    'ponPort'    => -1,
+                    'sn'         => '',
+                    'ontName'    => '',
+                    'pageNum'    => $page,
+                    'pageCount'  => 128,
+                    'sortProp'   => '',
+                    'sortType'   => '',
+                ],
+            ], $token, 10);
+
+            if (!$res['ok']) {
+                return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => $res['error']];
+            }
+            $ec = (int) ($res['data']['errorCode'] ?? 0);
+            if ($ec !== 0 && !isset($res['data']['onuLightInfo'])) {
+                return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => oltErrorText($ec)];
+            }
+
+            $block = $res['data']['onuLightInfo'] ?? [];
+            $list  = is_array($block['list'] ?? null) ? $block['list'] : [];
+            $total = max($total, (int) ($block['total'] ?? count($list)));
+
+            foreach ($list as $item) {
+                if (is_array($item)) {
+                    $all[] = $item;
+                }
+            }
+            if (count($list) < 128 || count($all) >= $total) {
+                break;
+            }
+        }
+    } finally {
+        oltLogoutToken($base, $token);
+    }
+
+    $now     = time();
+    $devices = [];
+    foreach ($all as $item) {
+        $ont     = trim((string) ($item['ont'] ?? ''));
+        $sn      = trim((string) ($item['sn'] ?? ''));
+        $ontName = trim((string) ($item['ontName'] ?? ''));
+        $model   = trim((string) ($item['model'] ?? '-'));
+        $rxRaw   = trim((string) ($item['receivePower'] ?? ''));
+        $txRaw   = trim((string) ($item['sendPower'] ?? ''));
+        $rtt     = trim((string) ($item['rtt'] ?? ''));
+        $tempRaw = trim((string) ($item['temperature'] ?? ''));
+
+        $rxVal   = ($rxRaw === '' || $rxRaw === '0.00' || $rxRaw === '-') ? null : parseRxPower($rxRaw);
+        $txVal   = ($txRaw === '' || $txRaw === '0.00' || $txRaw === '-') ? null : parseRxPower($txRaw);
+        $isOn    = $rxVal !== null || $txVal !== null;
+        $isBadRx = $rxVal !== null && $rxVal <= -27.0;
+        $isWarn  = $rxVal !== null && $rxVal > -27.0 && $rxVal <= -24.0;
+
+        $rxPct = 0;
+        if ($rxVal !== null) {
+            $clamped = max(-30.0, min(-14.0, $rxVal));
+            $rxPct   = (int) round((($clamped + 30.0) / 16.0) * 92 + 8);
+        }
+
+        $temp = ($tempRaw !== '' && $tempRaw !== '0.00') ? $tempRaw : '';
+        $ponLabel = $ont !== '' ? ('PON ' . preg_replace('/^\d+\//', '', $ont)) : '-';
+        $descParts = [];
+        if ($ontName !== '') {
+            $descParts[] = $ontName;
+        }
+        if ($txVal !== null) {
+            $descParts[] = 'TX ' . number_format($txVal, 2) . ' dBm';
+        }
+        if ($rtt !== '' && $rtt !== '0') {
+            $descParts[] = $rtt . 'm';
+        }
+
+        $devices[] = [
+            'id'         => $ont !== '' ? ($ont . '|' . $sn) : $sn,
+            'serial'     => $sn !== '' ? $sn : '-',
+            'vendor'     => $ponLabel,
+            'model'      => $model !== '' ? $model : '-',
+            'ip'         => '-',
+            'ssid'       => $descParts !== [] ? implode(' · ', $descParts) : '-',
+            'rx'         => $rxVal,
+            'rx_pct'     => $rxPct,
+            'is_bad_rx'  => $isBadRx,
+            'is_warn_rx' => $isWarn,
+            'temp'       => $temp,
+            'is_online'  => $isOn,
+            'last_ts'    => $isOn ? $now : 0,
+            'last_ago'   => $isOn ? 'OLT Live' : 'LOS / Offline',
+            'last_fmt'   => $ont !== '' ? ('ONT ' . $ont) : '-',
+        ];
+    }
+
+    return ['ok' => true, 'total' => count($devices), 'devices' => $devices, 'error' => ''];
+}
+
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
@@ -189,9 +422,10 @@ if (isset($_POST['ajax']) && $_POST['ajax'] === 'test_acs_server') {
         echo json_encode(['ok' => false, 'message' => 'Token keamanan tidak valid.']);
         exit;
     }
-    $srvId = max(0, (int) ($_POST['server_id'] ?? 0));
-    $urlIn = trim((string) ($_POST['url'] ?? ''));
-    $auth  = [
+    $srvId   = max(0, (int) ($_POST['server_id'] ?? 0));
+    $srvType = strtolower(trim((string) ($_POST['server_type'] ?? '')));
+    $urlIn   = trim((string) ($_POST['url'] ?? ''));
+    $auth    = [
         'username'  => trim((string) ($_POST['username'] ?? '')),
         'password'  => (string) ($_POST['password'] ?? ''),
         'api_token' => trim((string) ($_POST['api_token'] ?? '')),
@@ -199,11 +433,35 @@ if (isset($_POST['ajax']) && $_POST['ajax'] === 'test_acs_server') {
     if ($srvId > 0) {
         $srvRow = acsServersFind($srvId);
         if ($srvRow !== null) {
+            if ($srvType === '') $srvType = strtolower((string) ($srvRow['server_type'] ?? 'genieacs'));
             if ($urlIn === '') $urlIn = (string) $srvRow['url'];
             if ($auth['username'] === '') $auth['username'] = (string) ($srvRow['username'] ?? '');
             if ($auth['password'] === '') $auth['password'] = (string) ($srvRow['password'] ?? '');
             if ($auth['api_token'] === '') $auth['api_token'] = (string) ($srvRow['api_token'] ?? '');
         }
+    }
+    if ($srvType === 'olt') {
+        $t0 = microtime(true);
+        $login = oltLoginToken($urlIn, $auth['username'], $auth['password']);
+        $ms = (int) round((microtime(true) - $t0) * 1000);
+        if (!$login['ok']) {
+            echo json_encode(['ok' => false, 'message' => "{$login['error']} ({$ms} ms)"], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $cntInfo = 0;
+        try {
+            $qRes = oltHttpPostJson($login['base'] . '/getModules', [
+                'onuLightInfo' => ['slotNumber' => -1, 'ponPort' => -1, 'sn' => '', 'ontName' => '', 'pageNum' => 1, 'pageCount' => 1, 'sortProp' => '', 'sortType' => ''],
+            ], $login['token'], 6);
+            $cntInfo = (int) ($qRes['data']['onuLightInfo']['total'] ?? 0);
+        } finally {
+            oltLogoutToken($login['base'], $login['token']);
+        }
+        echo json_encode([
+            'ok'      => true,
+            'message' => "Terhubung ke OLT Optical Module ({$ms} ms · {$cntInfo} ONT terbaca)",
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
     }
     $ep = normalizeAcsUrl($urlIn);
     if ($ep['devices'] === '') {
@@ -245,8 +503,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'save_acs_server') {
         try {
             acsServersSave([
-                'id'         => (int) ($_POST['server_id'] ?? 0),
-                'name'       => (string) ($_POST['server_name'] ?? ''),
+                'id'          => (int) ($_POST['server_id'] ?? 0),
+                'server_type' => (string) ($_POST['server_type'] ?? 'genieacs'),
+                'name'        => (string) ($_POST['server_name'] ?? ''),
                 'url'        => (string) ($_POST['server_url'] ?? ''),
                 'username'   => (string) ($_POST['server_user'] ?? ''),
                 'password'   => (string) ($_POST['server_pass'] ?? ''),
@@ -278,9 +537,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$acsServers  = acsServersList();
-$activeAcs   = acsServersGetActive();
-$acsAuth     = is_array($activeAcs) ? [
+$acsServers   = acsServersList();
+$activeAcs    = acsServersGetActive();
+$activeType   = is_array($activeAcs) ? strtolower(trim((string) ($activeAcs['server_type'] ?? 'genieacs'))) : 'genieacs';
+if (!in_array($activeType, ['genieacs', 'olt'], true)) {
+    $activeType = 'genieacs';
+}
+$isOltMode    = ($activeType === 'olt');
+$acsAuth      = is_array($activeAcs) ? [
     'username'  => (string) ($activeAcs['username'] ?? ''),
     'password'  => (string) ($activeAcs['password'] ?? ''),
     'api_token' => (string) ($activeAcs['api_token'] ?? ''),
@@ -308,6 +572,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (in_array($action, ['summon', 'reboot', 'set_wifi'], true)) {
         if (!hash_equals($csrfToken, $postedToken)) {
             $errorMessage = 'Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.';
+        } elseif ($isOltMode) {
+            $deviceId = trim((string) ($_POST['device_id'] ?? ''));
+            if ($action === 'summon' && str_contains($deviceId, '|')) {
+                [$ontPath, $sn] = explode('|', $deviceId, 2);
+                if (preg_match('/^(\d+)\/(\d+):(\d+)$/', trim($ontPath), $m)) {
+                    $login = oltLoginToken($rawAcsUrl, $acsAuth['username'] ?? 'admin', $acsAuth['password'] ?? 'admin');
+                    if (!$login['ok']) {
+                        $errorMessage = $login['error'];
+                    } else {
+                        try {
+                            $refRes = oltHttpPostJson($login['base'] . '/getModules', [
+                                'refreshLightInfo' => [
+                                    'slotNumber'          => (int) $m[1],
+                                    'ponPort'             => (int) $m[2],
+                                    'authorizationNumber' => (int) $m[3],
+                                    'sn'                  => trim($sn),
+                                ],
+                            ], $login['token'], 10);
+                            $info = $refRes['data']['refreshLightInfo'] ?? null;
+                            if (is_array($info)) {
+                                $rxTxt = (string) ($info['receivePower'] ?? '-');
+                                $txTxt = (string) ($info['sendPower'] ?? '-');
+                                $successMessage = "Refresh Optical {$sn} (ONT {$ontPath}) berhasil: RX {$rxTxt} dBm · TX {$txTxt} dBm.";
+                            } else {
+                                $errorMessage = 'Gagal refresh data optical dari OLT.';
+                            }
+                        } finally {
+                            oltLogoutToken($login['base'], $login['token']);
+                        }
+                    }
+                } else {
+                    $errorMessage = 'Format ID ONT tidak valid.';
+                }
+            } else {
+                $errorMessage = 'Aksi Reboot/Wi-Fi hanya tersedia pada server GenieACS (TR-069).';
+            }
         } elseif ($acsEndpoints['base'] === '') {
             $errorMessage = 'URL Server ACS belum dikonfigurasi. Klik "+ Server ACS" untuk menambahkan.';
         } else {
@@ -370,7 +670,29 @@ $stats   = [
     'low_rx'  => 0,
 ];
 
-if ($acsEndpoints['devices'] === '') {
+if ($isOltMode) {
+    if ($rawAcsUrl === '') {
+        $errorMessage = $errorMessage ?? 'URL OLT belum dikonfigurasi.';
+    } else {
+        $oltRes = oltFetchOpticalDevices($rawAcsUrl, $acsAuth['username'] ?? 'admin', $acsAuth['password'] ?? 'admin');
+        if (!$oltRes['ok']) {
+            $errorMessage = $errorMessage ?? ('Koneksi ke OLT gagal: ' . $oltRes['error']);
+        } else {
+            $devices = $oltRes['devices'];
+            foreach ($devices as $od) {
+                $stats['total']++;
+                if (!empty($od['is_online'])) {
+                    $stats['online']++;
+                } else {
+                    $stats['offline']++;
+                }
+                if (!empty($od['is_bad_rx'])) {
+                    $stats['low_rx']++;
+                }
+            }
+        }
+    }
+} elseif ($acsEndpoints['devices'] === '') {
     $errorMessage = $errorMessage ?? 'Server GenieACS belum ditambahkan. Klik tombol "➕ Server ACS" di kanan atas untuk menambahkan server.';
 } else {
     $projection = implode(',', [
@@ -501,8 +823,8 @@ include __DIR__ . '/../../../partials/layout.php';
 <header class="mk-topbar">
     <div class="mk-title-group">
         <h1>🛰️ ACS / CPE Manager</h1>
-        <button type="button" class="mk-router-chip" onclick="openAcsServersModal()" title="Klik untuk ganti / tambah Server ACS" style="cursor:pointer;border:1px solid rgba(59,130,246,.35);">
-            🔗 <?= acsEsc(is_array($activeAcs) ? ($activeAcs['name'] . ' · ' . $acsEndpoints['base']) : ($acsEndpoints['base'] ?: 'Belum Ada Server ACS')) ?> ▾
+        <button type="button" class="mk-router-chip" onclick="openAcsServersModal()" title="Klik untuk ganti / tambah Server ACS / OLT" style="cursor:pointer;border:1px solid rgba(59,130,246,.35);">
+            <?= $isOltMode ? '🔆' : '🔗' ?> <?= acsEsc(is_array($activeAcs) ? ($activeAcs['name'] . ' · ' . $acsEndpoints['base']) : ($acsEndpoints['base'] ?: 'Belum Ada Server ACS')) ?> ▾
         </button>
     </div>
     <div class="mk-nav-pills">
@@ -594,9 +916,9 @@ include __DIR__ . '/../../../partials/layout.php';
                         <th>Perangkat / SN</th>
                         <th>Status</th>
                         <th>IP Address</th>
-                        <th>Wi-Fi SSID</th>
+                        <th><?= $isOltMode ? 'Deskripsi / TX / Jarak' : 'Wi-Fi SSID' ?></th>
                         <th>Optical RX</th>
-                        <th>Last Inform</th>
+                        <th><?= $isOltMode ? 'Port ONT' : 'Last Inform' ?></th>
                         <th>Aksi</th>
                     </tr>
                 </thead>
@@ -633,7 +955,7 @@ include __DIR__ . '/../../../partials/layout.php';
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <span class="ssid-chip">📶 <?= acsEsc($d['ssid']) ?></span>
+                                <span class="ssid-chip"><?= $isOltMode ? '📌 ' : '📶 ' ?><?= acsEsc($d['ssid']) ?></span>
                             </td>
                             <td>
                                 <div class="rx-box">
@@ -662,22 +984,24 @@ include __DIR__ . '/../../../partials/layout.php';
                                         <button type="submit" class="btn-act btn-sum" title="Refresh parameter CPE">🔄</button>
                                     </form>
 
-                                    <button type="button" class="btn-act btn-wifi"
-                                            onclick="openWifiModal('<?= acsEsc($d['id']) ?>', '<?= acsEsc($d['serial']) ?>', '<?= acsEsc($d['ssid'] !== '-' ? $d['ssid'] : '') ?>')"
-                                            title="Ubah SSID / Password Wi-Fi">
-                                        📶 Wi-Fi
-                                    </button>
+                                    <?php if (!$isOltMode): ?>
+                                        <button type="button" class="btn-act btn-wifi"
+                                                onclick="openWifiModal('<?= acsEsc($d['id']) ?>', '<?= acsEsc($d['serial']) ?>', '<?= acsEsc($d['ssid'] !== '-' ? $d['ssid'] : '') ?>')"
+                                                title="Ubah SSID / Password Wi-Fi">
+                                            📶 Wi-Fi
+                                        </button>
 
-                                    <form method="post" class="act-form"
-                                          data-title="Reboot ONT / CPE?"
-                                          data-text="Perangkat <?= acsEsc($d['serial']) ?> akan restart dan koneksi pelanggan terputus ~1-2 menit."
-                                          data-confirm="Ya, Reboot"
-                                          data-color="#e11d48">
-                                        <input type="hidden" name="csrf_token" value="<?= acsEsc($csrfToken) ?>">
-                                        <input type="hidden" name="action" value="reboot">
-                                        <input type="hidden" name="device_id" value="<?= acsEsc($d['id']) ?>">
-                                        <button type="submit" class="btn-act btn-reb" title="Reboot CPE">⏻</button>
-                                    </form>
+                                        <form method="post" class="act-form"
+                                              data-title="Reboot ONT / CPE?"
+                                              data-text="Perangkat <?= acsEsc($d['serial']) ?> akan restart dan koneksi pelanggan terputus ~1-2 menit."
+                                              data-confirm="Ya, Reboot"
+                                              data-color="#e11d48">
+                                            <input type="hidden" name="csrf_token" value="<?= acsEsc($csrfToken) ?>">
+                                            <input type="hidden" name="action" value="reboot">
+                                            <input type="hidden" name="device_id" value="<?= acsEsc($d['id']) ?>">
+                                            <button type="submit" class="btn-act btn-reb" title="Reboot CPE">⏻</button>
+                                        </form>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>
@@ -759,13 +1083,15 @@ include __DIR__ . '/../../../partials/layout.php';
                     <?php else: ?>
                         <div class="list-group">
                             <?php foreach ($acsServers as $srv):
-                                $isAct = ((int) ($srv['is_active'] ?? 0)) === 1;
+                                $isAct   = ((int) ($srv['is_active'] ?? 0)) === 1;
+                                $srvType = strtolower((string) ($srv['server_type'] ?? 'genieacs'));
                                 $hasAuth = trim((string) ($srv['username'] ?? '')) !== '' || trim((string) ($srv['api_token'] ?? '')) !== '';
                             ?>
                                 <div class="list-group-item d-flex flex-wrap align-items-center justify-content-between" style="gap:8px;background:transparent;border-color:rgba(148,163,184,.25);">
                                     <div>
                                         <div style="font-weight:800;font-size:.88rem;">
                                             <?= acsEsc((string) $srv['name']) ?>
+                                            <span class="badge <?= $srvType === 'olt' ? 'badge-warning' : 'badge-primary' ?> ml-1"><?= $srvType === 'olt' ? 'OLT Optical' : 'GenieACS' ?></span>
                                             <?php if ($isAct): ?>
                                                 <span class="badge badge-success ml-1">AKTIF</span>
                                             <?php endif; ?>
@@ -790,7 +1116,7 @@ include __DIR__ . '/../../../partials/layout.php';
                                         <button type="button" class="btn btn-sm btn-outline-info" style="font-size:11.5px;font-weight:700;"
                                                 onclick="testAcsServer(<?= (int) $srv['id'] ?>, this)">🔌 Tes</button>
                                         <button type="button" class="btn btn-sm btn-outline-primary" style="font-size:11.5px;font-weight:700;"
-                                                onclick="editAcsServer(<?= (int) $srv['id'] ?>, '<?= acsEsc((string) $srv['name']) ?>', '<?= acsEsc((string) $srv['url']) ?>', '<?= acsEsc((string) ($srv['username'] ?? '')) ?>', '<?= acsEsc((string) ($srv['notes'] ?? '')) ?>', <?= $isAct ? 'true' : 'false' ?>)">✏️ Edit</button>
+                                                onclick="editAcsServer(<?= (int) $srv['id'] ?>, '<?= acsEsc((string) $srv['name']) ?>', '<?= acsEsc((string) $srv['url']) ?>', '<?= acsEsc((string) ($srv['username'] ?? '')) ?>', '<?= acsEsc((string) ($srv['notes'] ?? '')) ?>', <?= $isAct ? 'true' : 'false' ?>, '<?= acsEsc($srvType) ?>')">✏️ Edit</button>
                                         <form method="post" class="d-inline" onsubmit="return confirm('Hapus Server ACS ini?')">
                                             <input type="hidden" name="csrf_token" value="<?= acsEsc($csrfToken) ?>">
                                             <input type="hidden" name="action" value="delete_acs_server">
@@ -816,13 +1142,20 @@ include __DIR__ . '/../../../partials/layout.php';
                     </div>
 
                     <div class="form-row">
-                        <div class="form-group col-md-5 mb-2">
-                            <label for="acsSrvName" style="font-size:.78rem;font-weight:700;">Nama Server</label>
-                            <input type="text" class="form-control form-control-sm" name="server_name" id="acsSrvName" required placeholder="Contoh: GenieACS Pusat / POP Barat">
+                        <div class="form-group col-md-4 mb-2">
+                            <label for="acsSrvType" style="font-size:.78rem;font-weight:700;">Jenis Sumber</label>
+                            <select class="form-control form-control-sm" name="server_type" id="acsSrvType">
+                                <option value="genieacs">🛰️ GenieACS (TR-069)</option>
+                                <option value="olt">🔆 OLT Optical Module (GPON Web)</option>
+                            </select>
                         </div>
-                        <div class="form-group col-md-7 mb-2">
-                            <label for="acsSrvUrl" style="font-size:.78rem;font-weight:700;">URL NBI GenieACS</label>
-                            <input type="text" class="form-control form-control-sm" name="server_url" id="acsSrvUrl" required placeholder="Contoh: http://192.168.88.2:7557">
+                        <div class="form-group col-md-4 mb-2">
+                            <label for="acsSrvName" style="font-size:.78rem;font-weight:700;">Nama Server</label>
+                            <input type="text" class="form-control form-control-sm" name="server_name" id="acsSrvName" required placeholder="Contoh: OLT Pusat / GenieACS">
+                        </div>
+                        <div class="form-group col-md-4 mb-2">
+                            <label for="acsSrvUrl" style="font-size:.78rem;font-weight:700;">URL Server / IP OLT</label>
+                            <input type="text" class="form-control form-control-sm" name="server_url" id="acsSrvUrl" required placeholder="http://192.168.12.254 atau :7557">
                         </div>
                     </div>
 
