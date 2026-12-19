@@ -1,0 +1,29 @@
+{
+    "id": "update-20261211-095628",
+    "created_at": "2026-12-11 09:56:28 WIB",
+    "repo": "https://github.com/Pnote79/DOTWiFi-Mult.git",
+    "branch": "main",
+    "target_sha": "5d0361a77e46dc7a67383d09cab00ee3e327f3b1",
+    "target_msg": "v1.1.4 - Pembaruan sistem v1.1.4",
+    "backed_up": [
+        "assets/backend/js/panel.js",
+        "config/version.php",
+        "simple/includes/routes.php",
+        "simple/partials/layout.php"
+    ],
+    "added": [
+        "cron_backup.php",
+        "db/backup.php",
+        "simple/app/admin/dashboard/backup.php"
+    ],
+    "updated": [
+        "assets/backend/js/panel.js",
+        "config/version.php",
+        "cron_backup.php",
+        "db/backup.php",
+        "simple/app/admin/dashboard/backup.php",
+        "simple/includes/routes.php",
+        "simple/partials/layout.php"
+    ],
+    "failed": []
+}

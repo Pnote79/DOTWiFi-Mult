@@ -1,0 +1,22 @@
+{
+    "id": "update-20261211-115034",
+    "created_at": "2026-12-11 11:50:34 WIB",
+    "repo": "https://github.com/Pnote79/DOTWiFi-Mult.git",
+    "branch": "main",
+    "target_sha": "23847f8b30f49f5342e3c6317cd08ecf173fdbaf",
+    "target_msg": "v1.1.7 - Pembaruan sistem v1.1.7",
+    "backed_up": [
+        "config/version.php",
+        "hotspot/js/app.js",
+        "hotspot/login.html",
+        "hotspot/login.php"
+    ],
+    "added": [],
+    "updated": [
+        "config/version.php",
+        "hotspot/js/app.js",
+        "hotspot/login.html",
+        "hotspot/login.php"
+    ],
+    "failed": []
+}

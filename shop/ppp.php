@@ -172,6 +172,15 @@ function pppDetectAddressListStatus(string $clientIp): ?array
     return $best;
 }
 
+function pppIpLast6(string $ip): string
+{
+    $validIp = ip4($ip);
+    if ($validIp === null) {
+        return '';
+    }
+    return ltrim(substr($validIp, -6), '.');
+}
+
 function pppNormalizeStatusCode(string $raw): string
 {
     $s = strtolower(trim($raw));
@@ -243,6 +252,7 @@ function pppInvoiceResponse(string $clientIp, ?array $queue, ?array $poolInfo = 
         'found'          => true,
         'ip'             => getIpSuffix($clientIp),
         'ip_suffix'      => getIpSuffix($clientIp),
+        'ip_last6'       => pppIpLast6($clientIp),
         'client_ip'      => $clientIp,
         'queue_id'       => $queue !== null ? (string) ($queue['.id'] ?? '') : '',
         'queue_name'     => $displayName,
@@ -306,6 +316,7 @@ try {
             'message'   => 'Queue perangkat tidak ditemukan.',
             'ip'        => getIpSuffix($clientIp),
             'ip_suffix' => getIpSuffix($clientIp),
+            'ip_last6'  => pppIpLast6($clientIp),
             'client_ip' => $clientIp,
         ], 404);
     }
@@ -431,6 +442,7 @@ try {
         'expires_at' => $expiry,
         'ip'         => getIpSuffix($clientIp),
         'ip_suffix'  => getIpSuffix($clientIp),
+        'ip_last6'   => pppIpLast6($clientIp),
         'client_ip'  => $clientIp,
     ]);
 } catch (Throwable $e) {

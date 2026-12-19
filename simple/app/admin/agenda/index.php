@@ -116,21 +116,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $adminName = (string) ($_SESSION['username'] ?? 'admin');
             $res = agendaApproveDepositTicket($id, $adminName);
 
-            // Kirim notif Telegram ke seller jika chat_id seller tertaut
-            if (!empty($res['chat_id'])) {
-                try {
-                    require_once __DIR__ . '/../../seller/_bootstrap.php';
-                    $tgCfg = tg_load_config(db());
-                    if ($tgCfg['token'] !== '') {
-                        $msgTg = "💰 <b>DEPOSIT DISETUJUI (ACC)</b>\n"
-                            . 'Tiket: <code>' . htmlspecialchars((string) $res['ticket_no'], ENT_QUOTES, 'UTF-8') . "</code>\n"
-                            . 'Nominal: <b>Rp ' . number_format((int) $res['amount'], 0, ',', '.') . "</b>\n"
-                            . 'Saldo Sekarang: <b>Rp ' . number_format((int) $res['balance_after'], 0, ',', '.') . '</b>';
-                        tg_send_message($tgCfg['token'], (string) $res['chat_id'], $msgTg, [], $tgCfg['api_url']);
-                    }
-                } catch (Throwable) {
-                    // abaikan bila Telegram tidak aktif
+            // Sinkronkan status SUKSES ke Telegram (edit pesan admin + hapus tombol ACC/Tolak + notif seller)
+            try {
+                require_once __DIR__ . '/../dashboard/mikrotik_helper.php';
+                if (function_exists('tg_sync_deposit_status_messages')) {
+                    tg_sync_deposit_status_messages(db(), $res, 'approved', $adminName . ' (Web)', true);
                 }
+            } catch (Throwable $tgErr) {
+                error_log('[agenda] tg sync approve error: ' . $tgErr->getMessage());
             }
 
             $flashOk = sprintf(
@@ -142,10 +135,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         } elseif ($act === 'reject_deposit') {
             $id = (int) ($_POST['id'] ?? 0);
-            if (!agendaUpdateTicket($id, ['status' => 'batal', 'technician' => (string) ($_SESSION['username'] ?? 'admin')])) {
-                throw new RuntimeException('Gagal menolak permintaan deposit.');
+            $adminName = (string) ($_SESSION['username'] ?? 'admin');
+            $res = agendaRejectDepositTicket($id, $adminName);
+
+            // Sinkronkan status DITOLAK/BATAL ke Telegram (edit pesan admin + hapus tombol ACC/Tolak + notif seller)
+            try {
+                require_once __DIR__ . '/../dashboard/mikrotik_helper.php';
+                if (function_exists('tg_sync_deposit_status_messages')) {
+                    tg_sync_deposit_status_messages(db(), $res, 'rejected', $adminName . ' (Web)', true);
+                }
+            } catch (Throwable $tgErr) {
+                error_log('[agenda] tg sync reject error: ' . $tgErr->getMessage());
             }
-            $flashOk = 'Permintaan deposit telah ditolak (status: BATAL).';
+
+            $flashOk = sprintf(
+                'Permintaan deposit %s (%s) telah ditolak (status: BATAL).',
+                (string) $res['ticket_no'],
+                (string) $res['seller_name']
+            );
         } elseif ($act === 'set_status') {
             $id = (int) ($_POST['id'] ?? 0);
             $status = strtolower(trim((string) ($_POST['status'] ?? '')));

@@ -244,13 +244,15 @@ if (!function_exists('tg_load_config')) {
 
         $chatId = $rCid;
         if ($chatId === '') {
-            foreach (['telegram_chat_id', 'tg_admin_chat', 'chat_id'] as $k) {
+            foreach (['telegram_chat_id', 'tg_admin_chat', 'tg_chat_id', 'chat_id'] as $k) {
                 if (!empty($map[$k])) {
                     $chatId = $map[$k];
                     break;
                 }
             }
         }
+
+        $token = preg_replace('/^bot/i', '', trim($token)) ?? trim($token);
 
         $apiBase = !empty($map['telegram_api_url'])
             ? rtrim($map['telegram_api_url'], '/')
@@ -399,15 +401,16 @@ if (!function_exists('tg_send_message')) {
     {
         $token = trim($token);
         $token = preg_replace('/^bot/i', '', $token) ?? $token;
-        $chatIds = array_values(array_filter(array_map('trim', explode(',', $chatId))));
+        $chatIds = array_values(array_unique(array_filter(array_map('trim', explode(',', $chatId)))));
 
         if ($token === '' || $chatIds === []) {
-            return ['ok' => false, 'msg' => 'Bot Token atau Chat ID masih kosong.'];
+            return ['ok' => false, 'msg' => 'Bot Token atau Chat ID masih kosong.', 'messages' => []];
         }
 
-        $url     = rtrim($apiBase, '/') . '/bot' . $token . '/sendMessage';
-        $lastErr = '';
-        $sentAny = false;
+        $url          = rtrim($apiBase, '/') . '/bot' . $token . '/sendMessage';
+        $lastErr      = '';
+        $sentAny      = false;
+        $sentMessages = [];
 
         foreach ($chatIds as $cid) {
             $payload = json_encode(array_merge([
@@ -468,6 +471,13 @@ if (!function_exists('tg_send_message')) {
             $json = json_decode($resp, true);
             if (is_array($json) && !empty($json['ok'])) {
                 $sentAny = true;
+                $msgId   = (int) ($json['result']['message_id'] ?? 0);
+                if ($msgId > 0) {
+                    $sentMessages[] = [
+                        'chat_id'    => (string) ($json['result']['chat']['id'] ?? $cid),
+                        'message_id' => $msgId,
+                    ];
+                }
             } else {
                 $desc    = is_array($json) ? (string) ($json['description'] ?? $resp) : $resp;
                 $lastErr = 'Telegram menolak: ' . $desc;
@@ -475,10 +485,209 @@ if (!function_exists('tg_send_message')) {
         }
 
         if ($sentAny) {
-            return ['ok' => true, 'msg' => 'Pesan Telegram berhasil terkirim!'];
+            return ['ok' => true, 'msg' => 'Pesan Telegram berhasil terkirim!', 'messages' => $sentMessages];
         }
 
-        return ['ok' => false, 'msg' => $lastErr !== '' ? $lastErr : 'Gagal mengirim pesan Telegram.'];
+        return ['ok' => false, 'msg' => $lastErr !== '' ? $lastErr : 'Gagal mengirim pesan Telegram.', 'messages' => []];
+    }
+}
+
+if (!function_exists('tg_edit_message')) {
+    /**
+     * Edit pesan Telegram yang sudah terkirim (mis. ubah tombol ACC menjadi status SUKSES/DITOLAK).
+     */
+    function tg_edit_message(string $token, string $chatId, int $messageId, string $text, array $extra = [], string $apiBase = 'https://api.telegram.org'): array
+    {
+        $token  = preg_replace('/^bot/i', '', trim($token)) ?? trim($token);
+        $chatId = trim($chatId);
+
+        if ($token === '' || $chatId === '' || $messageId <= 0) {
+            return ['ok' => false, 'msg' => 'Parameter editMessageText tidak lengkap.'];
+        }
+
+        $url     = rtrim($apiBase, '/') . '/bot' . $token . '/editMessageText';
+        $payload = json_encode(array_merge([
+            'chat_id'    => $chatId,
+            'message_id' => $messageId,
+            'text'       => $text,
+            'parse_mode' => 'HTML',
+        ], $extra), JSON_UNESCAPED_UNICODE);
+
+        if ($payload === false) {
+            return ['ok' => false, 'msg' => 'Gagal menyusun payload JSON editMessageText.'];
+        }
+
+        $resp = false;
+        $err  = '';
+
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            if ($ch !== false) {
+                $opts = [
+                    CURLOPT_POST           => true,
+                    CURLOPT_POSTFIELDS     => $payload,
+                    CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_CONNECTTIMEOUT => 6,
+                    CURLOPT_TIMEOUT        => 10,
+                    CURLOPT_SSL_VERIFYPEER => false,
+                    CURLOPT_SSL_VERIFYHOST => 0,
+                ];
+                if (defined('CURL_IPRESOLVE_V4')) {
+                    $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
+                }
+                curl_setopt_array($ch, $opts);
+                $resp = curl_exec($ch);
+                $err  = curl_error($ch);
+                curl_close($ch);
+            }
+        }
+
+        if ($resp === false) {
+            $ctx = stream_context_create([
+                'http' => [
+                    'method'        => 'POST',
+                    'header'        => "Content-Type: application/json\r\n",
+                    'content'       => $payload,
+                    'timeout'       => 8,
+                    'ignore_errors' => true,
+                ],
+                'ssl' => [
+                    'verify_peer'      => false,
+                    'verify_peer_name' => false,
+                ],
+            ]);
+            $resp = @file_get_contents($url, false, $ctx);
+        }
+
+        if (!is_string($resp) || $resp === '') {
+            return ['ok' => false, 'msg' => 'Tidak dapat menghubungi api.telegram.org' . ($err !== '' ? " ($err)" : '')];
+        }
+
+        $json = json_decode($resp, true);
+        if (is_array($json) && !empty($json['ok'])) {
+            return ['ok' => true, 'msg' => 'Pesan Telegram diperbarui.'];
+        }
+
+        $desc = is_array($json) ? (string) ($json['description'] ?? $resp) : $resp;
+        if (stripos($desc, 'message is not modified') !== false) {
+            return ['ok' => true, 'msg' => 'Pesan Telegram sudah sesuai.'];
+        }
+
+        error_log('[tg_edit_message] ' . $desc);
+        return ['ok' => false, 'msg' => 'Telegram menolak edit: ' . $desc];
+    }
+}
+
+if (!function_exists('tg_sync_deposit_status_messages')) {
+    /**
+     * Sinkronkan status request saldo/deposit ke Telegram (edit pesan admin menjadi SUKSES/DITOLAK
+     * + hapus tombol ACC/Tolak + kirim notif ke seller bila chat_id tertaut).
+     *
+     * @param array<string, mixed> $ticketInfo Hasil dari agendaApproveDepositTicket / agendaRejectDepositTicket
+     * @return array{admin_edited: int, admin_notified: bool, seller_notified: bool}
+     */
+    function tg_sync_deposit_status_messages(
+        PDO $pdo,
+        array $ticketInfo,
+        string $status,
+        string $actor = 'Admin Web',
+        bool $notifySeller = true
+    ): array {
+        $result = ['admin_edited' => 0, 'admin_notified' => false, 'seller_notified' => false];
+        $rid    = (int) ($ticketInfo['router_id'] ?? 0);
+        $tgCfg  = tg_load_config($pdo, $rid > 0 ? $rid : null);
+        if ($tgCfg['token'] === '') {
+            return $result;
+        }
+
+        $isApproved = $status === 'approved' || $status === 'selesai';
+        $ticketId   = (int) ($ticketInfo['ticket_id'] ?? $ticketInfo['id'] ?? 0);
+        $ticketNo   = htmlspecialchars((string) ($ticketInfo['ticket_no'] ?? '-'), ENT_QUOTES, 'UTF-8');
+        $sellerName = htmlspecialchars((string) ($ticketInfo['seller_name'] ?? $ticketInfo['customer_name'] ?? '-'), ENT_QUOTES, 'UTF-8');
+        $amount     = max(0, (int) ($ticketInfo['amount'] ?? $ticketInfo['package_amount'] ?? 0));
+        $balAfter   = isset($ticketInfo['balance_after']) ? (int) $ticketInfo['balance_after'] : null;
+        $actorEsc   = htmlspecialchars($actor !== '' ? $actor : 'Admin Web', ENT_QUOTES, 'UTF-8');
+        $waktu      = date('Y-m-d H:i:s');
+
+        if ($isApproved) {
+            $adminText = "✅ <b>REQ DEPOSIT SELLER — SUKSES (ACC)</b>\n\n"
+                . "🎫 Tiket: <code>{$ticketNo}</code>\n"
+                . "👤 Seller: <b>{$sellerName}</b>\n"
+                . '💰 Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+                . ($balAfter !== null ? ('💳 Saldo Akhir: <b>Rp ' . number_format($balAfter, 0, ',', '.') . "</b>\n") : '')
+                . "📌 Status: <b>SUKSES (DISETUJUI)</b>\n"
+                . "🧑‍💼 Oleh: <b>{$actorEsc}</b>\n"
+                . "🕒 Waktu: <code>{$waktu}</code>";
+        } else {
+            $adminText = "❌ <b>REQ DEPOSIT SELLER — DITOLAK (BATAL)</b>\n\n"
+                . "🎫 Tiket: <code>{$ticketNo}</code>\n"
+                . "👤 Seller: <b>{$sellerName}</b>\n"
+                . '💰 Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+                . "📌 Status: <b>DITOLAK (BATAL)</b>\n"
+                . "🧑‍💼 Oleh: <b>{$actorEsc}</b>\n"
+                . "🕒 Waktu: <code>{$waktu}</code>";
+        }
+
+        // Parse daftar pesan admin yang tersimpan pada tiket
+        $rawMsgs  = $ticketInfo['tg_messages'] ?? '';
+        $msgItems = is_array($rawMsgs)
+            ? $rawMsgs
+            : (is_string($rawMsgs) && trim($rawMsgs) !== '' ? (json_decode($rawMsgs, true) ?: []) : []);
+
+        $editedAny = false;
+        if (is_array($msgItems)) {
+            foreach ($msgItems as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $cid = trim((string) ($item['chat_id'] ?? ''));
+                $mid = (int) ($item['message_id'] ?? 0);
+                if ($cid === '' || $mid <= 0) {
+                    continue;
+                }
+                $ed = tg_edit_message($tgCfg['token'], $cid, $mid, $adminText, [
+                    'reply_markup' => ['inline_keyboard' => []],
+                ], $tgCfg['api_url']);
+                if (!empty($ed['ok'])) {
+                    $result['admin_edited']++;
+                    $editedAny = true;
+                }
+            }
+        }
+
+        // Fallback: jika tiket lama belum menyimpan message_id atau gagal edit, kirim pesan status baru ke admin
+        if (!$editedAny && $tgCfg['chat_id'] !== '') {
+            $fb = tg_send_message($tgCfg['token'], $tgCfg['chat_id'], $adminText, [], $tgCfg['api_url']);
+            $result['admin_notified'] = !empty($fb['ok']);
+        }
+
+        // Bersihkan referensi tg_messages setelah disinkronkan
+        if ($ticketId > 0 && function_exists('agendaSetTicketTgMessages') && $editedAny) {
+            agendaSetTicketTgMessages($ticketId, []);
+        }
+
+        // Notifikasi ke seller jika chat_id tertaut
+        $sellerCid = trim((string) ($ticketInfo['chat_id'] ?? ''));
+        if ($notifySeller && $sellerCid !== '') {
+            if ($isApproved) {
+                $sellerText = "💰 <b>TOPUP / DEPOSIT BERHASIL (SUKSES)!</b>\n"
+                    . "Tiket: <code>{$ticketNo}</code>\n"
+                    . 'Saldo ditambahkan: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+                    . ($balAfter !== null ? ('Saldo sekarang: <b>Rp ' . number_format($balAfter, 0, ',', '.') . "</b>\n") : '')
+                    . "Disetujui oleh: <b>{$actorEsc}</b>";
+            } else {
+                $sellerText = "❌ <b>Permintaan deposit Anda ditolak oleh admin.</b>\n"
+                    . "Tiket: <code>{$ticketNo}</code>\n"
+                    . 'Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+                    . 'Silakan hubungi admin jika ada kesalahan.';
+            }
+            $sr = tg_send_message($tgCfg['token'], $sellerCid, $sellerText, [], $tgCfg['api_url']);
+            $result['seller_notified'] = !empty($sr['ok']);
+        }
+
+        return $result;
     }
 }
 

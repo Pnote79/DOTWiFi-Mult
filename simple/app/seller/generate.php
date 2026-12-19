@@ -47,6 +47,7 @@ register_shutdown_function(static function (): void {
     }
 });
 
+require_once __DIR__ . '/../admin/dashboard/mikrotik_helper.php';
 require_once __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../../../db/agenda.php';
 require_once __DIR__ . '/../admin/income/_helpers.php';
@@ -768,7 +769,9 @@ if ($action === 'deposit') {
     $phone = (string) ($seller['phone'] ?? '');
 
     // 1. Catat langsung ke Dashboard Admin (tabel agenda_tickets, type='deposit')
+    $ticketId = 0;
     $ticketNo = '';
+    $routerId = 0;
     try {
         $depTicket = agendaCreateTicket([
             'type'           => 'deposit',
@@ -781,7 +784,9 @@ if ($action === 'deposit') {
             'schedule_date'  => date('Y-m-d'),
             'source'         => 'seller_web',
         ]);
+        $ticketId = (int) ($depTicket['id'] ?? 0);
         $ticketNo = (string) ($depTicket['ticket_no'] ?? '');
+        $routerId = (int) ($depTicket['router_id'] ?? 0);
     } catch (Throwable $e) {
         error_log('seller deposit agenda error: ' . $e->getMessage());
         sellerJsonOut([
@@ -794,29 +799,35 @@ if ($action === 'deposit') {
     $tgSent = false;
     $tgWarn = '';
     try {
-        $tgConf = tg_load_config($pdo);
+        $tgConf = tg_load_config($pdo, $routerId > 0 ? $routerId : null);
         $token  = $tgConf['token'];
         $chatId = $tgConf['chat_id'];
 
         if ($token !== '' && $chatId !== '') {
-            $text = "📥 <b>REQ DEPOSIT SELLER (WEB)</b>\n\n"
-                  . ($ticketNo !== '' ? "🎫 Tiket: <code>" . htmlspecialchars($ticketNo, ENT_QUOTES, 'UTF-8') . "</code>\n" : '')
-                  . "👤 Seller: <b>" . htmlspecialchars($uname, ENT_QUOTES, 'UTF-8') . "</b>\n"
-                  . "💰 Nominal: <b>Rp " . number_format($amount, 0, ',', '.') . "</b>\n"
-                  . "📝 Pesan: <i>" . htmlspecialchars($note !== '' ? $note : '-', ENT_QUOTES, 'UTF-8') . "</i>\n"
-                  . "🕒 Waktu: <code>" . date('Y-m-d H:i:s') . "</code>";
+            $accCb = $ticketId > 0 ? "acc_dep_{$ticketId}" : "acc_web_{$uname}_{$amount}";
+            $rejCb = $ticketId > 0 ? "rej_dep_{$ticketId}" : "rej_web_{$uname}";
+            $text  = "📥 <b>REQ DEPOSIT SELLER (WEB)</b>\n\n"
+                   . ($ticketNo !== '' ? "🎫 Tiket: <code>" . htmlspecialchars($ticketNo, ENT_QUOTES, 'UTF-8') . "</code>\n" : '')
+                   . "👤 Seller: <b>" . htmlspecialchars($uname, ENT_QUOTES, 'UTF-8') . "</b>\n"
+                   . "💰 Nominal: <b>Rp " . number_format($amount, 0, ',', '.') . "</b>\n"
+                   . "📝 Pesan: <i>" . htmlspecialchars($note !== '' ? $note : '-', ENT_QUOTES, 'UTF-8') . "</i>\n"
+                   . "⏳ Status: <b>Menunggu ACC</b>\n"
+                   . "🕒 Waktu: <code>" . date('Y-m-d H:i:s') . "</code>";
 
             $send = tg_send_message($token, $chatId, $text, [
                 'reply_markup' => [
                     'inline_keyboard' => [[
-                        ['text' => '✅ ACC', 'callback_data' => "acc_web_{$uname}_{$amount}"],
-                        ['text' => '❌ Tolak', 'callback_data' => "rej_web_{$uname}"],
+                        ['text' => '✅ ACC', 'callback_data' => $accCb],
+                        ['text' => '❌ Tolak', 'callback_data' => $rejCb],
                     ]],
                 ],
             ], $tgConf['api_url']);
 
-            if ($send['ok']) {
+            if (!empty($send['ok'])) {
                 $tgSent = true;
+                if ($ticketId > 0 && !empty($send['messages']) && is_array($send['messages'])) {
+                    agendaSetTicketTgMessages($ticketId, $send['messages']);
+                }
             } else {
                 $tgWarn = (string) ($send['msg'] ?? 'Telegram gagal kirim');
                 error_log('seller deposit telegram error: ' . $tgWarn);

@@ -835,7 +835,7 @@
       <div class="summary-card">
         <div class="summary-top">
           <div>
-            <div class="summary-label">Total Tagihan</div>
+            <div class="summary-label" id="summary-label">Total Tagihan</div>
             <div class="summary-amount" id="summary-total">Rp 0</div>
           </div>
           <span class="pill danger" id="summary-badge">BELUM DIBAYAR</span>
@@ -846,7 +846,7 @@
             <strong id="summary-name">-</strong>
           </div>
           <div class="meta-item">
-            <span>ID / Jatuh Tempo</span>
+            <span id="summary-due-label">ID / Jatuh Tempo</span>
             <strong id="summary-id-due">-</strong>
           </div>
         </div>
@@ -934,11 +934,11 @@
     <section class="modal-box">
       <button class="modal-close" data-close="invoice-modal" type="button" aria-label="Tutup">&times;</button>
       <h2 id="invoice-modal-title">Rincian Tagihan</h2>
-      <p class="modal-desc">Periksa rincian tagihan Wi-Fi Anda lalu pilih metode pembayaran QRIS atau Top Up Voucher.</p>
+      <p class="modal-desc" id="invoice-modal-desc">Periksa rincian tagihan Wi-Fi Anda lalu pilih metode pembayaran QRIS atau Top Up Voucher.</p>
 
       <div class="invoice-box">
         <div class="invoice-head">
-          <h3>INVOICE PELANGGAN</h3>
+          <h3 id="invoice-head-title">INVOICE PELANGGAN</h3>
           <span class="pill danger" id="invoice-badge">BELUM DIBAYAR</span>
         </div>
         <table class="invoice-table">
@@ -949,7 +949,7 @@
             <tr><th scope="row">Paket Bulanan</th><td id="paket">-</td></tr>
             <tr><th scope="row">Tunggakan</th><td id="tunggak">-</td></tr>
             <tr><th scope="row">Jatuh Tempo</th><td id="due-date">-</td></tr>
-            <tr class="total"><th scope="row">Total Bayar</th><td id="queue-comment">-</td></tr>
+            <tr class="total"><th scope="row" id="invoice-total-label">Total Bayar</th><td id="queue-comment">-</td></tr>
           </tbody>
         </table>
       </div>
@@ -1021,7 +1021,7 @@
   const PAGE_PARAMS = new URLSearchParams(window.location.search);
   const OVERRIDE_API = (PAGE_PARAMS.get('api') || '').trim();
   const rawIpParam = (PAGE_PARAMS.get('ip') || '').trim();
-  const OVERRIDE_IP = /^\d{1,3}(\.\d{1,3}){3}$/.test(rawIpParam) ? rawIpParam : '';
+  const OVERRIDE_IP = rawIpParam.split('.').length === 4 && rawIpParam.split('.').every((p) => /^\d{1,3}/.test(p) && Number(p) <= 255) ? rawIpParam : '';
 
   const DEFAULT_HTTP_APIS = [
     'http://172.17.0.252:8008/shop/ppp.php',
@@ -1033,8 +1033,9 @@
     if (!hostname) return false;
     if (port === '8099') return false; // Port WebProxy MikroTik bukan host PHP
     if (window.location.protocol === 'https:') return true;
-    return /^(127\.0\.0\.1|localhost|172\.17\.0\.252|192\.168\.45\.252)$/i.test(hostname)
-      || /\.(kwhotspot|kwmedia|doitwifi)\./i.test(hostname)
+    const h = String(hostname).toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '172.17.0.252' || h === '192.168.45.252'
+      || /\.(kwhotspot|kwmedia|doitwifi)\./i.test(h)
       || (port === '8080' || port === '8008');
   }
 
@@ -1063,7 +1064,7 @@
   let ACTIVE_API_URL = API_CANDIDATES[0] || 'http://172.17.0.252:8008/shop/ppp.php';
 
   function getPortalUrlFromApi(apiUrl) {
-    return String(apiUrl || '').replace(/\/shop\/ppp\.php.*$/i, '/Tagihan/index.php');
+    return String(apiUrl || '').replace(/\/shop\/ppp\.php.*/i, '/Tagihan/index.php');
   }
 
   function buildApiUrl(baseUrl, queryObj = {}) {
@@ -1081,7 +1082,7 @@
 
   function setActiveApi(apiUrl) {
     ACTIVE_API_URL = apiUrl;
-    $('promo-portal-link').href = getPortalUrlFromApi(apiUrl);
+    byId('promo-portal-link').href = getPortalUrlFromApi(apiUrl);
   }
 
   const FALLBACK_PAKET = {
@@ -1103,20 +1104,20 @@
   let promoConfig = { paket: FALLBACK_PAKET, qris: true };
   let activePaketTab = 'hotspot';
 
-  const $ = (id) => document.getElementById(id);
+  const byId = (id) => document.getElementById(id);
 
-  const shellEl      = $('main-shell');
-  const viewLoading  = $('view-loading');
-  const viewIsolir   = $('view-isolir');
-  const viewPromo    = $('view-promo');
-  const invoiceModal = $('invoice-modal');
-  const voucherModal = $('voucher-modal');
-  const buyModal     = $('buy-modal');
-  const qrisModal    = $('qris-modal');
-  const voucherInput = $('voucher');
+  const shellEl      = byId('main-shell');
+  const viewLoading  = byId('view-loading');
+  const viewIsolir   = byId('view-isolir');
+  const viewPromo    = byId('view-promo');
+  const invoiceModal = byId('invoice-modal');
+  const voucherModal = byId('voucher-modal');
+  const buyModal     = byId('buy-modal');
+  const qrisModal    = byId('qris-modal');
+  const voucherInput = byId('voucher');
 
   setActiveApi(ACTIVE_API_URL);
-  $('promo-wa-link').href = `https://wa.me/${ADMIN_WA}?text=${encodeURIComponent('Halo Admin KWHotspot, saya ingin info layanan / pemasangan Wi-Fi.')}`;
+  byId('promo-wa-link').href = 'https://wa.me/' + ADMIN_WA + '?text=' + encodeURIComponent('Halo Admin KWHotspot, saya ingin info layanan / pemasangan Wi-Fi.');
 
   /* ==================== HELPERS ==================== */
   function formatRp(num) {
@@ -1156,10 +1157,10 @@
   }
 
   function showToast(message, type = 'error') {
-    const el = $('toast');
+    const el = byId('toast');
     clearTimeout(toastTimer);
     el.textContent = message;
-    el.className = `toast ${type} show`;
+    el.className = 'toast ' + type + ' show';
     toastTimer = setTimeout(() => el.classList.remove('show'), 4000);
   }
 
@@ -1207,13 +1208,13 @@
     try {
       data = JSON.parse(text);
     } catch {
-      const err = new Error(`Respons server tidak valid (HTTP ${response.status}).`);
+      const err = new Error('Respons server tidak valid (HTTP ' + response.status + ').');
       err.status = response.status;
       throw err;
     }
 
     if (!response.ok || data.error || data.ok === false || data.success === false) {
-      const err = new Error(data.message || data.error || `Permintaan gagal (HTTP ${response.status}).`);
+      const err = new Error(data.message || data.error || ('Permintaan gagal (HTTP ' + response.status + ').'));
       err.status = response.status;
       err.code = data.error || '';
       err.data = data;
@@ -1250,9 +1251,9 @@
 
   /* ==================== VIEW SWITCHER ==================== */
   function setHeaderPill(text, tone) {
-    const pill = $('header-pill');
-    pill.className = `pill ${tone}`;
-    $('header-pill-text').textContent = text;
+    const pill = byId('header-pill');
+    pill.className = 'pill ' + tone;
+    byId('header-pill-text').textContent = text;
   }
 
   function showLoadingView() {
@@ -1263,58 +1264,87 @@
     setHeaderPill('Memeriksa...', 'primary');
   }
 
+  function formatIpId6(dataOrIp, fallback = '-') {
+    if (dataOrIp && typeof dataOrIp === 'object') {
+      if (dataOrIp.ip_last6) return String(dataOrIp.ip_last6);
+      const full = String(dataOrIp.client_ip || '').trim();
+      if (full) return full.slice(-6).replace(/^\.+/, '') || fallback;
+      return String(dataOrIp.ip || dataOrIp.ip_suffix || fallback);
+    }
+    const raw = String(dataOrIp || '').trim();
+    if (!raw) return fallback;
+    return raw.slice(-6).replace(/^\.+/, '') || fallback;
+  }
+
   function showIsolirView(data) {
     shellEl.classList.remove('promo-wide');
     viewLoading.classList.add('hidden');
     viewPromo.classList.add('hidden');
     viewIsolir.classList.remove('hidden');
-    $('btn-switch-promo').classList.remove('hidden');
+    byId('btn-switch-promo').classList.remove('hidden');
 
     const status = normalizeStatus(data);
     const priceK = Number(data.price);
     const totalK = Number(data.total);
     const totalRp = Number.isFinite(totalK) && totalK > 0 ? totalK * 1000 : (Number.isFinite(priceK) && priceK > 0 ? priceK * 1000 : 0);
     const dendaRp = (Number.isFinite(totalK) && Number.isFinite(priceK)) ? Math.max(0, (totalK - priceK) * 1000) : 0;
-    const clientId = data.ip || data.ip_suffix || '-';
-    const clientIp = data.client_ip || '';
-    const idDisplay = clientIp ? `${clientIp} (ID ${clientId})` : `ID ${clientId}`;
+    const idDisplay = formatIpId6(data, '-');
     const dueText = data.due_date ? formatDueDate(data.due_date) : '-';
     const hasQueueId = Boolean(String(data.queue_id || '').trim());
 
     // Isi rincian modal & ringkasan
-    $('client-ip').textContent     = idDisplay;
-    $('queue-name').textContent    = data.queue_name || '-';
-    $('nowa').textContent          = data.wa || '-';
-    $('paket').textContent         = Number.isFinite(priceK) && priceK > 0 ? formatRp(priceK * 1000) : '-';
-    $('tunggak').textContent       = formatRp(dendaRp);
-    $('due-date').textContent      = dueText;
-    $('queue-comment').textContent = totalRp > 0 ? formatRp(totalRp) : '-';
+    byId('client-ip').textContent     = idDisplay;
+    byId('queue-name').textContent    = data.queue_name || '-';
+    byId('nowa').textContent          = data.wa || '-';
+    byId('paket').textContent         = Number.isFinite(priceK) && priceK > 0 ? formatRp(priceK * 1000) : '-';
+    byId('tunggak').textContent       = formatRp(dendaRp);
+    byId('due-date').textContent      = dueText;
+    byId('queue-comment').textContent = totalRp > 0 ? formatRp(totalRp) : '-';
 
-    $('summary-total').textContent  = totalRp > 0 ? formatRp(totalRp) : '-';
-    $('summary-name').textContent   = data.queue_name || '-';
-    $('summary-id-due').textContent = `${idDisplay} · ${dueText}`;
-    $('footer-info').textContent    = clientIp ? `IP: ${clientIp} · ID: ${clientId}` : `ID Perangkat: ${clientId}`;
+    byId('summary-total').textContent  = totalRp > 0 ? formatRp(totalRp) : '-';
+    byId('summary-name').textContent   = data.queue_name || '-';
+    byId('summary-id-due').textContent = idDisplay + ' · ' + dueText;
+    byId('footer-info').textContent    = 'ID Perangkat: ' + idDisplay;
 
-    const iconEl   = $('main-status-icon');
-    const titleEl  = $('status-title');
-    const descEl   = $('status-desc');
-    const sumBadge = $('summary-badge');
-    const invBadge = $('invoice-badge');
-    const qrisBtn  = $('btn-pay-qris-direct');
+    const iconEl   = byId('main-status-icon');
+    const titleEl  = byId('status-title');
+    const descEl   = byId('status-desc');
+    const sumBadge = byId('summary-badge');
+    const invBadge = byId('invoice-badge');
+    const qrisBtn  = byId('btn-pay-qris-direct');
+    const checkBtn = byId('check-button');
 
     if (status === 'l') {
       iconEl.className = 'status-badge-ico success';
       iconEl.textContent = '✅';
-      titleEl.textContent = 'Tagihan Lunas';
-      descEl.textContent = 'Terima kasih, pembayaran Anda sudah diterima dan koneksi internet aktif normal.';
-      setHeaderPill('Aktif · Lunas (L)', 'success');
+      titleEl.textContent = 'Tidak Ada Tagihan Jatuh Tempo';
+      descEl.textContent = 'Status tagihan Lunas. Koneksi internet aktif normal dan tidak ada notip atau tagihan QRIS yang perlu dibayar.';
+      setHeaderPill('Lunas · Aktif (L)', 'success');
       sumBadge.className = invBadge.className = 'pill success';
       sumBadge.textContent = invBadge.textContent = 'LUNAS';
+      byId('summary-label').textContent = 'Total Dibayar';
+      byId('summary-due-label').textContent = 'ID / Aktif Sampai';
+      byId('invoice-modal-title').textContent = 'Kwitansi Pembayaran';
+      byId('invoice-modal-desc').textContent = 'Bukti pembayaran tagihan Wi-Fi yang sudah lunas. Tidak ada tagihan jatuh tempo.';
+      byId('invoice-head-title').textContent = 'KWITANSI LUNAS';
+      byId('invoice-total-label').textContent = 'Total Dibayar';
+      checkBtn.textContent = 'Lihat Kwitansi';
       qrisBtn.classList.add('hidden');
-      $('invoice-qris-button').classList.add('hidden');
+      byId('invoice-qris-button').classList.add('hidden');
+      byId('topup-button').classList.add('hidden');
+      byId('invoice-topup-button').classList.add('hidden');
     } else {
+      byId('summary-label').textContent = 'Total Tagihan';
+      byId('summary-due-label').textContent = 'ID / Jatuh Tempo';
+      byId('invoice-modal-title').textContent = 'Invoice Tagihan';
+      byId('invoice-modal-desc').textContent = 'Periksa rincian invoice Wi-Fi Anda lalu lanjutkan pembayaran QRIS atau Top Up Voucher.';
+      byId('invoice-head-title').textContent = 'INVOICE PELANGGAN';
+      byId('invoice-total-label').textContent = 'Total Bayar';
+      checkBtn.textContent = 'Lihat Invoice';
       qrisBtn.classList.toggle('hidden', !hasQueueId);
-      $('invoice-qris-button').classList.toggle('hidden', !hasQueueId);
+      byId('invoice-qris-button').classList.toggle('hidden', !hasQueueId);
+      byId('topup-button').classList.remove('hidden');
+      byId('invoice-topup-button').classList.remove('hidden');
 
       if (status === 't') {
         iconEl.className = 'status-badge-ico primary';
@@ -1327,27 +1357,27 @@
       } else if (status === 'n') {
         iconEl.className = 'status-badge-ico warning';
         iconEl.textContent = '🧾';
-        titleEl.textContent = 'Pengingat Tagihan (Notip)';
-        descEl.textContent = 'Tagihan bulanan Anda sudah jatuh tempo. Segera bayar via QRIS otomatis atau Top Up Voucher agar tidak masuk isolir.';
-        setHeaderPill('Notip · Jatuh Tempo (N)', 'warning');
+        titleEl.textContent = 'Notip Tagihan Bulan Ini';
+        descEl.textContent = 'Notip tagihan bulan ini sudah jatuh tempo. Segera cek invoice dan lakukan pembayaran melalui QRIS otomatis.';
+        setHeaderPill('Notip Tagihan (N)', 'warning');
         sumBadge.className = invBadge.className = 'pill warning';
         sumBadge.textContent = invBadge.textContent = 'NOTIP';
       } else if (status === 'i') {
         iconEl.className = 'status-badge-ico warning';
         iconEl.textContent = '⚠️';
-        titleEl.textContent = 'Koneksi Dibatasi (Isolir)';
-        descEl.textContent = 'Akses internet sementara dibatasi karena tagihan belum diselesaikan. Bayar QRIS agar langsung aktif otomatis.';
-        setHeaderPill('Isolir Sementara (I)', 'warning');
+        titleEl.textContent = 'Isolir Sementara';
+        descEl.textContent = 'Mohon maaf, internet hanya untuk WhatsApp dan FB saja. Selesaikan pembayaran tagihan via QRIS atau Top Up Voucher agar aktif normal.';
+        setHeaderPill('Isolir · WA & FB (I)', 'warning');
         sumBadge.className = invBadge.className = 'pill danger';
         sumBadge.textContent = invBadge.textContent = 'ISOLIR';
       } else if (status === 'b') {
         iconEl.className = 'status-badge-ico';
         iconEl.textContent = '🔒';
-        titleEl.textContent = 'Akses Internet Diblokir';
-        descEl.textContent = 'Layanan sementara diblokir karena tunggakan melewati batas waktu. Selesaikan pembayaran QRIS atau Top Up Voucher untuk aktif kembali.';
-        setHeaderPill('Diblokir (B)', 'danger');
+        titleEl.textContent = 'Jaringan Terputus';
+        descEl.textContent = 'Jaringan terputus. Segera lakukan pembayaran tagihan melalui invoice dan pembayaran QRIS atau Top Up Voucher untuk mengaktifkan kembali.';
+        setHeaderPill('Terputus · Blokir (B)', 'danger');
         sumBadge.className = invBadge.className = 'pill danger';
-        sumBadge.textContent = invBadge.textContent = 'DIBLOKIR';
+        sumBadge.textContent = invBadge.textContent = 'TERPUTUS';
       } else if (status === '!') {
         iconEl.className = 'status-badge-ico warning';
         iconEl.textContent = '⏳';
@@ -1360,7 +1390,7 @@
         iconEl.className = 'status-badge-ico warning';
         iconEl.textContent = '📌';
         titleEl.textContent = 'Tagihan Belum Dibayar';
-        descEl.textContent = 'Silakan cek rincian tagihan Anda dan lakukan pembayaran QRIS otomatis atau Top Up Voucher.';
+        descEl.textContent = 'Silakan cek rincian invoice Anda dan lakukan pembayaran QRIS otomatis atau Top Up Voucher.';
         setHeaderPill('Menunggu Bayar', 'warning');
         sumBadge.className = invBadge.className = 'pill danger';
         sumBadge.textContent = invBadge.textContent = 'BELUM DIBAYAR';
@@ -1376,8 +1406,9 @@
     $('btn-switch-promo').classList.add('hidden');
     $('promo-offline-note').classList.toggle('hidden', !showOfflineBanner);
     setHeaderPill('Portal Layanan', 'success');
-    $('footer-info').textContent = detectedIp
-      ? `IP Terdeteksi: ${detectedIp} · Portal Promo & Tagihan`
+    const shortId = detectedIp ? formatIpId6(detectedIp, '') : '';
+    $('footer-info').textContent = shortId
+      ? `ID Perangkat: ${shortId} · Portal Promo & Tagihan`
       : 'KWHotspot · Portal Promo & Tagihan';
 
     renderPaketGrid();

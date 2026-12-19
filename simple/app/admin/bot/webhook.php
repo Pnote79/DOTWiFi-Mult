@@ -37,6 +37,14 @@ try {
     // Validasi header rahasia resmi Telegram (X-Telegram-Bot-Api-Secret-Token)
     $expectedSecret = (string) ($cfg['webhook_secret'] ?? '');
     $receivedSecret = (string) ($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? '');
+    if ($receivedSecret === '' && function_exists('getallheaders')) {
+        foreach (getallheaders() as $hKey => $hVal) {
+            if (strcasecmp((string) $hKey, 'X-Telegram-Bot-Api-Secret-Token') === 0) {
+                $receivedSecret = trim((string) $hVal);
+                break;
+            }
+        }
+    }
     if ($expectedSecret === '' || $receivedSecret === '' || !hash_equals($expectedSecret, $receivedSecret)) {
         http_response_code(403);
         echo json_encode(['ok' => false, 'error' => 'Invalid secret token']);

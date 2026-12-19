@@ -78,8 +78,9 @@ while ($running) {
     }
 
     $updates = botRequest('getUpdates', [
-        'offset'  => $offset,
-        'timeout' => 30,
+        'offset'          => $offset,
+        'timeout'         => 30,
+        'allowed_updates' => json_encode(['message', 'callback_query']),
     ], $cfg, 45);
 
     if (empty($updates['ok'])) {

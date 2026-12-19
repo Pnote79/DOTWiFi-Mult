@@ -1,0 +1,13 @@
+[
+    {
+        "mtip": "172.17.0.1",
+        "mtuser": "admin",
+        "mtpass": "7980",
+        "dns": "KWH otspot",
+        "mtdns": "kw.hotspot"
+    },
+    {
+        "teletoken": "629496500:AAG26irJVw2_8tglIFzdb0UjMzc0lb-nFTU",
+        "chatid": "586714952"
+    }
+]

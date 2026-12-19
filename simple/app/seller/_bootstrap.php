@@ -1091,8 +1091,10 @@ if (!function_exists('tg_load_config')) {
             }
         }
 
+        $token = preg_replace('/^bot/i', '', trim($token)) ?? trim($token);
+
         $chatId = '';
-        foreach (['telegram_chat_id', 'tg_admin_chat', 'chat_id'] as $k) {
+        foreach (['telegram_chat_id', 'tg_admin_chat', 'tg_chat_id', 'chat_id'] as $k) {
             if (!empty($map[$k])) {
                 $chatId = $map[$k];
                 break;
@@ -1119,15 +1121,16 @@ if (!function_exists('tg_send_message')) {
         $token = preg_replace('/^bot/i', '', $token) ?? $token;
 
         // Dukung satu atau beberapa chat_id dipisah koma
-        $chatIds = array_values(array_filter(array_map('trim', explode(',', $chatId))));
+        $chatIds = array_values(array_unique(array_filter(array_map('trim', explode(',', $chatId)))));
 
         if ($token === '' || $chatIds === []) {
-            return ['ok' => false, 'msg' => 'Bot Token atau Chat ID Telegram belum diisi di Settings Admin.'];
+            return ['ok' => false, 'msg' => 'Bot Token atau Chat ID Telegram belum diisi di Settings Admin.', 'messages' => []];
         }
 
-        $url      = rtrim($apiBase, '/') . '/bot' . $token . '/sendMessage';
-        $lastErr  = '';
-        $sentAny  = false;
+        $url          = rtrim($apiBase, '/') . '/bot' . $token . '/sendMessage';
+        $lastErr      = '';
+        $sentAny      = false;
+        $sentMessages = [];
 
         foreach ($chatIds as $cid) {
             $payload = json_encode(array_merge([
@@ -1193,6 +1196,13 @@ if (!function_exists('tg_send_message')) {
             $json = json_decode($resp, true);
             if (is_array($json) && !empty($json['ok'])) {
                 $sentAny = true;
+                $msgId   = (int) ($json['result']['message_id'] ?? 0);
+                if ($msgId > 0) {
+                    $sentMessages[] = [
+                        'chat_id'    => (string) ($json['result']['chat']['id'] ?? $cid),
+                        'message_id' => $msgId,
+                    ];
+                }
             } else {
                 $desc    = is_array($json) ? (string) ($json['description'] ?? $resp) : $resp;
                 $lastErr = 'Telegram menolak: ' . $desc;
@@ -1200,9 +1210,9 @@ if (!function_exists('tg_send_message')) {
         }
 
         if ($sentAny) {
-            return ['ok' => true, 'msg' => 'Pesan Telegram berhasil terkirim!'];
+            return ['ok' => true, 'msg' => 'Pesan Telegram berhasil terkirim!', 'messages' => $sentMessages];
         }
 
-        return ['ok' => false, 'msg' => $lastErr !== '' ? $lastErr : 'Gagal mengirim pesan Telegram.'];
+        return ['ok' => false, 'msg' => $lastErr !== '' ? $lastErr : 'Gagal mengirim pesan Telegram.', 'messages' => []];
     }
 }

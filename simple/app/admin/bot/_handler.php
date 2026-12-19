@@ -61,28 +61,38 @@ function botEnsureWebhookSecret(PDO $pdo): string
  */
 function botLoadConfig(PDO $pdo): array
 {
-    $token = botSettingGet($pdo, 'telegram_token', '')
-        ?: botSettingGet($pdo, 'telegram_bot_token', '')
-        ?: botSettingGet($pdo, 'tg_bot_token', '');
-    $token = preg_replace('/^bot/i', '', trim($token)) ?? trim($token);
-
-    $adminChatId = botSettingGet($pdo, 'telegram_chat_id', '')
-        ?: botSettingGet($pdo, 'tg_chat_id', '')
-        ?: botSettingGet($pdo, 'chat_id', '');
-
-    $apiUrl = rtrim(botSettingGet($pdo, 'telegram_api_url', 'https://api.telegram.org'), '/');
-    if (!preg_match('#^https?://#i', $apiUrl)) {
-        $apiUrl = 'https://api.telegram.org';
-    }
-
     $mt = [];
     try {
-        $row = $pdo->query('SELECT * FROM mikrotik_devices WHERE is_active = 1 ORDER BY id ASC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        $row = $pdo->query('SELECT * FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
         if (is_array($row)) {
             $mt = $row;
         }
     } catch (Throwable $e) {
         error_log('[bot] load mikrotik_devices error: ' . $e->getMessage());
+    }
+
+    // Prioritaskan token/chat_id per-router (jika ada), lalu fallback global app_settings
+    $token = trim((string) ($mt['tg_bot_token'] ?? ''));
+    if ($token === '') {
+        $token = botSettingGet($pdo, 'telegram_token', '')
+            ?: botSettingGet($pdo, 'telegram_bot_token', '')
+            ?: botSettingGet($pdo, 'tg_bot_token', '');
+    }
+    $token = preg_replace('/^bot/i', '', trim($token)) ?? trim($token);
+
+    $adminChatId = trim((string) ($mt['tg_chat_id'] ?? ''));
+    if ($adminChatId === '') {
+        $adminChatId = botSettingGet($pdo, 'telegram_chat_id', '')
+            ?: botSettingGet($pdo, 'tg_admin_chat', '')
+            ?: botSettingGet($pdo, 'tg_chat_id', '')
+            ?: botSettingGet($pdo, 'chat_id', '');
+    }
+
+    $adminChatIds = array_values(array_unique(array_filter(array_map('trim', explode(',', $adminChatId)))));
+
+    $apiUrl = rtrim(botSettingGet($pdo, 'telegram_api_url', 'https://api.telegram.org'), '/');
+    if (!preg_match('#^https?://#i', $apiUrl)) {
+        $apiUrl = 'https://api.telegram.org';
     }
 
     $rawBrand = trim((string) ($mt['hotspot_dns'] ?? '')) ?: 'KWHotspot';
@@ -99,8 +109,10 @@ function botLoadConfig(PDO $pdo): array
     }
 
     return [
+        'router_id'      => (int) (($mt['id'] ?? 1) ?: 1),
         'token'          => $token,
         'admin_chat_id'  => $adminChatId,
+        'admin_chat_ids' => $adminChatIds,
         'api_url'        => $apiUrl,
         'webhook_secret' => botEnsureWebhookSecret($pdo),
         'bot_mode'       => botSettingGet($pdo, 'telegram_bot_mode', 'webhook'),
@@ -127,49 +139,75 @@ function botRequest(string $method, array $params, array $cfg, int $timeout = 18
         return ['ok' => false, 'description' => 'Bot Token kosong'];
     }
 
+    foreach ($params as $k => $v) {
+        if (is_array($v)) {
+            $params[$k] = (string) json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+    }
+
     $baseUrl = rtrim((string) ($cfg['api_url'] ?? 'https://api.telegram.org'), '/');
     $url     = $baseUrl . '/bot' . $token . '/' . ltrim($method, '/');
+    $res     = false;
+    $err     = '';
 
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
-        $opts = [
-            CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => http_build_query($params),
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_CONNECTTIMEOUT => 8,
-            CURLOPT_TIMEOUT        => $timeout,
-            CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_SSL_VERIFYHOST => 0,
-        ];
-        if (defined('CURL_IPRESOLVE_V4')) {
-            $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
+        if ($ch !== false) {
+            $opts = [
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => http_build_query($params),
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_CONNECTTIMEOUT => 8,
+                CURLOPT_TIMEOUT        => $timeout,
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYHOST => 0,
+            ];
+            if (defined('CURL_IPRESOLVE_V4')) {
+                $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
+            }
+            curl_setopt_array($ch, $opts);
+            $res = curl_exec($ch);
+            $err = curl_error($ch);
+            curl_close($ch);
         }
-        curl_setopt_array($ch, $opts);
-        $res = curl_exec($ch);
-        $err = curl_error($ch);
-        curl_close($ch);
-
-        if ($res === false) {
-            error_log("[bot] cURL {$method} error: {$err}");
-            return ['ok' => false, 'description' => $err ?: 'cURL error'];
-        }
-        $decoded = json_decode((string) $res, true);
-        return is_array($decoded) ? $decoded : ['ok' => false, 'description' => 'Invalid JSON'];
     }
 
-    $ctx = stream_context_create([
-        'http' => [
-            'method'        => 'POST',
-            'header'        => "Content-Type: application/x-www-form-urlencoded\r\n",
-            'content'       => http_build_query($params),
-            'timeout'       => $timeout,
-            'ignore_errors' => true,
-        ],
-    ]);
-    $res     = @file_get_contents($url, false, $ctx);
-    $decoded = is_string($res) ? json_decode($res, true) : null;
-    return is_array($decoded) ? $decoded : ['ok' => false, 'description' => 'HTTP request gagal'];
+    if ($res === false) {
+        $ctx = stream_context_create([
+            'http' => [
+                'method'        => 'POST',
+                'header'        => "Content-Type: application/x-www-form-urlencoded\r\n",
+                'content'       => http_build_query($params),
+                'timeout'       => $timeout,
+                'ignore_errors' => true,
+            ],
+            'ssl' => [
+                'verify_peer'      => false,
+                'verify_peer_name' => false,
+            ],
+        ]);
+        $res = @file_get_contents($url, false, $ctx);
+    }
+
+    if (!is_string($res) || $res === '') {
+        error_log("[bot] {$method} empty response: " . ($err ?: 'request failed'));
+        return ['ok' => false, 'description' => $err ?: 'HTTP request gagal'];
+    }
+
+    $decoded = json_decode($res, true);
+    if (!is_array($decoded)) {
+        error_log("[bot] {$method} invalid JSON: " . substr($res, 0, 200));
+        return ['ok' => false, 'description' => 'Invalid JSON'];
+    }
+
+    if (empty($decoded['ok'])) {
+        $desc = (string) ($decoded['description'] ?? 'Unknown error');
+        if (stripos($desc, 'message is not modified') === false) {
+            error_log("[bot] {$method} rejected: {$desc}");
+        }
+    }
+    return $decoded;
 }
 
 function botConnectMikrotik(array $cfg): ?RouterosAPI
@@ -220,8 +258,16 @@ function botIsAdmin(?array $user, string $chatId, array $cfg): bool
     if ($user !== null && strtolower((string) ($user['role'] ?? '')) === 'admin') {
         return true;
     }
+    $adminIds = $cfg['admin_chat_ids'] ?? [];
+    if (is_array($adminIds) && $adminIds !== []) {
+        return in_array($chatId, $adminIds, true);
+    }
     $adminCid = trim((string) ($cfg['admin_chat_id'] ?? ''));
-    return $adminCid !== '' && $chatId === $adminCid;
+    if ($adminCid === '') {
+        return false;
+    }
+    $list = array_map('trim', explode(',', $adminCid));
+    return in_array($chatId, $list, true);
 }
 
 function botGetHotspotPackages(PDO $pdo): array
@@ -235,9 +281,10 @@ function botGetHotspotPackages(PDO $pdo): array
 
     $out = [];
     foreach ($rows as $r) {
-        $amount = (int) ($r['amount'] ?? 0);
-        $margin = (int) ($r['margin'] ?? 0);
-        $cost   = ($margin > 0 && $margin < $amount) ? ($amount - $margin) : $amount;
+        $amount = max(0, (int) ($r['amount'] ?? 0));
+        $margin = max(0, (int) ($r['margin'] ?? 0));
+        // Sesuai skema profiles (hotspot/profile.php & seller/_bootstrap.php), kolom margin = harga modal seller
+        $cost   = $margin > 0 ? $margin : $amount;
         $out[]  = [
             'id'             => (int) ($r['id'] ?? 0),
             'legacy_id'      => (int) ($r['legacy_id'] ?? 0),
@@ -253,6 +300,89 @@ function botGetHotspotPackages(PDO $pdo): array
         ];
     }
     return $out;
+}
+
+/**
+ * Edit seluruh pesan admin yang tersimpan pada tiket deposit (hapus tombol ACC/Tolak
+ * dan perbarui status menjadi SUKSES / DITOLAK).
+ */
+function botSyncDepositAdminMessages(
+    array $ticketInfo,
+    string $statusText,
+    array $cfg,
+    string $fallbackChatId = '',
+    int $fallbackMsgId = 0
+): void {
+    $rawMsgs  = $ticketInfo['tg_messages'] ?? '';
+    $msgItems = is_array($rawMsgs)
+        ? $rawMsgs
+        : (is_string($rawMsgs) && trim($rawMsgs) !== '' ? (json_decode($rawMsgs, true) ?: []) : []);
+
+    $editedKeys = [];
+    if (is_array($msgItems)) {
+        foreach ($msgItems as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $cid = trim((string) ($item['chat_id'] ?? ''));
+            $mid = (int) ($item['message_id'] ?? 0);
+            if ($cid === '' || $mid <= 0) {
+                continue;
+            }
+            $editedKeys[$cid . ':' . $mid] = true;
+            botRequest('editMessageText', [
+                'chat_id'      => $cid,
+                'message_id'   => $mid,
+                'text'         => $statusText,
+                'parse_mode'   => 'HTML',
+                'reply_markup' => ['inline_keyboard' => []],
+            ], $cfg);
+        }
+    }
+
+    if ($fallbackChatId !== '' && $fallbackMsgId > 0 && !isset($editedKeys[$fallbackChatId . ':' . $fallbackMsgId])) {
+        botRequest('editMessageText', [
+            'chat_id'      => $fallbackChatId,
+            'message_id'   => $fallbackMsgId,
+            'text'         => $statusText,
+            'parse_mode'   => 'HTML',
+            'reply_markup' => ['inline_keyboard' => []],
+        ], $cfg);
+    }
+
+    $ticketId = (int) ($ticketInfo['ticket_id'] ?? $ticketInfo['id'] ?? 0);
+    if ($ticketId > 0 && function_exists('agendaSetTicketTgMessages')) {
+        agendaSetTicketTgMessages($ticketId, []);
+    }
+}
+
+function botFormatDepositStatusMessage(array $info, string $status, string $actor): string
+{
+    $ticketNo   = botEsc((string) ($info['ticket_no'] ?? '-'));
+    $sellerName = botEsc((string) ($info['seller_name'] ?? $info['customer_name'] ?? '-'));
+    $amount     = max(0, (int) ($info['amount'] ?? $info['package_amount'] ?? 0));
+    $balAfter   = isset($info['balance_after']) ? (int) $info['balance_after'] : null;
+    $actorEsc   = botEsc($actor !== '' ? $actor : 'Telegram Bot');
+    $waktu      = date('Y-m-d H:i:s');
+
+    if ($status === 'approved' || $status === 'selesai') {
+        return "✅ <b>REQ DEPOSIT SELLER — SUKSES (ACC)</b>\n\n"
+            . ($ticketNo !== '-' && $ticketNo !== '' ? "🎫 Tiket: <code>{$ticketNo}</code>\n" : '')
+            . "👤 Seller: <b>{$sellerName}</b>\n"
+            . '💰 Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+            . ($balAfter !== null ? ('💳 Saldo Akhir: <b>Rp ' . number_format($balAfter, 0, ',', '.') . "</b>\n") : '')
+            . "📌 Status: <b>SUKSES (DISETUJUI)</b>\n"
+            . "🧑‍💼 Oleh: <b>{$actorEsc}</b>\n"
+            . "🕒 Waktu: <code>{$waktu}</code>";
+    }
+
+    return "❌ <b>REQ DEPOSIT SELLER — DITOLAK (BATAL)</b>\n\n"
+        . ($ticketNo !== '-' && $ticketNo !== '' ? "🎫 Tiket: <code>{$ticketNo}</code>\n" : '')
+        . "👤 Seller: <b>{$sellerName}</b>\n"
+        . '💰 Nominal: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+        . "📌 Status: <b>DITOLAK (BATAL)</b>\n"
+        . "🧑‍💼 Oleh: <b>{$actorEsc}</b>\n"
+        . "🕒 Waktu: <code>{$waktu}</code>";
 }
 
 function botRandomCode(int $length, string $prefix = ''): string
@@ -413,6 +543,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
     if (isset($upd['message']) && is_array($upd['message'])) {
         $msg      = $upd['message'];
         $chatId   = (string) ($msg['chat']['id'] ?? '');
+        $chatType = strtolower((string) ($msg['chat']['type'] ?? 'private'));
         $text     = trim((string) ($msg['text'] ?? ''));
         $fromUser = (string) ($msg['from']['username'] ?? $msg['from']['first_name'] ?? '');
 
@@ -420,9 +551,13 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             return;
         }
 
+        // Normalisasi command dengan suffix @NamaBot (agar jalan juga di grup Telegram)
+        $cmd = strtolower(explode(' ', $text, 2)[0]);
+        $cmd = preg_replace('/@[A-Za-z0-9_]+$/', '', $cmd) ?? $cmd;
+
         $user = botGetUserByChatId($pdo, $chatId);
 
-        if ($text === '/id') {
+        if ($cmd === '/id') {
             botRequest('sendMessage', [
                 'chat_id'    => $chatId,
                 'text'       => "🆔 Chat ID Anda: <code>" . botEsc($chatId) . '</code>',
@@ -431,7 +566,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             return;
         }
 
-        if ($text === '/start' || $text === '/menu' || $text === '/help') {
+        if ($cmd === '/start' || $cmd === '/menu' || $cmd === '/help') {
             [$textMsg, $kb] = botGetMainMenu($pdo, $chatId, $cfg);
             botRequest('sendMessage', [
                 'chat_id'      => $chatId,
@@ -442,8 +577,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             return;
         }
 
-        // Link akun otomatis bila user belum tertaut dan mengirim username web
-        if (!$user && $text !== '' && !str_starts_with($text, '/')) {
+        // Link akun otomatis bila user belum tertaut dan mengirim username web di chat pribadi
+        if (!$user && $chatType === 'private' && $text !== '' && !str_starts_with($text, '/')) {
             $st = $pdo->prepare('SELECT id, username, chat_id FROM users WHERE LOWER(username) = LOWER(:u) AND is_active = 1 LIMIT 1');
             $st->execute([':u' => $text]);
             $found = $st->fetch(PDO::FETCH_ASSOC);
@@ -531,7 +666,15 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
     }
 
     // 3. STARLINK TELEMETRY (ADMIN)
-    if ($data === 'pop_starlink' && $isAdmin) {
+    if ($data === 'pop_starlink') {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Menu ini khusus admin.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
         $res = botGetStarlinkStatus($cfg);
         $kb  = [[
             ['text' => '🔄 Refresh', 'callback_data' => 'pop_starlink'],
@@ -548,13 +691,113 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         return;
     }
 
-    // 4. ACC / TOLAK TOPUP (ADMIN, SQLITE ATOMIC)
-    if ((str_starts_with($data, 'acc_tp_') || str_starts_with($data, 'acc_web_')) && $isAdmin) {
+    // 4a. ACC / TOLAK DEPOSIT BERBASIS TIKET AGENDA (ATOMIC, ANTI DOUBLE-ACC)
+    if (str_starts_with($data, 'acc_dep_') || str_starts_with($data, 'rej_dep_')) {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Hanya admin yang dapat memproses deposit.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+
+        $isApprove = str_starts_with($data, 'acc_dep_');
+        $ticketId  = (int) substr($data, 8);
+        $actor     = $user ? ((string) $user['username'] . ' (Telegram)') : 'Admin (Telegram)';
+
+        if ($ticketId <= 0) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ ID tiket deposit tidak valid.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+
+        try {
+            if ($isApprove) {
+                $info = agendaApproveDepositTicket($ticketId, $actor, 0);
+                $statusMsg = botFormatDepositStatusMessage($info, 'approved', $actor);
+                botSyncDepositAdminMessages($info, $statusMsg, $cfg, $chatId, $msgId);
+
+                $targetChatId = trim((string) ($info['chat_id'] ?? ''));
+                if ($targetChatId !== '') {
+                    botRequest('sendMessage', [
+                        'chat_id'    => $targetChatId,
+                        'text'       => "💰 <b>TOPUP / DEPOSIT BERHASIL (SUKSES)!</b>\n"
+                            . 'Tiket: <code>' . botEsc((string) $info['ticket_no']) . "</code>\n"
+                            . 'Saldo ditambahkan: <b>Rp ' . number_format((int) $info['amount'], 0, ',', '.') . "</b>\n"
+                            . 'Saldo sekarang: <b>Rp ' . number_format((int) $info['balance_after'], 0, ',', '.') . "</b>\n"
+                            . 'Disetujui oleh: <b>' . botEsc($actor) . '</b>',
+                        'parse_mode' => 'HTML',
+                    ], $cfg);
+                }
+
+                botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Deposit disetujui (SUKSES)!'], $cfg);
+            } else {
+                $info = agendaRejectDepositTicket($ticketId, $actor, 0);
+                $statusMsg = botFormatDepositStatusMessage($info, 'rejected', $actor);
+                botSyncDepositAdminMessages($info, $statusMsg, $cfg, $chatId, $msgId);
+
+                $targetChatId = trim((string) ($info['chat_id'] ?? ''));
+                if ($targetChatId !== '') {
+                    botRequest('sendMessage', [
+                        'chat_id'    => $targetChatId,
+                        'text'       => "❌ <b>Permintaan deposit Anda ditolak oleh admin.</b>\n"
+                            . 'Tiket: <code>' . botEsc((string) $info['ticket_no']) . "</code>\n"
+                            . 'Nominal: <b>Rp ' . number_format((int) $info['amount'], 0, ',', '.') . "</b>\n"
+                            . 'Silakan hubungi admin jika ada kesalahan.',
+                        'parse_mode' => 'HTML',
+                    ], $cfg);
+                }
+
+                botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => 'Permintaan deposit ditolak.'], $cfg);
+            }
+        } catch (Throwable $e) {
+            // Jika tiket sudah diproses via Web / admin lain, sinkronkan tampilan pesan ini agar tombol hilang
+            $existing = function_exists('agendaGetTicketById') ? agendaGetTicketById($ticketId, 0) : null;
+            if (is_array($existing) && in_array((string) ($existing['status'] ?? ''), ['selesai', 'batal'], true)) {
+                $stNow   = (string) $existing['status'] === 'selesai' ? 'approved' : 'rejected';
+                $actorDb = trim((string) ($existing['technician'] ?? '')) ?: 'Admin Web';
+                $msgSync = botFormatDepositStatusMessage($existing, $stNow, $actorDb);
+                botSyncDepositAdminMessages($existing, $msgSync, $cfg, $chatId, $msgId);
+                botRequest('answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => $stNow === 'approved'
+                        ? 'ℹ️ Tiket ini sudah di-ACC sebelumnya oleh ' . $actorDb . '.'
+                        : 'ℹ️ Tiket ini sudah ditolak sebelumnya oleh ' . $actorDb . '.',
+                    'show_alert'        => true,
+                ], $cfg);
+                return;
+            }
+            error_log('[bot] dep callback error: ' . $e->getMessage());
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ ' . mb_substr($e->getMessage(), 0, 180),
+                'show_alert'        => true,
+            ], $cfg);
+        }
+        return;
+    }
+
+    // 4b. ACC / TOLAK TOPUP LEGACY (acc_tp_, acc_web_, rej_tp_, rej_web_ — ATOMIC + CEK TIKET)
+    if (str_starts_with($data, 'acc_tp_') || str_starts_with($data, 'acc_web_')) {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Hanya admin yang dapat menyetujui topup.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+
         $isWeb    = str_starts_with($data, 'acc_web_');
         $rest     = substr($data, $isWeb ? 8 : 7); // "{target}_{amount}"
         $lastPos  = strrpos($rest, '_');
         $targetId = $lastPos !== false ? substr($rest, 0, $lastPos) : '';
         $amount   = $lastPos !== false ? (int) substr($rest, $lastPos + 1) : 0;
+        $actor    = $user ? ((string) $user['username'] . ' (Telegram)') : 'Admin (Telegram)';
 
         if ($targetId === '' || $amount <= 0) {
             botRequest('answerCallbackQuery', [
@@ -566,7 +809,6 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         }
 
         try {
-            $pdo->beginTransaction();
             if ($isWeb) {
                 $st = $pdo->prepare('SELECT id, username, chat_id, balance FROM users WHERE LOWER(username) = LOWER(:t) LIMIT 1');
             } else {
@@ -576,7 +818,6 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             $targetUser = $st->fetch(PDO::FETCH_ASSOC);
 
             if (!$targetUser) {
-                $pdo->rollBack();
                 botRequest('answerCallbackQuery', [
                     'callback_query_id' => $cbId,
                     'text'              => '❌ Akun seller tidak ditemukan di database.',
@@ -585,18 +826,79 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                 return;
             }
 
-            $uid        = (int) $targetUser['id'];
-            $realName   = (string) $targetUser['username'];
-            $saldoAkhir = (int) ($targetUser['balance'] ?? 0) + $amount;
+            $realName = (string) $targetUser['username'];
 
-            $updBal = $pdo->prepare('UPDATE users SET balance = :b WHERE id = :id');
-            $updBal->execute([':b' => $saldoAkhir, ':id' => $uid]);
+            // Cek tiket deposit agenda_tickets terlebih dahulu agar tidak double-ACC dengan Web!
+            $openTicket = null;
+            $lastTicket = null;
+            if (function_exists('agendaEnsureTable')) {
+                $apdo = agendaEnsureTable();
+                $tSt  = $apdo->prepare(
+                    "SELECT * FROM agenda_tickets
+                     WHERE type = 'deposit'
+                       AND LOWER(customer_name) = LOWER(:u)
+                       AND package_amount = :amt
+                     ORDER BY CASE status WHEN 'baru' THEN 0 WHEN 'proses' THEN 1 ELSE 2 END, id DESC
+                     LIMIT 1"
+                );
+                $tSt->execute([':u' => $realName, ':amt' => $amount]);
+                $lastTicket = $tSt->fetch(PDO::FETCH_ASSOC) ?: null;
+                if (is_array($lastTicket) && in_array((string) ($lastTicket['status'] ?? ''), ['baru', 'proses'], true)) {
+                    $openTicket = $lastTicket;
+                }
+            }
 
-            $insLog = $pdo->prepare(
+            if (is_array($openTicket) && !empty($openTicket['id'])) {
+                $info = agendaApproveDepositTicket((int) $openTicket['id'], $actor, 0);
+                $statusMsg = botFormatDepositStatusMessage($info, 'approved', $actor);
+                botSyncDepositAdminMessages($info, $statusMsg, $cfg, $chatId, $msgId);
+
+                $targetChatId = trim((string) ($info['chat_id'] ?? ''));
+                if ($targetChatId !== '') {
+                    botRequest('sendMessage', [
+                        'chat_id'    => $targetChatId,
+                        'text'       => "💰 <b>TOPUP / DEPOSIT BERHASIL (SUKSES)!</b>\n"
+                            . 'Tiket: <code>' . botEsc((string) $info['ticket_no']) . "</code>\n"
+                            . 'Saldo ditambahkan: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
+                            . 'Saldo sekarang: <b>Rp ' . number_format((int) $info['balance_after'], 0, ',', '.') . '</b>',
+                        'parse_mode' => 'HTML',
+                    ], $cfg);
+                }
+                botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Topup disetujui.'], $cfg);
+                return;
+            }
+
+            // Jika tiket sudah berstatus selesai/batal (mis. sudah di-ACC via Web), JANGAN tambah saldo lagi!
+            if (is_array($lastTicket) && in_array((string) ($lastTicket['status'] ?? ''), ['selesai', 'batal'], true)) {
+                $stNow   = (string) $lastTicket['status'] === 'selesai' ? 'approved' : 'rejected';
+                $actorDb = trim((string) ($lastTicket['technician'] ?? '')) ?: 'Admin Web';
+                $statusMsg = botFormatDepositStatusMessage($lastTicket, $stNow, $actorDb);
+                botSyncDepositAdminMessages($lastTicket, $statusMsg, $cfg, $chatId, $msgId);
+                botRequest('answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => $stNow === 'approved'
+                        ? 'ℹ️ Request saldo ini sudah di-ACC sebelumnya oleh ' . $actorDb . '.'
+                        : 'ℹ️ Request saldo ini sudah ditolak sebelumnya oleh ' . $actorDb . '.',
+                    'show_alert'        => true,
+                ], $cfg);
+                return;
+            }
+
+            // Fallback untuk pesan lama yang belum punya tiket agenda_tickets
+            $pdo->exec('BEGIN IMMEDIATE');
+            $reSt = $pdo->prepare('SELECT id, username, chat_id, balance FROM users WHERE id = :id LIMIT 1');
+            $reSt->execute([':id' => (int) $targetUser['id']]);
+            $freshUser  = $reSt->fetch(PDO::FETCH_ASSOC);
+            $uid        = (int) ($freshUser['id'] ?? $targetUser['id']);
+            $saldoAkhir = (int) ($freshUser['balance'] ?? 0) + $amount;
+
+            $pdo->prepare('UPDATE users SET balance = :b WHERE id = :id')
+                ->execute([':b' => $saldoAkhir, ':id' => $uid]);
+
+            $pdo->prepare(
                 'INSERT INTO topup_logs (user_id, seller_name, amount, balance_after, message, is_read, created_at)
                  VALUES (:uid, :sn, :amt, :after, :msg, 0, :dt)'
-            );
-            $insLog->execute([
+            )->execute([
                 ':uid'   => $uid,
                 ':sn'    => $realName,
                 ':amt'   => $amount,
@@ -604,17 +906,13 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                 ':msg'   => 'Topup ACC via Telegram Bot',
                 ':dt'    => date('Y-m-d H:i:s'),
             ]);
-            $pdo->commit();
-
-            if (function_exists('agendaSyncDepositBySeller')) {
-                agendaSyncDepositBySeller($realName, $amount, 'selesai', 'Telegram Bot');
-            }
+            $pdo->exec('COMMIT');
 
             $targetChatId = trim((string) ($targetUser['chat_id'] ?? ''));
             if ($targetChatId !== '') {
                 botRequest('sendMessage', [
                     'chat_id'    => $targetChatId,
-                    'text'       => "💰 <b>TOPUP BERHASIL!</b>\n"
+                    'text'       => "💰 <b>TOPUP BERHASIL (SUKSES)!</b>\n"
                         . 'Saldo ditambahkan: <b>Rp ' . number_format($amount, 0, ',', '.') . "</b>\n"
                         . 'Saldo sekarang: <b>Rp ' . number_format($saldoAkhir, 0, ',', '.') . '</b>',
                     'parse_mode' => 'HTML',
@@ -622,15 +920,16 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             }
 
             botRequest('editMessageText', [
-                'chat_id'    => $chatId,
-                'message_id' => $msgId,
-                'text'       => '✅ Topup <b>' . botEsc($realName) . '</b> sebesar <b>Rp ' . number_format($amount, 0, ',', '.') . "</b> berhasil!\nSaldo akhir: Rp " . number_format($saldoAkhir, 0, ',', '.'),
-                'parse_mode' => 'HTML',
+                'chat_id'      => $chatId,
+                'message_id'   => $msgId,
+                'text'         => '✅ Topup <b>' . botEsc($realName) . '</b> sebesar <b>Rp ' . number_format($amount, 0, ',', '.') . "</b> berhasil!\nSaldo akhir: Rp " . number_format($saldoAkhir, 0, ',', '.'),
+                'parse_mode'   => 'HTML',
+                'reply_markup' => ['inline_keyboard' => []],
             ], $cfg);
             botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Topup disetujui.'], $cfg);
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
-                $pdo->rollBack();
+                $pdo->exec('ROLLBACK');
             }
             error_log('[bot] acc topup error: ' . $e->getMessage());
             botRequest('answerCallbackQuery', [
@@ -642,9 +941,19 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         return;
     }
 
-    if ((str_starts_with($data, 'rej_tp_') || str_starts_with($data, 'rej_web_')) && $isAdmin) {
+    if (str_starts_with($data, 'rej_tp_') || str_starts_with($data, 'rej_web_')) {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Hanya admin yang dapat menolak topup.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+
         $isWeb    = str_starts_with($data, 'rej_web_');
         $targetId = substr($data, $isWeb ? 8 : 7);
+        $actor    = $user ? ((string) $user['username'] . ' (Telegram)') : 'Admin (Telegram)';
 
         if ($isWeb) {
             $st = $pdo->prepare('SELECT username, chat_id FROM users WHERE LOWER(username) = LOWER(:t) LIMIT 1');
@@ -652,10 +961,24 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             $st = $pdo->prepare('SELECT username, chat_id FROM users WHERE chat_id = :t LIMIT 1');
         }
         $st->execute([':t' => $targetId]);
-        $tUser = $st->fetch(PDO::FETCH_ASSOC);
+        $tUser    = $st->fetch(PDO::FETCH_ASSOC);
+        $realName = (string) ($tUser['username'] ?? $targetId);
 
-        if (function_exists('agendaSyncDepositBySeller')) {
-            agendaSyncDepositBySeller((string) ($tUser['username'] ?? $targetId), 0, 'batal', 'Telegram Bot');
+        $synced = function_exists('agendaSyncDepositBySeller')
+            ? agendaSyncDepositBySeller($realName, 0, 'batal', $actor)
+            : null;
+
+        if (is_array($synced)) {
+            $statusMsg = botFormatDepositStatusMessage($synced, 'rejected', $actor);
+            botSyncDepositAdminMessages($synced, $statusMsg, $cfg, $chatId, $msgId);
+        } else {
+            botRequest('editMessageText', [
+                'chat_id'      => $chatId,
+                'message_id'   => $msgId,
+                'text'         => '❌ Permintaan topup <b>' . botEsc($realName) . '</b> telah ditolak.',
+                'parse_mode'   => 'HTML',
+                'reply_markup' => ['inline_keyboard' => []],
+            ], $cfg);
         }
 
         if ($tUser && !empty($tUser['chat_id'])) {
@@ -665,18 +988,20 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                 'parse_mode' => 'HTML',
             ], $cfg);
         }
-        botRequest('editMessageText', [
-            'chat_id'    => $chatId,
-            'message_id' => $msgId,
-            'text'       => '❌ Permintaan topup <b>' . botEsc((string) ($tUser['username'] ?? $targetId)) . '</b> telah ditolak.',
-            'parse_mode' => 'HTML',
-        ], $cfg);
         botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => 'Permintaan ditolak.'], $cfg);
         return;
     }
 
     // 5. MONITORING MIKROTIK (ADMIN)
-    if (str_starts_with($data, 'pop_') && $isAdmin) {
+    if (str_starts_with($data, 'pop_')) {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Menu ini khusus admin.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
         $API = botConnectMikrotik($cfg);
         if (!$API) {
             botRequest('answerCallbackQuery', [
@@ -756,7 +1081,23 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
     }
 
     // 6. ACS MONITORING (ADMIN)
-    if ($data === 'acs_all' && $isAdmin) {
+    if ($data === 'acs_all') {
+        if (!$isAdmin) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Menu ini khusus admin.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+        if (!function_exists('curl_init')) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ cURL tidak tersedia di PHP.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
         $acsUrl = trim((string) ($cfg['acs_url'] ?? ''));
         if ($acsUrl === '') {
             botRequest('answerCallbackQuery', [
@@ -848,7 +1189,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         foreach ($rates as $r) {
             $priceLbl = number_format($r['cost'], 0, ',', '.');
             $row[]    = [
-                'text'          => '🎟 ' . $r['name'],
+                'text'          => '🎟 ' . $r['name'] . ' (Rp ' . $priceLbl . ')',
                 'callback_data' => 'vchbuat_' . $r['id'],
             ];
             if (count($row) === 2) {
@@ -924,7 +1265,25 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         }
 
         try {
-            $vc        = botRandomCode((int) $sel['length']);
+            $vc = '';
+            for ($attempt = 0; $attempt < 15; $attempt++) {
+                $cand   = botRandomCode((int) $sel['length'], (string) ($sel['comment_prefix'] ?? ''));
+                $exists = $API->comm('/ip/hotspot/user/print', ['?name=' . $cand]);
+                if (empty($exists)) {
+                    $vc = $cand;
+                    break;
+                }
+            }
+            if ($vc === '') {
+                $API->disconnect();
+                botRequest('answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => '❌ Gagal membuat kode voucher unik di MikroTik.',
+                    'show_alert'        => true,
+                ], $cfg);
+                return;
+            }
+
             $limitByte = botLimitBytesToRouterOs((string) $sel['limit_bytes']);
             $payload   = [
                 'name'     => $vc,
@@ -936,16 +1295,98 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                 $payload['limit-bytes-total'] = $limitByte;
             }
 
-            $API->comm('/ip/hotspot/user/add', $payload);
-            $API->disconnect();
+            $addRes = $API->comm('/ip/hotspot/user/add', $payload);
+            if (is_array($addRes) && isset($addRes['!trap'])) {
+                $trapMsg = (string) ($addRes['!trap'][0]['message'] ?? 'Error MikroTik');
+                $API->disconnect();
+                botRequest('answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => '❌ MikroTik menolak: ' . mb_substr($trapMsg, 0, 150),
+                    'show_alert'        => true,
+                ], $cfg);
+                return;
+            }
 
             // Potong saldo atomik di SQLite
-            $pdo->beginTransaction();
+            $pdo->exec('BEGIN IMMEDIATE');
+            $stBal = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
+            $stBal->execute([':id' => (int) $user['id']]);
+            $balBefore = (int) $stBal->fetchColumn();
+
             $stDed = $pdo->prepare('UPDATE users SET balance = balance - :c WHERE id = :id AND balance >= :c2');
             $stDed->execute([':c' => $cost, ':id' => (int) $user['id'], ':c2' => $cost]);
-            $pdo->commit();
+            if ($stDed->rowCount() <= 0) {
+                $pdo->exec('ROLLBACK');
+                // Hapus voucher yang terlanjur dibuat agar konsisten
+                $createdRows = $API->comm('/ip/hotspot/user/print', ['?name=' . $vc]);
+                if (is_array($createdRows)) {
+                    foreach ($createdRows as $cr) {
+                        if (!empty($cr['.id'])) {
+                            $API->comm('/ip/hotspot/user/remove', ['.id' => $cr['.id']]);
+                        }
+                    }
+                }
+                $API->disconnect();
+                botRequest('answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => '❌ Saldo tidak mencukupi. Transaksi dibatalkan.',
+                    'show_alert'        => true,
+                ], $cfg);
+                return;
+            }
 
-            $sisaBal = max(0, $curBal - $cost);
+            $sisaBal = max(0, $balBefore - $cost);
+
+            // Catat log voucher agar tampil di Seller Dashboard
+            try {
+                $pdo->exec("
+                    CREATE TABLE IF NOT EXISTS seller_voucher_logs (
+                        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id        INTEGER NOT NULL,
+                        seller_name    TEXT NOT NULL,
+                        profile_id     INTEGER NOT NULL DEFAULT 0,
+                        profile_name   TEXT NOT NULL DEFAULT '',
+                        profile_code   TEXT NOT NULL DEFAULT '',
+                        voucher_code   TEXT NOT NULL,
+                        sell_price     INTEGER NOT NULL DEFAULT 0,
+                        cost_price     INTEGER NOT NULL DEFAULT 0,
+                        profit         INTEGER NOT NULL DEFAULT 0,
+                        balance_before INTEGER NOT NULL DEFAULT 0,
+                        balance_after  INTEGER NOT NULL DEFAULT 0,
+                        limit_bytes    INTEGER NOT NULL DEFAULT 0,
+                        validity       TEXT NOT NULL DEFAULT '',
+                        created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+                    )
+                ");
+                $pdo->prepare(
+                    'INSERT INTO seller_voucher_logs
+                        (user_id, seller_name, profile_id, profile_name, profile_code, voucher_code,
+                         sell_price, cost_price, profit, balance_before, balance_after, limit_bytes, validity, created_at)
+                     VALUES
+                        (:uid, :sn, :pid, :pname, :pcode, :vc, :sell, :cost, :profit, :bbef, :baft, :lbytes, :val, :cat)'
+                )->execute([
+                    ':uid'    => (int) $user['id'],
+                    ':sn'     => (string) $user['username'],
+                    ':pid'    => (int) $sel['id'],
+                    ':pname'  => (string) $sel['name'],
+                    ':pcode'  => (string) $sel['profile'],
+                    ':vc'     => $vc,
+                    ':sell'   => (int) $sel['amount'],
+                    ':cost'   => $cost,
+                    ':profit' => max(0, (int) $sel['amount'] - $cost),
+                    ':bbef'   => $balBefore,
+                    ':baft'   => $sisaBal,
+                    ':lbytes' => (int) preg_replace('/\D+/', '', (string) ($sel['limit_bytes'] ?? '0')),
+                    ':val'    => (string) $sel['validity'],
+                    ':cat'    => date('Y-m-d H:i:s'),
+                ]);
+            } catch (Throwable $logErr) {
+                error_log('[bot] seller_voucher_logs insert error: ' . $logErr->getMessage());
+            }
+
+            $pdo->exec('COMMIT');
+            $API->disconnect();
+
             $mtDns   = (string) ($cfg['mt_dns'] ?? 'hotspot.local');
             $waText  = "*{$brand}*\nKode: {$vc}\nPaket: {$sel['name']}\nLogin: http://{$mtDns}";
             $dataLbl = $sel['limit_bytes'] !== '' ? ($sel['limit_bytes'] . (ctype_digit($sel['limit_bytes']) ? ' GB' : '')) : 'Unlimited';
@@ -972,7 +1413,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             botRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => '✅ Voucher berhasil dibuat!'], $cfg);
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
-                $pdo->rollBack();
+                $pdo->exec('ROLLBACK');
             }
             $API->disconnect();
             error_log('[bot] vchbuat error: ' . $e->getMessage());
@@ -1012,9 +1453,23 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
     }
 
     if (str_starts_with($data, 'req_')) {
-        $nom      = (int) substr($data, 4);
-        $adminCid = trim((string) ($cfg['admin_chat_id'] ?? ''));
-        if ($nom <= 0 || $adminCid === '') {
+        if (!$user) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Akun belum tertaut. Kirim /start terlebih dahulu.',
+                'show_alert'        => true,
+            ], $cfg);
+            return;
+        }
+
+        $nom          = (int) substr($data, 4);
+        $adminChatIds = $cfg['admin_chat_ids'] ?? [];
+        if (!is_array($adminChatIds) || $adminChatIds === []) {
+            $rawAdminCid  = trim((string) ($cfg['admin_chat_id'] ?? ''));
+            $adminChatIds = array_values(array_unique(array_filter(array_map('trim', explode(',', $rawAdminCid)))));
+        }
+
+        if ($nom <= 0 || $adminChatIds === []) {
             botRequest('answerCallbackQuery', [
                 'callback_query_id' => $cbId,
                 'text'              => '❌ Chat ID Admin belum diatur di Settings.',
@@ -1023,13 +1478,15 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             return;
         }
 
-        $sellerLabel = $user ? (string) $user['username'] : ('ID:' . $chatId);
+        $sellerLabel = (string) $user['username'];
+        $ticketId    = 0;
         $ticketNo    = '';
-        if ($user && function_exists('agendaCreateTicket')) {
+        if (function_exists('agendaCreateTicket')) {
             try {
                 $dep = agendaCreateTicket([
+                    'router_id'      => (int) ($cfg['router_id'] ?? 1),
                     'type'           => 'deposit',
-                    'customer_name'  => (string) $user['username'],
+                    'customer_name'  => $sellerLabel,
                     'phone'          => (string) ($user['phone'] ?? ''),
                     'address'        => 'Telegram Chat ID: ' . $chatId,
                     'package_name'   => 'Deposit Saldo Seller',
@@ -1038,31 +1495,66 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     'schedule_date'  => date('Y-m-d'),
                     'source'         => 'telegram_bot',
                 ]);
+                $ticketId = (int) ($dep['id'] ?? 0);
                 $ticketNo = (string) ($dep['ticket_no'] ?? '');
             } catch (Throwable $e) {
                 error_log('[bot] req deposit agenda error: ' . $e->getMessage());
             }
         }
-        botRequest('sendMessage', [
-            'chat_id'    => $adminCid,
-            'text'       => "💰 <b>REQ TOPUP (TELEGRAM)</b>\n"
-                . ($ticketNo !== '' ? '🎫 Tiket: <code>' . botEsc($ticketNo) . "</code>\n" : '')
-                . '👤 Seller: <b>' . botEsc($sellerLabel) . "</b> (<code>" . botEsc($chatId) . "</code>)\n"
-                . '💵 Nominal: <b>Rp ' . number_format($nom, 0, ',', '.') . "</b>\n"
-                . '🕒 Waktu: <code>' . date('Y-m-d H:i:s') . '</code>',
-            'parse_mode'   => 'HTML',
-            'reply_markup' => json_encode([
-                'inline_keyboard' => [[
-                    ['text' => '✅ Terima', 'callback_data' => "acc_tp_{$chatId}_{$nom}"],
-                    ['text' => '❌ Tolak', 'callback_data' => "rej_tp_{$chatId}"],
-                ]],
-            ], JSON_UNESCAPED_UNICODE),
-        ], $cfg);
-        botRequest('answerCallbackQuery', [
-            'callback_query_id' => $cbId,
-            'text'              => '✅ Permintaan topup Rp ' . number_format($nom, 0, ',', '.') . ' terkirim ke admin!',
-            'show_alert'        => true,
-        ], $cfg);
+
+        $accCb = $ticketId > 0 ? "acc_dep_{$ticketId}" : "acc_tp_{$chatId}_{$nom}";
+        $rejCb = $ticketId > 0 ? "rej_dep_{$ticketId}" : "rej_tp_{$chatId}";
+        $msgText = "💰 <b>REQ TOPUP (TELEGRAM)</b>\n\n"
+            . ($ticketNo !== '' ? '🎫 Tiket: <code>' . botEsc($ticketNo) . "</code>\n" : '')
+            . '👤 Seller: <b>' . botEsc($sellerLabel) . "</b> (<code>" . botEsc($chatId) . "</code>)\n"
+            . '💵 Nominal: <b>Rp ' . number_format($nom, 0, ',', '.') . "</b>\n"
+            . "⏳ Status: <b>Menunggu ACC</b>\n"
+            . '🕒 Waktu: <code>' . date('Y-m-d H:i:s') . '</code>';
+
+        $sentMsgs = [];
+        $lastErr  = '';
+        foreach ($adminChatIds as $aCid) {
+            $sendRes = botRequest('sendMessage', [
+                'chat_id'      => $aCid,
+                'text'         => $msgText,
+                'parse_mode'   => 'HTML',
+                'reply_markup' => json_encode([
+                    'inline_keyboard' => [[
+                        ['text' => '✅ Terima', 'callback_data' => $accCb],
+                        ['text' => '❌ Tolak', 'callback_data' => $rejCb],
+                    ]],
+                ], JSON_UNESCAPED_UNICODE),
+            ], $cfg);
+            if (!empty($sendRes['ok'])) {
+                $mid = (int) ($sendRes['result']['message_id'] ?? 0);
+                if ($mid > 0) {
+                    $sentMsgs[] = [
+                        'chat_id'    => (string) ($sendRes['result']['chat']['id'] ?? $aCid),
+                        'message_id' => $mid,
+                    ];
+                }
+            } else {
+                $lastErr = (string) ($sendRes['description'] ?? 'Gagal kirim ke admin');
+            }
+        }
+
+        if ($ticketId > 0 && $sentMsgs !== [] && function_exists('agendaSetTicketTgMessages')) {
+            agendaSetTicketTgMessages($ticketId, $sentMsgs);
+        }
+
+        if ($sentMsgs !== []) {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '✅ Permintaan topup Rp ' . number_format($nom, 0, ',', '.') . ' terkirim ke admin!',
+                'show_alert'        => true,
+            ], $cfg);
+        } else {
+            botRequest('answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => '❌ Gagal mengirim permintaan ke Telegram admin' . ($lastErr !== '' ? ": {$lastErr}" : '.'),
+                'show_alert'        => true,
+            ], $cfg);
+        }
         return;
     }
 

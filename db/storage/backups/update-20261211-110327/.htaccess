@@ -1,0 +1,95 @@
+# ==========================================================================
+# Root .htaccess — Keamanan, Sembunyikan File Internal, Kompresi & Caching
+# Project: DOiTWiFi / KWHotspot
+# ==========================================================================
+
+Options -Indexes -MultiViews
+DirectoryIndex index.php index.html
+ServerSignature Off
+
+<IfModule mod_php.c>
+    php_flag display_errors Off
+    php_flag expose_php Off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag display_errors Off
+    php_flag expose_php Off
+</IfModule>
+
+# ---------- BLOKIR FILE SENSITIF (SQLite, env, backup, log, config) ----------
+<FilesMatch "(?i)\.(sqlite|sqlite3|db|db-shm|db-wal|sql|env|ini|log|bak|old|orig|sh|yml|yaml|conf|example|md)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "^\.">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# ---------- REWRITE: SEMBUNYIKAN FOLDER INTERNAL (404) ----------
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Route bersih /tagihan (huruf kecil) -> Tagihan/index.php (kompatibel Linux case-sensitive)
+    RewriteRule ^tagihan/?$ Tagihan/index.php [L,QSA]
+
+    # Blokir akses langsung ke folder sensitif root
+    RewriteRule ^(?:storage|config|db|views)/ - [R=404,L]
+
+    # Blokir modul internal shop (kecuali endpoint publik api/ppp/webhook/hotspot/coffee_check)
+    RewriteRule ^shop/(?:store|logic|gateway|qris_helper|settle|voucher|telegram)\.php$ - [R=404,L]
+
+    # Blokir ketik manual ke folder internal /simple/app/..., /simple/includes/..., dll
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*simple/(?:app|includes|partials|auth)/ [NC,OR]
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*simple/api/[^\s]+\.php [NC]
+    RewriteRule ^ - [R=404,L]
+</IfModule>
+
+# ---------- HEADER KEAMANAN ----------
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    Header always unset X-Powered-By
+    Header always unset Server
+</IfModule>
+
+# ---------- KOMPRESI BROTLI & GZIP (HALAMAN LEBIH RINGAN & KENCANG) ----------
+<IfModule mod_brotli.c>
+    AddOutputFilterByType BROTLI_COMPRESS text/html text/plain text/xml text/css text/javascript application/javascript application/x-javascript application/json image/svg+xml
+</IfModule>
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/x-javascript application/json image/svg+xml
+</IfModule>
+
+# ---------- CACHING BROWSER UNTUK ASET STATIS FRONTEND & BACKEND ----------
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 30 days"
+    ExpiresByType application/javascript "access plus 30 days"
+    ExpiresByType text/javascript "access plus 30 days"
+    ExpiresByType image/png "access plus 30 days"
+    ExpiresByType image/jpeg "access plus 30 days"
+    ExpiresByType image/webp "access plus 30 days"
+    ExpiresByType image/svg+xml "access plus 30 days"
+    ExpiresByType image/x-icon "access plus 30 days"
+    ExpiresByType font/woff2 "access plus 1 year"
+</IfModule>
+
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js|png|jpg|jpeg|webp|svg|ico|woff2)$">
+        Header set Cache-Control "public, max-age=2592000, immutable"
+    </FilesMatch>
+</IfModule>

@@ -56,6 +56,7 @@ if (!function_exists('agendaEnsureTable')) {
                     schedule_date  TEXT NOT NULL DEFAULT '',
                     technician     TEXT NOT NULL DEFAULT '',
                     source         TEXT NOT NULL DEFAULT 'portal',
+                    tg_messages    TEXT NOT NULL DEFAULT '',
                     created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
                     updated_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
                 )
@@ -83,6 +84,7 @@ if (!function_exists('agendaEnsureTable')) {
                             schedule_date  TEXT NOT NULL DEFAULT '',
                             technician     TEXT NOT NULL DEFAULT '',
                             source         TEXT NOT NULL DEFAULT 'portal',
+                            tg_messages    TEXT NOT NULL DEFAULT '',
                             created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
                             updated_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
                         )
@@ -107,11 +109,14 @@ if (!function_exists('agendaEnsureTable')) {
                 error_log('agendaEnsureTable migration: ' . $e->getMessage());
             }
 
-            // Tambah kolom router_id & ikatkan data lama ke router utama pertama
+            // Tambah kolom router_id & tg_messages, serta ikatkan data lama ke router utama pertama
             try {
                 $cols = $pdo->query('PRAGMA table_info(agenda_tickets)')->fetchAll(PDO::FETCH_COLUMN, 1) ?: [];
                 if (!in_array('router_id', $cols, true)) {
                     $pdo->exec('ALTER TABLE agenda_tickets ADD COLUMN router_id INTEGER NOT NULL DEFAULT 0');
+                }
+                if (!in_array('tg_messages', $cols, true)) {
+                    $pdo->exec("ALTER TABLE agenda_tickets ADD COLUMN tg_messages TEXT NOT NULL DEFAULT ''");
                 }
                 $firstRid = (int) ($pdo->query('SELECT id FROM mikrotik_devices ORDER BY is_active DESC, id ASC LIMIT 1')->fetchColumn() ?: 1);
                 if ($firstRid <= 0) {
@@ -219,6 +224,7 @@ if (!function_exists('agendaCreateTicket')) {
 
         return [
             'id'             => (int) $pdo->lastInsertId(),
+            'router_id'      => $rid,
             'ticket_no'      => $ticketNo,
             'type'           => $type,
             'customer_name'  => mb_substr($name, 0, 100),
@@ -390,14 +396,72 @@ if (!function_exists('agendaDeleteTicket')) {
     }
 }
 
+if (!function_exists('agendaGetTicketById')) {
+    /**
+     * Ambil 1 tiket berdasarkan ID.
+     * Pass $routerId = 0 untuk melewati filter router (mis. dari Bot Telegram global).
+     */
+    function agendaGetTicketById(int $id, ?int $routerId = null): ?array
+    {
+        if ($id <= 0) {
+            return null;
+        }
+        $pdo = agendaEnsureTable();
+        if ($routerId === 0) {
+            $st = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id LIMIT 1');
+            $st->execute([':id' => $id]);
+        } else {
+            $rid = agendaActiveRouterId($routerId);
+            $st  = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id AND router_id = :rid LIMIT 1');
+            $st->execute([':id' => $id, ':rid' => $rid]);
+        }
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return is_array($row) ? $row : null;
+    }
+}
+
+if (!function_exists('agendaSetTicketTgMessages')) {
+    /**
+     * Simpan daftar message_id Telegram admin yang terkirim untuk tiket deposit
+     * agar bisa diubah menjadi SUKSES/DITOLAK saat diproses via Web atau Bot.
+     *
+     * @param array<int, array{chat_id: string|int, message_id: int}> $messages
+     */
+    function agendaSetTicketTgMessages(int $id, array $messages): bool
+    {
+        if ($id <= 0) {
+            return false;
+        }
+        $clean = [];
+        foreach ($messages as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $cid = trim((string) ($m['chat_id'] ?? ''));
+            $mid = (int) ($m['message_id'] ?? 0);
+            if ($cid !== '' && $mid > 0) {
+                $clean[] = ['chat_id' => $cid, 'message_id' => $mid];
+            }
+        }
+        $pdo = agendaEnsureTable();
+        $st  = $pdo->prepare('UPDATE agenda_tickets SET tg_messages = :tg, updated_at = :upd WHERE id = :id');
+        return $st->execute([
+            ':tg'  => $clean === [] ? '' : (string) json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ':upd' => date('Y-m-d H:i:s'),
+            ':id'  => $id,
+        ]);
+    }
+}
+
 if (!function_exists('agendaApproveDepositTicket')) {
     /**
      * ACC tiket deposit seller secara atomik:
      * tambah saldo seller di tabel users, catat di topup_logs, dan tandai tiket selesai.
+     * Pass $routerId = 0 untuk melewati filter router (mis. dari Bot Telegram global).
      *
      * @return array<string, mixed>
      */
-    function agendaApproveDepositTicket(int $id, string $adminName = 'admin'): array
+    function agendaApproveDepositTicket(int $id, string $adminName = 'admin', ?int $routerId = null): array
     {
         if ($id <= 0) {
             throw new RuntimeException('ID tiket deposit tidak valid.');
@@ -419,9 +483,14 @@ if (!function_exists('agendaApproveDepositTicket')) {
 
         $pdo->exec('BEGIN IMMEDIATE');
         try {
-            $rid = agendaActiveRouterId();
-            $st = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id AND router_id = :rid LIMIT 1');
-            $st->execute([':id' => $id, ':rid' => $rid]);
+            if ($routerId === 0) {
+                $st = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id LIMIT 1');
+                $st->execute([':id' => $id]);
+            } else {
+                $rid = agendaActiveRouterId($routerId);
+                $st  = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id AND router_id = :rid LIMIT 1');
+                $st->execute([':id' => $id, ':rid' => $rid]);
+            }
             $ticket = $st->fetch(PDO::FETCH_ASSOC);
 
             if (!is_array($ticket) || ($ticket['type'] ?? '') !== 'deposit') {
@@ -480,6 +549,8 @@ if (!function_exists('agendaApproveDepositTicket')) {
             $pdo->exec('COMMIT');
 
             return [
+                'ticket_id'      => $id,
+                'router_id'      => (int) ($ticket['router_id'] ?? 0),
                 'ticket_no'      => $ticketNo,
                 'seller_name'    => $realName,
                 'amount'         => $amount,
@@ -487,6 +558,80 @@ if (!function_exists('agendaApproveDepositTicket')) {
                 'balance_after'  => $balAfter,
                 'chat_id'        => trim((string) ($user['chat_id'] ?? '')),
                 'phone'          => trim((string) ($user['phone'] ?? '')),
+                'tg_messages'    => trim((string) ($ticket['tg_messages'] ?? '')),
+            ];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->exec('ROLLBACK');
+            }
+            throw $e;
+        }
+    }
+}
+
+if (!function_exists('agendaRejectDepositTicket')) {
+    /**
+     * Tolak tiket deposit seller secara atomik (cegah tolak ulang / tolak tiket yang sudah ACC).
+     * Pass $routerId = 0 untuk melewati filter router (mis. dari Bot Telegram global).
+     *
+     * @return array<string, mixed>
+     */
+    function agendaRejectDepositTicket(int $id, string $adminName = 'admin', ?int $routerId = null): array
+    {
+        if ($id <= 0) {
+            throw new RuntimeException('ID tiket deposit tidak valid.');
+        }
+
+        $pdo = agendaEnsureTable();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            if ($routerId === 0) {
+                $st = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id LIMIT 1');
+                $st->execute([':id' => $id]);
+            } else {
+                $rid = agendaActiveRouterId($routerId);
+                $st  = $pdo->prepare('SELECT * FROM agenda_tickets WHERE id = :id AND router_id = :rid LIMIT 1');
+                $st->execute([':id' => $id, ':rid' => $rid]);
+            }
+            $ticket = $st->fetch(PDO::FETCH_ASSOC);
+
+            if (!is_array($ticket) || ($ticket['type'] ?? '') !== 'deposit') {
+                throw new RuntimeException('Tiket deposit tidak ditemukan.');
+            }
+            if (in_array((string) ($ticket['status'] ?? ''), ['selesai', 'batal'], true)) {
+                throw new RuntimeException('Tiket deposit ' . $ticket['ticket_no'] . ' sudah diproses (' . strtoupper((string) $ticket['status']) . ').');
+            }
+
+            $sellerUsername = trim((string) ($ticket['customer_name'] ?? ''));
+            $amount         = max(0, (int) ($ticket['package_amount'] ?? 0));
+            $ticketNo       = (string) ($ticket['ticket_no'] ?? '');
+            $now            = date('Y-m-d H:i:s');
+
+            $pdo->prepare(
+                "UPDATE agenda_tickets
+                 SET status = 'batal', technician = :tech, updated_at = :upd
+                 WHERE id = :id"
+            )->execute([
+                ':tech' => $adminName !== '' ? $adminName : 'admin',
+                ':upd'  => $now,
+                ':id'   => $id,
+            ]);
+
+            $uSt = $pdo->prepare('SELECT username, chat_id, phone FROM users WHERE LOWER(username) = LOWER(:u) LIMIT 1');
+            $uSt->execute([':u' => $sellerUsername]);
+            $user = $uSt->fetch(PDO::FETCH_ASSOC) ?: [];
+
+            $pdo->exec('COMMIT');
+
+            return [
+                'ticket_id'   => $id,
+                'router_id'   => (int) ($ticket['router_id'] ?? 0),
+                'ticket_no'   => $ticketNo,
+                'seller_name' => (string) ($user['username'] ?? $sellerUsername),
+                'amount'      => $amount,
+                'chat_id'     => trim((string) ($user['chat_id'] ?? '')),
+                'phone'       => trim((string) ($user['phone'] ?? '')),
+                'tg_messages' => trim((string) ($ticket['tg_messages'] ?? '')),
             ];
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -500,17 +645,19 @@ if (!function_exists('agendaApproveDepositTicket')) {
 if (!function_exists('agendaSyncDepositBySeller')) {
     /**
      * Sinkronkan status tiket deposit terbaru milik seller (mis. saat ACC/Tolak via Telegram Bot).
+     *
+     * @return array<string, mixed>|null
      */
-    function agendaSyncDepositBySeller(string $sellerUsername, int $amount, string $newStatus, string $actor = 'Telegram Bot'): void
+    function agendaSyncDepositBySeller(string $sellerUsername, int $amount, string $newStatus, string $actor = 'Telegram Bot'): ?array
     {
         if (!in_array($newStatus, ['selesai', 'batal'], true) || trim($sellerUsername) === '') {
-            return;
+            return null;
         }
         try {
             $pdo = agendaEnsureTable();
             if ($amount > 0) {
                 $st = $pdo->prepare(
-                    "SELECT id FROM agenda_tickets
+                    "SELECT * FROM agenda_tickets
                      WHERE type = 'deposit'
                        AND LOWER(customer_name) = LOWER(:u)
                        AND package_amount = :amt
@@ -520,7 +667,7 @@ if (!function_exists('agendaSyncDepositBySeller')) {
                 $st->execute([':u' => trim($sellerUsername), ':amt' => $amount]);
             } else {
                 $st = $pdo->prepare(
-                    "SELECT id FROM agenda_tickets
+                    "SELECT * FROM agenda_tickets
                      WHERE type = 'deposit'
                        AND LOWER(customer_name) = LOWER(:u)
                        AND status IN ('baru','proses')
@@ -528,19 +675,21 @@ if (!function_exists('agendaSyncDepositBySeller')) {
                 );
                 $st->execute([':u' => trim($sellerUsername)]);
             }
-            $tid = (int) ($st->fetchColumn() ?: 0);
-            if ($tid > 0) {
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            if (is_array($row) && !empty($row['id'])) {
                 $pdo->prepare(
                     'UPDATE agenda_tickets SET status = :st, technician = :act, updated_at = :upd WHERE id = :id'
                 )->execute([
                     ':st'  => $newStatus,
                     ':act' => $actor,
                     ':upd' => date('Y-m-d H:i:s'),
-                    ':id'  => $tid,
+                    ':id'  => (int) $row['id'],
                 ]);
+                return $row;
             }
         } catch (Throwable $e) {
             error_log('agendaSyncDepositBySeller: ' . $e->getMessage());
         }
+        return null;
     }
 }
