@@ -5,8 +5,12 @@
  * Path       : simple/api/remote.php
  * Route      : GET/POST /simple/rpc/remote
  *
- * Memungkinkan Admin membuka Web UI perangkat lokal/VPN (ONT, Router, AP)
- * langsung di dalam aplikasi meskipun panel diakses dari internet (HTTPS).
+ * Mendukung:
+ *   - Login cookie berbasis Set-Cookie maupun JavaScript document.cookie
+ *   - HTTP Basic / Digest Auth (401) lewat form login in-app
+ *   - Form POST & GET (termasuk form tanpa action)
+ *   - Redirect 301/302/303/307/308 & <meta http-equiv="refresh">
+ *   - Interceptor fetch(), XMLHttpRequest, dan <form> submit
  * ==========================================================================
  */
 
@@ -26,21 +30,16 @@ if (!isset($_SESSION['username']) || ($_SESSION['role'] ?? '') !== 'admin') {
     exit('<h3>403 Forbidden — Silakan login sebagai Admin.</h3>');
 }
 
-// Tutup session lock lebih awal agar iframe + aset paralel tidak saling memblokir
-if (session_status() === PHP_SESSION_ACTIVE) {
-    session_write_close();
-}
-
 $target = trim((string) ($_GET['target'] ?? $_POST['__proxy_target'] ?? ''));
 $target = preg_replace('#^https?://#i', '', $target) ?? $target;
 $target = trim(explode('/', $target, 2)[0]);
 
-$scheme = strtolower(trim((string) ($_GET['scheme'] ?? 'http')));
+$scheme = strtolower(trim((string) ($_GET['scheme'] ?? $_POST['__proxy_scheme'] ?? 'http')));
 if (!in_array($scheme, ['http', 'https'], true)) {
     $scheme = 'http';
 }
 
-$port = (int) ($_GET['port'] ?? 0);
+$port = (int) ($_GET['port'] ?? $_POST['__proxy_port'] ?? 0);
 if (preg_match('/^\[?([^\]]+)\]?:(\d{1,5})$/', $target, $hm)) {
     $target = trim($hm[1]);
     if ($port <= 0) {
@@ -54,9 +53,34 @@ if ($port === 443) {
     $scheme = 'https';
 }
 
-$path = (string) ($_GET['path'] ?? '/');
+$path = (string) ($_GET['path'] ?? $_POST['__proxy_path'] ?? '/');
 if ($path === '' || $path[0] !== '/') {
     $path = '/' . ltrim($path, '/');
+}
+
+// Tangani submit form Basic/Digest Auth in-app jika ada
+$authKey = 'remote_auth_' . hash('sha256', $target . ':' . $port);
+if (isset($_POST['__proxy_basic_user'], $_POST['__proxy_basic_pass'])) {
+    $_SESSION[$authKey] = [
+        'user' => (string) $_POST['__proxy_basic_user'],
+        'pass' => (string) $_POST['__proxy_basic_pass'],
+    ];
+    $redirQs = http_build_query([
+        'target' => $target,
+        'port'   => $port,
+        'scheme' => $scheme,
+        'path'   => $path,
+    ]);
+    $proxyBaseTmp = defined('URL_REMOTE_PROXY') ? URL_REMOTE_PROXY : '/simple/rpc/remote';
+    session_write_close();
+    header('Location: ' . $proxyBaseTmp . '?' . $redirQs);
+    exit;
+}
+$savedBasicAuth = is_array($_SESSION[$authKey] ?? null) ? $_SESSION[$authKey] : null;
+
+// Tutup session lock lebih awal agar iframe + aset paralel tidak saling memblokir
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
 }
 
 // Teruskan query string tambahan milik target (selain parameter kontrol proxy)
@@ -97,7 +121,6 @@ if (strcasecmp($target, 'localhost') === 0 || $target === '0.0.0.0') {
 } elseif (filter_var($target, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
     $long = ip2long($target);
     if ($long !== false) {
-        // 127.0.0.0/8 atau 169.254.0.0/16
         if (($long & 0xFF000000) === 0x7F000000 || ($long & 0xFFFF0000) === 0xA9FE0000) {
             $isBlockedHost = true;
         }
@@ -115,7 +138,7 @@ if (!function_exists('curl_init')) {
     $renderProxyError('Ekstensi cURL Tidak Aktif', 'PHP cURL diperlukan untuk fitur Remote Web Client.', $target, $port);
 }
 
-$proxyBase = (defined('URL_REMOTE_PROXY') ? URL_REMOTE_PROXY : '/simple/rpc/remote');
+$proxyBase     = defined('URL_REMOTE_PROXY') ? URL_REMOTE_PROXY : '/simple/rpc/remote';
 $buildProxyUrl = static function (string $relPath, string $useScheme = '') use ($proxyBase, $target, $port, $scheme): string {
     $sch = $useScheme !== '' ? $useScheme : $scheme;
     if ($relPath === '' || $relPath[0] !== '/') {
@@ -149,17 +172,33 @@ if (!empty($_SERVER['HTTP_X_REQUESTED_WITH'])) {
 $reqHeaders[] = 'Referer: ' . $scheme . '://' . $target . ':' . $port . '/';
 $reqHeaders[] = 'Origin: ' . $scheme . '://' . $target . ':' . $port;
 
-// Cookie jar sementara per target agar login sesi ONT/router tetap tersimpan
+// Teruskan cookie milik router dari browser (kecuali PHPSESSID milik panel)
+$forwardCookies = [];
+if (!empty($_SERVER['HTTP_COOKIE'])) {
+    foreach (explode(';', (string) $_SERVER['HTTP_COOKIE']) as $pair) {
+        $pair = trim($pair);
+        if ($pair === '' || !str_contains($pair, '=')) {
+            continue;
+        }
+        [$ck, $cv] = explode('=', $pair, 2);
+        $ckTrim = trim($ck);
+        if ($ckTrim === '' || strcasecmp($ckTrim, 'PHPSESSID') === 0) {
+            continue;
+        }
+        $forwardCookies[] = $ckTrim . '=' . $cv;
+    }
+}
+
 $cookieDir = sys_get_temp_dir() . '/doit_remote_cookies';
 if (!is_dir($cookieDir)) {
     @mkdir($cookieDir, 0700, true);
 }
 $cookieFile = $cookieDir . '/' . hash('sha256', $target . ':' . $port) . '.txt';
 
-$execCurl = static function (string $url) use ($method, $rawInput, $reqHeaders, $cookieFile): array {
+$execCurl = static function (string $url) use ($method, $rawInput, $reqHeaders, $cookieFile, $forwardCookies, $savedBasicAuth): array {
     $respHeaders = [];
-    $ch = curl_init($url);
-    $opts = [
+    $ch          = curl_init($url);
+    $opts        = [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_CONNECTTIMEOUT => 6,
@@ -183,9 +222,24 @@ $execCurl = static function (string $url) use ($method, $rawInput, $reqHeaders, 
         },
     ];
 
+    if ($forwardCookies !== []) {
+        $opts[CURLOPT_COOKIE] = implode('; ', $forwardCookies);
+    }
+
+    if ($savedBasicAuth !== null && $savedBasicAuth['user'] !== '') {
+        $opts[CURLOPT_HTTPAUTH] = CURLAUTH_ANY;
+        $opts[CURLOPT_USERPWD]  = $savedBasicAuth['user'] . ':' . $savedBasicAuth['pass'];
+    }
+
     if ($method === 'POST') {
+        $postBody = ($rawInput !== false && $rawInput !== '') ? $rawInput : '';
+        if ($postBody === '' && !empty($_POST)) {
+            $cleanPost = $_POST;
+            unset($cleanPost['__proxy_target'], $cleanPost['__proxy_port'], $cleanPost['__proxy_scheme'], $cleanPost['__proxy_path']);
+            $postBody = http_build_query($cleanPost);
+        }
         $opts[CURLOPT_POST]       = true;
-        $opts[CURLOPT_POSTFIELDS] = ($rawInput !== false && $rawInput !== '') ? $rawInput : http_build_query($_POST);
+        $opts[CURLOPT_POSTFIELDS] = $postBody;
     } elseif ($method !== 'GET' && $method !== 'HEAD') {
         $opts[CURLOPT_CUSTOMREQUEST] = $method;
         if ($rawInput !== false && $rawInput !== '') {
@@ -215,7 +269,6 @@ $execCurl = static function (string $url) use ($method, $rawInput, $reqHeaders, 
 
 $res = $execCurl($targetUrl);
 
-// Fallback otomatis HTTP <-> HTTPS jika port 80/443 gagal atau kosong
 if (!$res['ok'] && $scheme === 'http' && $port === 80) {
     $httpsRes = $execCurl('https://' . $target . ':443' . $path);
     if ($httpsRes['ok']) {
@@ -235,7 +288,50 @@ if (!$res['ok']) {
 }
 
 $status = $res['status'] > 0 ? $res['status'] : 200;
+
+// Tangani HTTP 401 Basic / Digest Auth dengan form login in-app
+if ($status === 401 && !empty($res['headers']['www-authenticate'])) {
+    $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+    http_response_code(200);
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        . '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;padding:20px;}'
+        . '.card{max-width:380px;width:100%;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:22px;box-shadow:0 20px 45px rgba(0,0,0,.35);}'
+        . 'h3{margin:0 0 6px;font-size:17px;color:#f8fafc;}p{margin:0 0 14px;font-size:12.5px;color:#94a3b8;}'
+        . 'label{display:block;font-size:12px;font-weight:700;margin:0 0 4px;color:#cbd5e1;}'
+        . 'input{width:100%;box-sizing:border-box;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:9px;padding:9px 11px;font-size:13px;margin-bottom:12px;}'
+        . 'button{width:100%;background:#2563eb;color:#fff;border:0;border-radius:9px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;}</style></head><body>'
+        . '<div class="card"><h3>🔐 Login Perangkat (' . $esc($target . ':' . $port) . ')</h3>'
+        . '<p>Perangkat ini memerlukan autentikasi HTTP Basic/Digest.</p>'
+        . '<form method="post" action="' . $esc($buildProxyUrl($path)) . '">'
+        . '<input type="hidden" name="__proxy_target" value="' . $esc($target) . '">'
+        . '<input type="hidden" name="__proxy_port" value="' . (int) $port . '">'
+        . '<input type="hidden" name="__proxy_scheme" value="' . $esc($scheme) . '">'
+        . '<input type="hidden" name="__proxy_path" value="' . $esc($path) . '">'
+        . '<label>Username</label><input type="text" name="__proxy_basic_user" required autofocus>'
+        . '<label>Password</label><input type="password" name="__proxy_basic_pass" required>'
+        . '<button type="submit">Masuk ke Perangkat</button>'
+        . '</form></div></body></html>';
+    exit;
+}
+
 http_response_code($status);
+
+// Teruskan Set-Cookie router ke browser (tanpa PHPSESSID, hapus Domain/Secure/HttpOnly agar JS router tetap bisa membaca)
+if (!empty($res['headers']['set-cookie'])) {
+    foreach ($res['headers']['set-cookie'] as $sc) {
+        $parts = explode(';', $sc);
+        $kv    = trim(array_shift($parts) ?? '');
+        if ($kv === '' || !str_contains($kv, '=')) {
+            continue;
+        }
+        $ckName = trim(explode('=', $kv, 2)[0]);
+        if ($ckName === '' || strcasecmp($ckName, 'PHPSESSID') === 0) {
+            continue;
+        }
+        header('Set-Cookie: ' . $kv . '; Path=/', false);
+    }
+}
 
 // Tangani redirect (301/302/303/307/308) agar tetap lewat proxy
 if (!empty($res['headers']['location'][0])) {
@@ -249,8 +345,15 @@ if (!empty($res['headers']['location'][0])) {
             exit;
         }
     } else {
-        $baseDir = rtrim(dirname(parse_url($path, PHP_URL_PATH) ?: '/'), '/');
-        $newPath = str_starts_with($loc, '/') ? $loc : (($baseDir === '' ? '' : $baseDir) . '/' . $loc);
+        $curPathOnly = parse_url($path, PHP_URL_PATH) ?: '/';
+        $baseDir     = rtrim(str_replace('\\', '/', dirname($curPathOnly)), '/');
+        if (str_starts_with($loc, '?')) {
+            $newPath = $curPathOnly . $loc;
+        } elseif (str_starts_with($loc, '/')) {
+            $newPath = $loc;
+        } else {
+            $newPath = ($baseDir === '' ? '' : $baseDir) . '/' . ltrim($loc, './');
+        }
         header('Location: ' . $buildProxyUrl($newPath));
         exit;
     }
@@ -276,7 +379,7 @@ $body  = $res['body'];
 
 $curPathOnly = parse_url($path, PHP_URL_PATH) ?: '/';
 $curDir      = rtrim(str_replace('\\', '/', dirname($curPathOnly)), '/');
-$resolveRel  = static function (string $ref) use ($curDir, $target, $port, $buildProxyUrl): string {
+$resolveRel  = static function (string $ref) use ($curPathOnly, $curDir, $target, $buildProxyUrl): string {
     $refTrim = trim($ref);
     if (
         $refTrim === ''
@@ -297,6 +400,9 @@ $resolveRel  = static function (string $ref) use ($curDir, $target, $port, $buil
     if (str_starts_with($refTrim, '//')) {
         return $ref;
     }
+    if (str_starts_with($refTrim, '?')) {
+        return $buildProxyUrl($curPathOnly . $refTrim);
+    }
     $resolved = str_starts_with($refTrim, '/')
         ? $refTrim
         : (($curDir === '' ? '' : $curDir) . '/' . ltrim($refTrim, './'));
@@ -313,10 +419,19 @@ if (str_contains($ctype, 'text/css')) {
 }
 
 // Rewrite URL & sisipkan interceptor JS pada HTML
-if (str_contains($ctype, 'text/html') || ($ctype === '' && str_contains(strtolower(substr($body, 0, 500)), '<html'))) {
-    // Hapus meta CSP / X-Frame-Options jika disisipkan via <meta>
+if (str_contains($ctype, 'text/html') || ($ctype === '' && preg_match('/<\s*(?:html|head|body|frameset|form|script)/i', substr($body, 0, 1000)))) {
     $body = preg_replace('/<meta[^>]+http-equiv=["\']?(?:Content-Security-Policy|X-Frame-Options)["\']?[^>]*>/i', '', $body) ?? $body;
 
+    // Rewrite <meta http-equiv="refresh" content="0;url=...">
+    $body = preg_replace_callback(
+        '/(<meta[^>]+http-equiv=["\']?refresh["\']?[^>]*content=["\']?\d+\s*;\s*url=)([^"\'>\s]+)/i',
+        static function (array $m) use ($resolveRel): string {
+            return $m[1] . $resolveRel($m[2]);
+        },
+        $body
+    ) ?? $body;
+
+    // Rewrite href, src, action
     $body = preg_replace_callback(
         '/\b(href|src|action)\s*=\s*([\'"])([^\'"]+)\2/i',
         static function (array $m) use ($resolveRel): string {
@@ -325,28 +440,49 @@ if (str_contains($ctype, 'text/html') || ($ctype === '' && str_contains(strtolow
         $body
     ) ?? $body;
 
+    // Rewrite unquoted src/href/action (sering dipakai router lama)
+    $body = preg_replace_callback(
+        '/\b(href|src|action)\s*=\s*([^\s"\'=<>`]+)/i',
+        static function (array $m) use ($resolveRel): string {
+            if (str_starts_with($m[2], $GLOBALS['proxyBase'] ?? '/simple/rpc/remote')) {
+                return $m[0];
+            }
+            return $m[1] . '="' . htmlspecialchars($resolveRel($m[2]), ENT_QUOTES, 'UTF-8') . '"';
+        },
+        $body
+    ) ?? $body;
+
     $body = preg_replace_callback('/url\(\s*([\'"]?)([^\'")]+)\1\s*\)/i', static function (array $m) use ($resolveRel): string {
         return 'url(' . $m[1] . $resolveRel($m[2]) . $m[1] . ')';
     }, $body) ?? $body;
 
-    // Interceptor ringan agar fetch() / XMLHttpRequest di UI ONT/Router tetap melewati proxy
+    // Interceptor fetch(), XMLHttpRequest, dan <form> submit (termasuk form GET & form tanpa action)
     $proxyCfgJson = json_encode([
         'base'   => $proxyBase,
         'target' => $target,
         'port'   => $port,
         'scheme' => $scheme,
         'dir'    => $curDir === '' ? '/' : ($curDir . '/'),
+        'cur'    => $curPathOnly,
     ], JSON_UNESCAPED_SLASHES);
 
     $injectJs = '<script>(function(){var C=' . $proxyCfgJson . ';'
         . 'function rw(u){if(!u||typeof u!=="string")return u;'
-        . 'if(/^(data:|blob:|javascript:|#)/i.test(u))return u;'
+        . 'if(/^(data:|blob:|javascript:|mailto:|#)/i.test(u))return u;'
         . 'if(u.indexOf(C.base)!==-1)return u;'
         . 'var p=u;if(/^https?:\\/\\//i.test(u)){try{var x=new URL(u);if(x.hostname!==C.target)return u;p=x.pathname+x.search;}catch(e){return u;}}'
+        . 'else if(u.charAt(0)==="?"){p=C.cur+u;}'
         . 'else if(u.charAt(0)!=="/"){p=C.dir+u.replace(/^\\.\\//,"");}'
         . 'return C.base+"?target="+encodeURIComponent(C.target)+"&port="+C.port+"&scheme="+C.scheme+"&path="+encodeURIComponent(p);}'
-        . 'if(window.fetch){var of=window.fetch;window.fetch=function(i,o){if(typeof i==="string")i=rw(i);return of.call(this,i,o);};}'
+        . 'if(window.fetch){var of=window.fetch;window.fetch=function(i,o){if(typeof i==="string"){i=rw(i);}else if(i&&typeof i==="object"&&i.url){try{i=new Request(rw(i.url),i);}catch(e){}}return of.call(this,i,o);};}'
         . 'if(window.XMLHttpRequest){var ox=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=rw(u);return ox.apply(this,arguments);};}'
+        . 'document.addEventListener("submit",function(ev){var f=ev.target;if(!f||f.tagName!=="FORM")return;'
+        . 'var act=f.getAttribute("action")||C.cur;'
+        . 'if(act.indexOf(C.base)===-1){act=rw(act);f.setAttribute("action",act);}'
+        . 'var m=(f.getAttribute("method")||"GET").toUpperCase();'
+        . 'if(m==="GET"){ev.preventDefault();var fd=new FormData(f);var qs=new URLSearchParams(fd).toString();'
+        . 'var sep=act.indexOf("?")!==-1?"&":"?";window.location.href=act+(qs?(sep+qs):"");}'
+        . '},true);'
         . '})();</script>';
 
     if (preg_match('/<head[^>]*>/i', $body)) {
