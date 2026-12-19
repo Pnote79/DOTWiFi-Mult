@@ -1016,7 +1016,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             return;
         }
         try {
-            $resQ = $API->comm('/queue/simple/print', ['?.id=' . $qId]) ?: [];
+            $resQ = $API->comm('/queue/simple/print', ['?.id' => $qId]) ?: [];
         } finally {
             $API->disconnect();
         }
@@ -1088,7 +1088,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             return;
         }
 
-        $resQ = $API->comm('/queue/simple/print', ['?.id=' . $qId]) ?: [];
+        $resQ = $API->comm('/queue/simple/print', ['?.id' => $qId]) ?: [];
         $queue = is_array($resQ) && !empty($resQ[0]['.id']) ? $resQ[0] : null;
         if ($queue === null) {
             $API->disconnect();

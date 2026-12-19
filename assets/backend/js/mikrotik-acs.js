@@ -7,6 +7,25 @@
     const emptyRow   = document.getElementById('emptyRow');
     const infoEl     = document.getElementById('visibleInfo');
 
+    function showModalSafe(id) {
+        if (typeof $ !== 'undefined' && $.fn && $.fn.modal) {
+            $('#' + id).modal('show');
+            return;
+        }
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.display = 'block';
+        el.classList.add('show');
+        el.setAttribute('aria-hidden', 'false');
+        el.querySelectorAll('[data-dismiss="modal"]').forEach(btn => {
+            btn.onclick = function () {
+                el.style.display = 'none';
+                el.classList.remove('show');
+                el.setAttribute('aria-hidden', 'true');
+            };
+        });
+    }
+
     function applyTheme(mode) {
         const dark = mode === 'dark';
         document.body.classList.toggle('light', !dark);
@@ -24,9 +43,7 @@
         document.getElementById('wfDeviceLabel').textContent = serial || id;
         document.getElementById('wfSsid').value = ssid || '';
         document.getElementById('wfPass').value = '';
-        if (typeof $ !== 'undefined' && $.fn.modal) {
-            $('#wifiModal').modal('show');
-        }
+        showModalSafe('wifiModal');
     };
 
     window.resetAcsServerForm = function () {
@@ -49,9 +66,7 @@
 
     window.openAcsServersModal = function (resetForm) {
         if (resetForm) window.resetAcsServerForm();
-        if (typeof $ !== 'undefined' && $.fn.modal) {
-            $('#acsServersModal').modal('show');
-        }
+        showModalSafe('acsServersModal');
     };
 
     window.editAcsServer = function (id, name, url, user, notes, isActive, serverType) {
@@ -78,7 +93,7 @@
         const tr  = document.getElementById('acsTestResult');
         const oldTxt = btn ? btn.textContent : '';
         if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
-        if (tr)  { tr.style.color = '#64748b'; tr.textContent = 'Menguji koneksi GenieACS...'; }
+        if (tr)  { tr.style.color = '#64748b'; tr.textContent = 'Menguji koneksi server...'; }
         try {
             const fd = new FormData();
             fd.append('ajax', 'test_acs_server');
@@ -125,6 +140,68 @@
             password:    document.getElementById('acsSrvPass')?.value || '',
             api_token:   document.getElementById('acsSrvToken')?.value || ''
         }, btn);
+    };
+
+    window.loadOltOntDetail = async function (btn, ontPath, serial) {
+        const cfg = window.MK_ACS_CFG || {};
+        const oldTxt = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
+        try {
+            const fd = new FormData();
+            fd.append('ajax', 'olt_ont_detail');
+            fd.append('csrf_token', cfg.csrfToken || '');
+            fd.append('ont_path', ontPath || '');
+            const res = await fetch(cfg.acsUrl || window.location.pathname, {
+                method: 'POST',
+                body: fd,
+                cache: 'no-store',
+                credentials: 'same-origin'
+            });
+            const data = await res.json();
+            if (!data.ok) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({ icon: 'error', title: 'Gagal Memuat Detail', text: data.error || data.message || 'Error' });
+                } else {
+                    alert(data.error || data.message || 'Gagal memuat detail ONT');
+                }
+                return;
+            }
+            const wanArr  = Array.isArray(data.wan) ? data.wan : [];
+            const ssidArr = Array.isArray(data.ssids) ? data.ssids : [];
+            const row = btn ? btn.closest('tr') : null;
+            if (row) {
+                const wanEl = row.querySelector('.olt-live-wan');
+                if (wanEl) {
+                    const wanTxt = wanArr.map(w => [w.mode, w.username ? ('👤 ' + w.username) : '', w.ip ? ('IP ' + w.ip) : ''].filter(Boolean).join(' · ')).filter(Boolean).join(' | ');
+                    wanEl.textContent = wanTxt || 'WAN: tidak ada data';
+                }
+                const ssidEl = row.querySelector('.olt-live-ssid');
+                if (ssidEl) {
+                    const ssidTxt = ssidArr.map(s => '📶 ' + s.band + ': ' + s.name).join(' · ');
+                    ssidEl.textContent = ssidTxt || 'SSID: tidak ada data';
+                }
+            }
+            const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const wanHtml = wanArr.length
+                ? wanArr.map(w => `<div>• <b>${esc(w.mode)}</b>${w.vlan ? ' (VLAN ' + esc(w.vlan) + ')' : ''}: ${w.username ? 'PPPoE <code>' + esc(w.username) + '</code> ' : ''}${w.ip ? 'IP <code>' + esc(w.ip) + '</code>' : ''} ${w.status ? '[' + esc(w.status) + ']' : ''}</div>`).join('')
+                : '<div>Tidak ada konfigurasi WAN terbaca.</div>';
+            const ssidHtml = ssidArr.length
+                ? ssidArr.map(s => `<div>• <b>${esc(s.band)}</b>: <code>${esc(s.name)}</code> (${s.enable ? 'Aktif' : 'Nonaktif'})</div>`).join('')
+                : '<div>Tidak ada SSID terbaca.</div>';
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    title: 'Detail ONT ' + (serial || ontPath),
+                    html: `<div style="text-align:left;font-size:.9rem;"><b>WAN / PPPoE / IP:</b>${wanHtml}<br><b>Wi-Fi SSID:</b>${ssidHtml}</div>`,
+                    icon: 'info'
+                });
+            }
+        } catch (err) {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({ icon: 'error', title: 'Error', text: 'Gagal menghubungi endpoint detail ONT.' });
+            }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+        }
     };
 
     window.setAcsFilter = function (st) {
