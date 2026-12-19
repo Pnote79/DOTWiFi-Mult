@@ -357,7 +357,172 @@ function oltLogoutToken(string $base, string $token, array $cookies = []): void
 }
 
 /**
- * Ambil seluruh data Optical Module Information (onuLightInfo) dari GPON OLT.
+ * Ambil peta PPPoE aktif & secret dari MikroTik untuk mencocokkan IP & PPPoE pada ONT OLT.
+ *
+ * @return array{by_key: array<string, array{user: string, ip: string, active: bool}>, list: array<int, array{user: string, comment: string, ip: string, active: bool}>}
+ */
+function acsFetchMikrotikPppoeMap(): array
+{
+    $empty = ['by_key' => [], 'list' => []];
+    $host = (defined('ROUTER_HOST') && trim((string) ROUTER_HOST) !== '') ? trim((string) ROUTER_HOST) : trim((string) ($_SESSION['router_ip'] ?? ''));
+    $user = (defined('ROUTER_USER') && (string) ROUTER_USER !== '') ? (string) ROUTER_USER : (string) ($_SESSION['router_user'] ?? '');
+    $pass = (defined('ROUTER_PASS') && (string) ROUTER_PASS !== '') ? (string) ROUTER_PASS : (string) ($_SESSION['router_pass'] ?? '');
+    $port = (defined('ROUTER_PORT') && (int) ROUTER_PORT > 0) ? (int) ROUTER_PORT : (int) ($_SESSION['router_port'] ?? 8728);
+
+    if ($host === '' || $user === '' || $pass === '' || !class_exists('RouterosAPI')) {
+        return $empty;
+    }
+
+    try {
+        $api = new RouterosAPI();
+        $api->debug    = false;
+        $api->port     = $port > 0 ? $port : 8728;
+        $api->timeout  = 3;
+        $api->attempts = 1;
+        if (!$api->connect($host, $user, $pass)) {
+            return $empty;
+        }
+        $actives = $api->comm('/ppp/active/print', ['.proplist' => 'name,address,caller-id']);
+        $secrets = $api->comm('/ppp/secret/print', ['.proplist' => 'name,comment,remote-address']);
+        $api->disconnect();
+    } catch (Throwable) {
+        return $empty;
+    }
+
+    $activeMap = [];
+    if (is_array($actives)) {
+        foreach ($actives as $a) {
+            if (!is_array($a) || empty($a['name'])) continue;
+            $u = trim((string) $a['name']);
+            $activeMap[strtolower($u)] = trim((string) ($a['address'] ?? ''));
+        }
+    }
+
+    $byKey = [];
+    $list  = [];
+    $seen  = [];
+    if (is_array($secrets)) {
+        foreach ($secrets as $s) {
+            if (!is_array($s) || empty($s['name'])) continue;
+            $u   = trim((string) $s['name']);
+            $uk  = strtolower($u);
+            $cmt = trim((string) ($s['comment'] ?? ''));
+            $isAct = array_key_exists($uk, $activeMap);
+            $ip    = $isAct ? $activeMap[$uk] : trim((string) ($s['remote-address'] ?? ''));
+            $entry = ['user' => $u, 'comment' => $cmt, 'ip' => $ip, 'active' => $isAct];
+            $byKey[$uk] = $entry;
+            if ($cmt !== '') {
+                $byKey[strtolower($cmt)] = $entry;
+            }
+            $list[] = $entry;
+            $seen[$uk] = true;
+        }
+    }
+    foreach ($activeMap as $uk => $ip) {
+        if (!isset($seen[$uk])) {
+            $entry = ['user' => $uk, 'comment' => '', 'ip' => $ip, 'active' => true];
+            $byKey[$uk] = $entry;
+            $list[] = $entry;
+        }
+    }
+    return ['by_key' => $byKey, 'list' => $list];
+}
+
+function acsMatchPppoeForOnt(array $pppoeMap, string $ontName, string $sn): ?array
+{
+    $byKey = $pppoeMap['by_key'] ?? [];
+    $list  = $pppoeMap['list'] ?? [];
+    foreach ([$ontName, $sn] as $cand) {
+        $k = strtolower(trim($cand));
+        if ($k !== '' && isset($byKey[$k])) {
+            return $byKey[$k];
+        }
+    }
+    $needle = strtolower(trim($ontName));
+    if (strlen($needle) >= 4) {
+        foreach ($list as $item) {
+            $u = strtolower($item['user']);
+            $c = strtolower($item['comment']);
+            if ($u !== '' && (str_contains($needle, $u) || str_contains($u, $needle))) {
+                return $item;
+            }
+            if ($c !== '' && (str_contains($needle, $c) || str_contains($c, $needle))) {
+                return $item;
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Ambil detail WAN (IP & PPPoE) dan SSID Wi-Fi satu ONT dari GPON OLT.
+ *
+ * @return array{ok: bool, wan: array<int, array<string, mixed>>, ssids: array<int, array<string, mixed>>, error: string}
+ */
+function oltFetchOntDetail(string $baseUrl, string $user, string $pass, string $ontPath): array
+{
+    if (!preg_match('/^(\d+)\/(\d+):(\d+)$/', trim($ontPath), $m)) {
+        return ['ok' => false, 'wan' => [], 'ssids' => [], 'error' => 'Format Port ONT tidak valid'];
+    }
+    $login = oltLoginToken($baseUrl, $user, $pass);
+    if (!$login['ok']) {
+        return ['ok' => false, 'wan' => [], 'ssids' => [], 'error' => $login['error']];
+    }
+
+    $base    = $login['base'];
+    $token   = $login['token'];
+    $cookies = is_array($login['cookies'] ?? null) ? $login['cookies'] : [];
+    $params  = [
+        'slotNumber'          => (int) $m[1],
+        'ponPort'             => (int) $m[2],
+        'authorizationNumber' => (int) $m[3],
+    ];
+
+    $wanList  = [];
+    $ssidList = [];
+    try {
+        $wRes = oltHttpPostJson($base . '/getModules', ['wanConfig' => $params], $token, 10, $cookies);
+        if ($wRes['ok'] && isset($wRes['data']['wanConfig']['list']) && is_array($wRes['data']['wanConfig']['list'])) {
+            foreach ($wRes['data']['wanConfig']['list'] as $w) {
+                if (!is_array($w)) continue;
+                $wanList[] = [
+                    'id'       => $w['id'] ?? '',
+                    'mode'     => ((int) ($w['dspMode'] ?? 0) === 2) ? 'PPPoE' : (((int) ($w['connectMode'] ?? 0) === 0) ? 'Bridge' : 'IPoE/DHCP'),
+                    'username' => trim((string) ($w['username'] ?? ($w['userName'] ?? ''))),
+                    'ip'       => trim((string) ($w['ipAddress'] ?? ($w['ip'] ?? ''))),
+                    'vlan'     => ((int) ($w['vlanId'] ?? 65535) === 65535) ? '' : (string) $w['vlanId'],
+                    'status'   => trim((string) ($w['wanStatus'] ?? ($w['status'] ?? ''))),
+                ];
+            }
+        }
+        $sRes = oltHttpPostJson($base . '/getModules', ['ssidConfig' => $params], $token, 10, $cookies);
+        if ($sRes['ok'] && isset($sRes['data']['ssidConfig']) && is_array($sRes['data']['ssidConfig'])) {
+            $rawSsids = is_array($sRes['data']['ssidConfig']['list'] ?? null)
+                ? $sRes['data']['ssidConfig']['list']
+                : $sRes['data']['ssidConfig'];
+            foreach ($rawSsids as $s) {
+                if (!is_array($s)) continue;
+                $name = trim((string) ($s['name'] ?? ($s['ssid'] ?? ($s['ssidName'] ?? ''))));
+                if ($name === '') continue;
+                $idx  = (int) ($s['index'] ?? 0);
+                $band = $idx >= 5 ? '5G' : '2.4G';
+                $ssidList[] = [
+                    'band'   => $band,
+                    'index'  => $idx,
+                    'name'   => $name,
+                    'enable' => (int) ($s['enable'] ?? ($s['ssidEnable'] ?? 1)) === 1,
+                ];
+            }
+        }
+    } finally {
+        oltLogoutToken($base, $token, $cookies);
+    }
+
+    return ['ok' => true, 'wan' => $wanList, 'ssids' => $ssidList, 'error' => ''];
+}
+
+/**
+ * Ambil seluruh ONT dari ONT List (ontStatusInfo) + Optical Module (onuLightInfo) GPON OLT.
  *
  * @return array{ok: bool, total: int, devices: array<int, array<string, mixed>>, error: string}
  */
@@ -368,13 +533,42 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
         return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => $login['error']];
     }
 
-    $base    = $login['base'];
-    $token   = $login['token'];
-    $cookies = is_array($login['cookies'] ?? null) ? $login['cookies'] : [];
-    $all     = [];
-    $total   = 0;
+    $base       = $login['base'];
+    $token      = $login['token'];
+    $cookies    = is_array($login['cookies'] ?? null) ? $login['cookies'] : [];
+    $statusRows = [];
+    $lightRows  = [];
+    $total      = 0;
 
     try {
+        // 1) Ambil daftar lengkap ONT (Online & Offline) dari ontStatusInfo
+        $stTotal = 0;
+        for ($page = 1; $page <= 10; $page++) {
+            $stRes = oltHttpPostJson($base . '/getModules', [
+                'ontStatusInfo' => [
+                    'pageNum'   => $page,
+                    'pageCount' => 128,
+                    'sortProp'  => '',
+                    'sortType'  => '',
+                ],
+            ], $token, 10, $cookies);
+            if (!$stRes['ok'] || !isset($stRes['data']['ontStatusInfo']) || !is_array($stRes['data']['ontStatusInfo'])) {
+                break;
+            }
+            $stBlock = $stRes['data']['ontStatusInfo'];
+            $stList  = is_array($stBlock['list'] ?? null) ? $stBlock['list'] : [];
+            $stTotal = max($stTotal, (int) ($stBlock['total'] ?? count($stList)));
+            foreach ($stList as $item) {
+                if (is_array($item)) {
+                    $statusRows[] = $item;
+                }
+            }
+            if (count($stList) < 128 || count($statusRows) >= $stTotal) {
+                break;
+            }
+        }
+
+        // 2) Ambil Optical Module Information (onuLightInfo) untuk RX/TX/Suhu/Jarak
         for ($page = 1; $page <= 10; $page++) {
             $res = oltHttpPostJson($base . '/getModules', [
                 'onuLightInfo' => [
@@ -390,50 +584,35 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
             ], $token, 10, $cookies);
 
             if (!$res['ok']) {
+                if (!empty($statusRows)) {
+                    break;
+                }
                 return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => $res['error']];
             }
-            $ec = (int) ($res['data']['errorCode'] ?? 0);
+            $ec            = (int) ($res['data']['errorCode'] ?? 0);
             $hasLightBlock = isset($res['data']['onuLightInfo']) && is_array($res['data']['onuLightInfo']);
-            $block = $hasLightBlock ? $res['data']['onuLightInfo'] : [];
-            $list  = is_array($block['list'] ?? null) ? $block['list'] : [];
+            $block         = $hasLightBlock ? $res['data']['onuLightInfo'] : [];
+            $list          = is_array($block['list'] ?? null) ? $block['list'] : [];
 
-            if ($page === 1 && empty($list)) {
+            if ($page === 1 && empty($list) && empty($statusRows)) {
                 if ($ec !== 0) {
                     return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => oltErrorText($ec)];
                 }
-                // Fallback ke ontStatusInfo jika onuLightInfo kosong / tidak tersedia
-                $stRes = oltHttpPostJson($base . '/getModules', [
-                    'ontStatusInfo' => [
-                        'pageNum'   => 1,
-                        'pageCount' => 128,
-                        'sortProp'  => '',
-                        'sortType'  => '',
-                    ],
-                ], $token, 10, $cookies);
-                if ($stRes['ok'] && isset($stRes['data']['ontStatusInfo']) && is_array($stRes['data']['ontStatusInfo'])) {
-                    $stBlock = $stRes['data']['ontStatusInfo'];
-                    $stList  = is_array($stBlock['list'] ?? null) ? $stBlock['list'] : [];
-                    if (!empty($stList)) {
-                        $list  = $stList;
-                        $total = max($total, (int) ($stBlock['total'] ?? count($stList)));
-                    }
-                } elseif (!$hasLightBlock) {
+                if (!$hasLightBlock) {
                     $keys = implode(', ', array_keys($res['data']));
                     return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => 'Respon OLT tidak berisi onuLightInfo (keys: ' . ($keys !== '' ? $keys : 'kosong') . ')'];
                 }
             }
-
             if ($ec !== 0 && empty($list)) {
-                return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => oltErrorText($ec)];
+                break;
             }
             $total = max($total, (int) ($block['total'] ?? count($list)));
-
             foreach ($list as $item) {
                 if (is_array($item)) {
-                    $all[] = $item;
+                    $lightRows[] = $item;
                 }
             }
-            if (count($list) < 128 || count($all) >= $total) {
+            if (count($list) < 128 || count($lightRows) >= $total) {
                 break;
             }
         }
@@ -441,9 +620,43 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
         oltLogoutToken($base, $token, $cookies);
     }
 
-    $now     = time();
-    $devices = [];
-    foreach ($all as $item) {
+    // Index onuLightInfo berdasarkan ont & sn
+    $lightByOnt = [];
+    $lightBySn  = [];
+    foreach ($lightRows as $lr) {
+        $lOnt = trim((string) ($lr['ont'] ?? ''));
+        $lSn  = strtoupper(trim((string) ($lr['sn'] ?? '')));
+        if ($lOnt !== '') $lightByOnt[$lOnt] = $lr;
+        if ($lSn !== '')  $lightBySn[$lSn]   = $lr;
+    }
+
+    // Gabungkan ontStatusInfo + onuLightInfo (agar ONT offline tetap muncul!)
+    $merged = [];
+    $seenKey = [];
+    foreach ($statusRows as $sr) {
+        $sOnt = trim((string) ($sr['ont'] ?? ''));
+        $sSn  = strtoupper(trim((string) ($sr['sn'] ?? '')));
+        $lr   = ($sOnt !== '' && isset($lightByOnt[$sOnt]))
+            ? $lightByOnt[$sOnt]
+            : (($sSn !== '' && isset($lightBySn[$sSn])) ? $lightBySn[$sSn] : []);
+        $row = array_merge($sr, $lr);
+        $merged[] = $row;
+        if ($sOnt !== '') $seenKey['ont:' . $sOnt] = true;
+        if ($sSn !== '')  $seenKey['sn:' . $sSn]   = true;
+    }
+    foreach ($lightRows as $lr) {
+        $lOnt = trim((string) ($lr['ont'] ?? ''));
+        $lSn  = strtoupper(trim((string) ($lr['sn'] ?? '')));
+        if (($lOnt !== '' && isset($seenKey['ont:' . $lOnt])) || ($lSn !== '' && isset($seenKey['sn:' . $lSn]))) {
+            continue;
+        }
+        $merged[] = $lr;
+    }
+
+    $pppoeMap = acsFetchMikrotikPppoeMap();
+    $now      = time();
+    $devices  = [];
+    foreach ($merged as $item) {
         $ont     = trim((string) ($item['ont'] ?? ''));
         if ($ont === '' && isset($item['slotNumber'], $item['ponPort'], $item['authorizationNumber'])) {
             $ont = $item['slotNumber'] . '/' . $item['ponPort'] . ':' . $item['authorizationNumber'];
@@ -455,10 +668,18 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
         $txRaw   = trim((string) ($item['sendPower'] ?? ($item['txPower'] ?? '')));
         $rtt     = trim((string) ($item['rtt'] ?? ''));
         $tempRaw = trim((string) ($item['temperature'] ?? ''));
+        $phase   = trim((string) ($item['phaseState'] ?? ''));
+        $deregReason = trim((string) ($item['deregisterReason'] ?? ''));
+        $deregTime   = trim((string) ($item['deregisterTime'] ?? ''));
 
         $rxVal   = ($rxRaw === '' || $rxRaw === '0.00' || $rxRaw === '-') ? null : parseRxPower($rxRaw);
         $txVal   = ($txRaw === '' || $txRaw === '0.00' || $txRaw === '-') ? null : parseRxPower($txRaw);
-        $isOn    = $rxVal !== null || $txVal !== null || (isset($item['status']) && (int) $item['status'] === 1);
+        if ($phase !== '') {
+            $pLow = strtolower($phase);
+            $isOn = in_array($pLow, ['working', 'online', 'up', 'normal'], true) || ($rxVal !== null || $txVal !== null);
+        } else {
+            $isOn = $rxVal !== null || $txVal !== null;
+        }
         $isBadRx = $rxVal !== null && $rxVal <= -27.0;
         $isWarn  = $rxVal !== null && $rxVal > -27.0 && $rxVal <= -24.0;
 
@@ -467,6 +688,10 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
             $clamped = max(-30.0, min(-14.0, $rxVal));
             $rxPct   = (int) round((($clamped + 30.0) / 16.0) * 92 + 8);
         }
+
+        $pppoeMatch = acsMatchPppoeForOnt($pppoeMap, $ontName, $sn);
+        $ipAddr     = ($pppoeMatch !== null && $pppoeMatch['ip'] !== '') ? $pppoeMatch['ip'] : '-';
+        $pppoeUser  = ($pppoeMatch !== null) ? $pppoeMatch['user'] : '';
 
         $temp = ($tempRaw !== '' && $tempRaw !== '0.00') ? $tempRaw : '';
         $ponLabel = $ont !== '' ? ('PON ' . preg_replace('/^\d+\//', '', $ont)) : '-';
@@ -480,13 +705,23 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
         if ($rtt !== '' && $rtt !== '0') {
             $descParts[] = $rtt . 'm';
         }
+        if (!$isOn && $deregReason !== '') {
+            $descParts[] = $deregReason;
+        }
+
+        $lastFmt = $ont !== '' ? ('ONT ' . $ont) : '-';
+        if (!$isOn && $deregTime !== '') {
+            $lastFmt .= ' · ' . $deregTime;
+        }
 
         $devices[] = [
             'id'         => $ont !== '' ? ($ont . '|' . $sn) : $sn,
+            'ont_path'   => $ont,
             'serial'     => $sn !== '' ? $sn : '-',
             'vendor'     => $ponLabel,
             'model'      => $model !== '' ? $model : '-',
-            'ip'         => '-',
+            'ip'         => $ipAddr,
+            'pppoe_user' => $pppoeUser,
             'ssid'       => $descParts !== [] ? implode(' · ', $descParts) : '-',
             'rx'         => $rxVal,
             'rx_pct'     => $rxPct,
@@ -495,8 +730,8 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
             'temp'       => $temp,
             'is_online'  => $isOn,
             'last_ts'    => $isOn ? $now : 0,
-            'last_ago'   => $isOn ? 'OLT Live' : 'LOS / Offline',
-            'last_fmt'   => $ont !== '' ? ('ONT ' . $ont) : '-',
+            'last_ago'   => $isOn ? 'OLT Live' : ($phase !== '' ? ucfirst($phase) : 'LOS / Offline'),
+            'last_fmt'   => $lastFmt,
         ];
     }
 
@@ -509,6 +744,31 @@ if (empty($_SESSION['csrf_token'])) {
 $csrfToken      = (string) $_SESSION['csrf_token'];
 $successMessage = null;
 $errorMessage   = null;
+
+/* ---------- AJAX DETAIL WAN / PPPoE / SSID ONT OLT ---------- */
+if (isset($_POST['ajax']) && $_POST['ajax'] === 'olt_ont_detail') {
+    header('Content-Type: application/json; charset=utf-8');
+    $postedToken = (string) ($_POST['csrf_token'] ?? '');
+    if (!hash_equals($csrfToken, $postedToken)) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'message' => 'Token keamanan tidak valid.']);
+        exit;
+    }
+    $ontPath = trim((string) ($_POST['ont_path'] ?? ''));
+    $srv     = acsServersGetActive();
+    if (!is_array($srv) || strtolower((string) ($srv['server_type'] ?? '')) !== 'olt') {
+        echo json_encode(['ok' => false, 'message' => 'Server aktif bukan GPON OLT.']);
+        exit;
+    }
+    $res = oltFetchOntDetail(
+        (string) ($srv['url'] ?? ''),
+        (string) ($srv['username'] ?? 'admin'),
+        (string) ($srv['password'] ?? 'admin'),
+        $ontPath
+    );
+    echo json_encode($res, JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
 /* ---------- AJAX TES KONEKSI SERVER ACS ---------- */
 if (isset($_POST['ajax']) && $_POST['ajax'] === 'test_acs_server') {
@@ -1023,8 +1283,8 @@ include __DIR__ . '/../../../partials/layout.php';
                     <tr>
                         <th>Perangkat / SN</th>
                         <th>Status</th>
-                        <th>IP Address</th>
-                        <th><?= $isOltMode ? 'Deskripsi / TX / Jarak' : 'Wi-Fi SSID' ?></th>
+                        <th><?= $isOltMode ? 'IP & PPPoE' : 'IP Address' ?></th>
+                        <th><?= $isOltMode ? 'Deskripsi / TX / SSID' : 'Wi-Fi SSID' ?></th>
                         <th>Optical RX</th>
                         <th><?= $isOltMode ? 'Port ONT' : 'Last Inform' ?></th>
                         <th>Aksi</th>
@@ -1032,13 +1292,15 @@ include __DIR__ . '/../../../partials/layout.php';
                 </thead>
                 <tbody>
                     <?php foreach ($devices as $d):
-                        $hasIp = $d['ip'] !== '-' && filter_var($d['ip'], FILTER_VALIDATE_IP) !== false;
-                        $rxClass = $d['rx'] === null ? 'na' : ($d['is_bad_rx'] ? 'bad' : ($d['is_warn_rx'] ? 'warn' : 'good'));
+                        $hasIp     = $d['ip'] !== '-' && filter_var($d['ip'], FILTER_VALIDATE_IP) !== false;
+                        $pppoeUser = trim((string) ($d['pppoe_user'] ?? ''));
+                        $ontPath   = trim((string) ($d['ont_path'] ?? ''));
+                        $rxClass   = $d['rx'] === null ? 'na' : ($d['is_bad_rx'] ? 'bad' : ($d['is_warn_rx'] ? 'warn' : 'good'));
                     ?>
                         <tr class="acs-row <?= $d['is_bad_rx'] ? 'row-badrx' : '' ?>"
                             data-online="<?= $d['is_online'] ? 'yes' : 'no' ?>"
                             data-lowrx="<?= $d['is_bad_rx'] ? 'yes' : 'no' ?>"
-                            data-search="<?= acsEsc(strtolower($d['id'] . ' ' . $d['serial'] . ' ' . $d['vendor'] . ' ' . $d['model'] . ' ' . $d['ip'] . ' ' . $d['ssid'])) ?>">
+                            data-search="<?= acsEsc(strtolower($d['id'] . ' ' . $d['serial'] . ' ' . $d['vendor'] . ' ' . $d['model'] . ' ' . $d['ip'] . ' ' . $pppoeUser . ' ' . $d['ssid'])) ?>">
                             <td>
                                 <span class="sn-code"><?= acsEsc($d['serial']) ?></span>
                                 <span class="u-meta">
@@ -1053,7 +1315,7 @@ include __DIR__ . '/../../../partials/layout.php';
                                     <span class="st-pill offline"><span class="dot-live"></span> Offline</span>
                                 <?php endif; ?>
                             </td>
-                            <td>
+                            <td class="olt-ip-cell">
                                 <?php if ($hasIp): ?>
                                     <a class="ip-chip" href="http://<?= acsEsc($d['ip']) ?>" target="_blank" rel="noopener noreferrer" title="Buka Web ONT">
                                         <?= acsEsc($d['ip']) ?> ↗
@@ -1061,9 +1323,14 @@ include __DIR__ . '/../../../partials/layout.php';
                                 <?php else: ?>
                                     <span style="color:var(--mk-muted);"><?= acsEsc($d['ip']) ?></span>
                                 <?php endif; ?>
+                                <?php if ($pppoeUser !== ''): ?>
+                                    <span class="u-meta">👤 <?= acsEsc($pppoeUser) ?></span>
+                                <?php endif; ?>
+                                <span class="u-meta olt-live-wan"></span>
                             </td>
-                            <td>
+                            <td class="olt-ssid-cell">
                                 <span class="ssid-chip"><?= $isOltMode ? '📌 ' : '📶 ' ?><?= acsEsc($d['ssid']) ?></span>
+                                <span class="u-meta olt-live-ssid"></span>
                             </td>
                             <td>
                                 <div class="rx-box">
@@ -1092,7 +1359,13 @@ include __DIR__ . '/../../../partials/layout.php';
                                         <button type="submit" class="btn-act btn-sum" title="Refresh parameter CPE">🔄</button>
                                     </form>
 
-                                    <?php if (!$isOltMode): ?>
+                                    <?php if ($isOltMode && $ontPath !== ''): ?>
+                                        <button type="button" class="btn-act btn-wifi"
+                                                onclick="loadOltOntDetail(this, '<?= acsEsc($ontPath) ?>', '<?= acsEsc($d['serial']) ?>')"
+                                                title="Ambil detail IP, PPPoE & SSID dari OLT">
+                                            📶 WAN/SSID
+                                        </button>
+                                    <?php elseif (!$isOltMode): ?>
                                         <button type="button" class="btn-act btn-wifi"
                                                 onclick="openWifiModal('<?= acsEsc($d['id']) ?>', '<?= acsEsc($d['serial']) ?>', '<?= acsEsc($d['ssid'] !== '-' ? $d['ssid'] : '') ?>')"
                                                 title="Ubah SSID / Password Wi-Fi">
@@ -1449,6 +1722,68 @@ include __DIR__ . '/../../../partials/layout.php';
             password:    document.getElementById('acsSrvPass')?.value || '',
             api_token:   document.getElementById('acsSrvToken')?.value || ''
         }, btn);
+    };
+
+    window.loadOltOntDetail = async function (btn, ontPath, serial) {
+        const cfg = window.MK_ACS_CFG || {};
+        const oldTxt = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
+        try {
+            const fd = new FormData();
+            fd.append('ajax', 'olt_ont_detail');
+            fd.append('csrf_token', cfg.csrfToken || '');
+            fd.append('ont_path', ontPath || '');
+            const res = await fetch(cfg.acsUrl || window.location.pathname, {
+                method: 'POST',
+                body: fd,
+                cache: 'no-store',
+                credentials: 'same-origin'
+            });
+            const data = await res.json();
+            if (!data.ok) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({ icon: 'error', title: 'Gagal Memuat Detail', text: data.error || data.message || 'Error' });
+                } else {
+                    alert(data.error || data.message || 'Gagal memuat detail ONT');
+                }
+                return;
+            }
+            const wanArr  = Array.isArray(data.wan) ? data.wan : [];
+            const ssidArr = Array.isArray(data.ssids) ? data.ssids : [];
+            const row = btn ? btn.closest('tr') : null;
+            if (row) {
+                const wanEl = row.querySelector('.olt-live-wan');
+                if (wanEl) {
+                    const wanTxt = wanArr.map(w => [w.mode, w.username ? ('👤 ' + w.username) : '', w.ip ? ('IP ' + w.ip) : ''].filter(Boolean).join(' · ')).filter(Boolean).join(' | ');
+                    wanEl.textContent = wanTxt || 'WAN: tidak ada data';
+                }
+                const ssidEl = row.querySelector('.olt-live-ssid');
+                if (ssidEl) {
+                    const ssidTxt = ssidArr.map(s => '📶 ' + s.band + ': ' + s.name).join(' · ');
+                    ssidEl.textContent = ssidTxt || 'SSID: tidak ada data';
+                }
+            }
+            const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const wanHtml = wanArr.length
+                ? wanArr.map(w => `<div>• <b>${esc(w.mode)}</b>${w.vlan ? ' (VLAN ' + esc(w.vlan) + ')' : ''}: ${w.username ? 'PPPoE <code>' + esc(w.username) + '</code> ' : ''}${w.ip ? 'IP <code>' + esc(w.ip) + '</code>' : ''} ${w.status ? '[' + esc(w.status) + ']' : ''}</div>`).join('')
+                : '<div>Tidak ada konfigurasi WAN terbaca.</div>';
+            const ssidHtml = ssidArr.length
+                ? ssidArr.map(s => `<div>• <b>${esc(s.band)}</b>: <code>${esc(s.name)}</code> (${s.enable ? 'Aktif' : 'Nonaktif'})</div>`).join('')
+                : '<div>Tidak ada SSID terbaca.</div>';
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    title: 'Detail ONT ' + (serial || ontPath),
+                    html: `<div style="text-align:left;font-size:.9rem;"><b>WAN / PPPoE / IP:</b>${wanHtml}<br><b>Wi-Fi SSID:</b>${ssidHtml}</div>`,
+                    icon: 'info'
+                });
+            }
+        } catch (err) {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({ icon: 'error', title: 'Error', text: 'Gagal menghubungi endpoint detail ONT.' });
+            }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+        }
     };
 
     window.setAcsFilter = function (st) {
