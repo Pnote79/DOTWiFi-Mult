@@ -393,12 +393,39 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
                 return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => $res['error']];
             }
             $ec = (int) ($res['data']['errorCode'] ?? 0);
-            if ($ec !== 0 && !isset($res['data']['onuLightInfo'])) {
-                return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => oltErrorText($ec)];
+            $hasLightBlock = isset($res['data']['onuLightInfo']) && is_array($res['data']['onuLightInfo']);
+            $block = $hasLightBlock ? $res['data']['onuLightInfo'] : [];
+            $list  = is_array($block['list'] ?? null) ? $block['list'] : [];
+
+            if ($page === 1 && empty($list)) {
+                if ($ec !== 0) {
+                    return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => oltErrorText($ec)];
+                }
+                // Fallback ke ontStatusInfo jika onuLightInfo kosong / tidak tersedia
+                $stRes = oltHttpPostJson($base . '/getModules', [
+                    'ontStatusInfo' => [
+                        'pageNum'   => 1,
+                        'pageCount' => 128,
+                        'sortProp'  => '',
+                        'sortType'  => '',
+                    ],
+                ], $token, 10, $cookies);
+                if ($stRes['ok'] && isset($stRes['data']['ontStatusInfo']) && is_array($stRes['data']['ontStatusInfo'])) {
+                    $stBlock = $stRes['data']['ontStatusInfo'];
+                    $stList  = is_array($stBlock['list'] ?? null) ? $stBlock['list'] : [];
+                    if (!empty($stList)) {
+                        $list  = $stList;
+                        $total = max($total, (int) ($stBlock['total'] ?? count($stList)));
+                    }
+                } elseif (!$hasLightBlock) {
+                    $keys = implode(', ', array_keys($res['data']));
+                    return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => 'Respon OLT tidak berisi onuLightInfo (keys: ' . ($keys !== '' ? $keys : 'kosong') . ')'];
+                }
             }
 
-            $block = $res['data']['onuLightInfo'] ?? [];
-            $list  = is_array($block['list'] ?? null) ? $block['list'] : [];
+            if ($ec !== 0 && empty($list)) {
+                return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => oltErrorText($ec)];
+            }
             $total = max($total, (int) ($block['total'] ?? count($list)));
 
             foreach ($list as $item) {
@@ -418,17 +445,20 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
     $devices = [];
     foreach ($all as $item) {
         $ont     = trim((string) ($item['ont'] ?? ''));
+        if ($ont === '' && isset($item['slotNumber'], $item['ponPort'], $item['authorizationNumber'])) {
+            $ont = $item['slotNumber'] . '/' . $item['ponPort'] . ':' . $item['authorizationNumber'];
+        }
         $sn      = trim((string) ($item['sn'] ?? ''));
         $ontName = trim((string) ($item['ontName'] ?? ''));
-        $model   = trim((string) ($item['model'] ?? '-'));
-        $rxRaw   = trim((string) ($item['receivePower'] ?? ''));
-        $txRaw   = trim((string) ($item['sendPower'] ?? ''));
+        $model   = trim((string) ($item['model'] ?? ($item['ontType'] ?? '-')));
+        $rxRaw   = trim((string) ($item['receivePower'] ?? ($item['rxPower'] ?? '')));
+        $txRaw   = trim((string) ($item['sendPower'] ?? ($item['txPower'] ?? '')));
         $rtt     = trim((string) ($item['rtt'] ?? ''));
         $tempRaw = trim((string) ($item['temperature'] ?? ''));
 
         $rxVal   = ($rxRaw === '' || $rxRaw === '0.00' || $rxRaw === '-') ? null : parseRxPower($rxRaw);
         $txVal   = ($txRaw === '' || $txRaw === '0.00' || $txRaw === '-') ? null : parseRxPower($txRaw);
-        $isOn    = $rxVal !== null || $txVal !== null;
+        $isOn    = $rxVal !== null || $txVal !== null || (isset($item['status']) && (int) $item['status'] === 1);
         $isBadRx = $rxVal !== null && $rxVal <= -27.0;
         $isWarn  = $rxVal !== null && $rxVal > -27.0 && $rxVal <= -24.0;
 
