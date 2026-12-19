@@ -350,7 +350,7 @@ include __DIR__ . '/../../../partials/layout.php';
                             </td>
                             <td>
                                 <?php if ($row['address'] !== ''): ?>
-                                    <span class="ip-chip" style="cursor:pointer;" data-remote-ip="<?= hsEsc($row['address']) ?>" title="Remote Web Client di dalam aplikasi"><?= hsEsc($row['address']) ?> 🌐</span>
+                                    <span class="ip-chip"><?= hsEsc($row['address']) ?></span>
                                 <?php else: ?>
                                     <span style="color:var(--hs-muted);font-size:.8rem;">-</span>
                                 <?php endif; ?>

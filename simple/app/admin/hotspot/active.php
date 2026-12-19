@@ -320,7 +320,7 @@ include __DIR__ . '/../../../partials/layout.php';
                                 <span class="prof-tag"><?= hsEsc($row['profile']) ?></span>
                             </td>
                             <td>
-                                <span class="ip-chip" style="cursor:pointer;" data-remote-ip="<?= hsEsc($row['address']) ?>" data-remote-label="<?= hsEsc($row['user']) ?>" title="Remote Web Client di dalam aplikasi"><?= hsEsc($row['address']) ?> 🌐</span>
+                                <span class="ip-chip"><?= hsEsc($row['address']) ?></span>
                                 <span class="u-meta"><?= hsEsc($row['server']) ?><?= $row['login_by'] !== '' ? ' · ' . hsEsc($row['login_by']) : '' ?></span>
                             </td>
                             <td>

@@ -271,7 +271,6 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
 <script>
 window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;
 window.DOIT_AGENDA_URL = <?= json_encode(URL_AGENDA) ?>;
-window.DOIT_REMOTE_URL = <?= json_encode(URL_REMOTE_PROXY) ?>;
 window.DOIT_ROUTER_ID  = <?= (int) $sidebarActiveRid ?>;
 window.DOIT_SW_URL     = <?= json_encode($rootUrl . '/sw-notif.js') ?>;
 window.DOIT_APP_ICON   = <?= json_encode($faviconUrl) ?>;
