@@ -177,21 +177,59 @@ function parseRxPower(mixed $raw): ?float
  * ALTERNATIF ACS: GPON OLT OPTICAL MODULE INFORMATION (WEB API /setModules & /getModules)
  * ========================================================================== */
 
-function oltHttpPostJson(string $url, array $payload, string $token = '', int $timeout = 8): array
+function oltNormalizeBaseUrl(string $baseUrl): string
+{
+    $raw = trim($baseUrl);
+    if ($raw === '') {
+        return '';
+    }
+    if (!preg_match('#^https?://#i', $raw)) {
+        $raw = 'http://' . $raw;
+    }
+    $parts = parse_url($raw);
+    if (!is_array($parts) || empty($parts['host'])) {
+        return rtrim($raw, '/');
+    }
+    $scheme = strtolower((string) ($parts['scheme'] ?? 'http'));
+    $host   = (string) $parts['host'];
+    $port   = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
+    return $scheme . '://' . $host . $port;
+}
+
+/**
+ * @param array<string, string> $cookies
+ */
+function oltHttpPostJson(string $url, array $payload, string $token = '', int $timeout = 8, array $cookies = []): array
 {
     if (!function_exists('curl_init')) {
-        return ['ok' => false, 'code' => 0, 'data' => [], 'headers' => [], 'error' => 'cURL tidak tersedia'];
+        return ['ok' => false, 'code' => 0, 'data' => [], 'headers' => [], 'cookies' => [], 'error' => 'cURL tidak tersedia'];
     }
     $jsonBody    = (string) json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $respHeaders = [];
-    $headers     = ['Content-Type: application/json;charset=utf-8', 'Accept: application/json'];
+    $respCookies = [];
+    $headers     = [
+        'Content-Type: application/x-www-form-urlencoded;charset=utf-8',
+        'Accept: application/json, text/plain, */*',
+    ];
     if ($token !== '') {
         $headers[] = 'token: ' . $token;
+    }
+    if (!empty($cookies)) {
+        $cookiePairs = [];
+        foreach ($cookies as $ck => $cv) {
+            if ($ck !== '' && $cv !== '') {
+                $cookiePairs[] = $ck . '=' . $cv;
+            }
+        }
+        if (!empty($cookiePairs)) {
+            $headers[] = 'Cookie: ' . implode('; ', $cookiePairs);
+        }
     }
 
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_POST           => true,
         CURLOPT_POSTFIELDS     => $jsonBody,
         CURLOPT_HTTPHEADER     => $headers,
@@ -199,10 +237,20 @@ function oltHttpPostJson(string $url, array $payload, string $token = '', int $t
         CURLOPT_TIMEOUT        => $timeout,
         CURLOPT_SSL_VERIFYPEER => false,
         CURLOPT_SSL_VERIFYHOST => 0,
-        CURLOPT_HEADERFUNCTION => static function ($chObj, string $line) use (&$respHeaders): int {
+        CURLOPT_HEADERFUNCTION => static function ($chObj, string $line) use (&$respHeaders, &$respCookies): int {
             $parts = explode(':', $line, 2);
             if (count($parts) === 2) {
-                $respHeaders[strtolower(trim($parts[0]))] = trim($parts[1]);
+                $hName = strtolower(trim($parts[0]));
+                $hVal  = trim($parts[1]);
+                if ($hName === 'set-cookie') {
+                    $firstSeg = trim(explode(';', $hVal, 2)[0]);
+                    $kv = explode('=', $firstSeg, 2);
+                    if (count($kv) === 2 && trim($kv[0]) !== '') {
+                        $respCookies[trim($kv[0])] = trim($kv[1]);
+                    }
+                } else {
+                    $respHeaders[$hName] = $hVal;
+                }
             }
             return strlen($line);
         },
@@ -214,7 +262,14 @@ function oltHttpPostJson(string $url, array $payload, string $token = '', int $t
     curl_close($ch);
 
     if ($body === false) {
-        return ['ok' => false, 'code' => 0, 'data' => [], 'headers' => $respHeaders, 'error' => $err ?: 'Koneksi OLT gagal'];
+        return ['ok' => false, 'code' => 0, 'data' => [], 'headers' => $respHeaders, 'cookies' => $respCookies, 'error' => $err ?: 'Koneksi OLT gagal'];
+    }
+    if (in_array($code, [301, 302, 303, 307, 308], true)) {
+        $loc = (string) ($respHeaders['location'] ?? '');
+        $msg = stripos($loc, 'login') !== false
+            ? "Sesi/token OLT ditolak atau kedaluwarsa (HTTP {$code} redirect ke login)"
+            : "OLT mengalihkan koneksi ke {$loc} (HTTP {$code})";
+        return ['ok' => false, 'code' => $code, 'data' => [], 'headers' => $respHeaders, 'cookies' => $respCookies, 'error' => $msg];
     }
     $decoded = json_decode((string) $body, true);
     return [
@@ -222,6 +277,7 @@ function oltHttpPostJson(string $url, array $payload, string $token = '', int $t
         'code'    => $code,
         'data'    => is_array($decoded) ? $decoded : [],
         'headers' => $respHeaders,
+        'cookies' => $respCookies,
         'error'   => is_array($decoded) ? '' : "Respon OLT bukan JSON (HTTP {$code})",
     ];
 }
@@ -240,12 +296,9 @@ function oltErrorText(int $code): string
 
 function oltLoginToken(string $baseUrl, string $user, string $pass): array
 {
-    $base = rtrim(trim($baseUrl), '/');
+    $base = oltNormalizeBaseUrl($baseUrl);
     if ($base === '') {
-        return ['ok' => false, 'token' => '', 'error' => 'URL OLT kosong'];
-    }
-    if (!preg_match('#^https?://#i', $base)) {
-        $base = 'http://' . $base;
+        return ['ok' => false, 'base' => '', 'token' => '', 'cookies' => [], 'error' => 'URL OLT kosong'];
     }
 
     $usr = $user !== '' ? $user : 'admin';
@@ -270,8 +323,18 @@ function oltLoginToken(string $baseUrl, string $user, string $pass): array
         }
         $ec = (int) ($res['data']['errorCode'] ?? -1);
         if ($ec === 0) {
-            $tok = trim((string) ($res['headers']['token'] ?? ''));
-            return ['ok' => true, 'base' => $base, 'token' => $tok, 'error' => ''];
+            $cookies = is_array($res['cookies'] ?? null) ? $res['cookies'] : [];
+            $tok = trim((string) ($res['headers']['token'] ?? $cookies['token'] ?? ''));
+            if ($tok !== '') {
+                $cookies['token'] = $tok;
+            }
+            if (!isset($cookies['username'])) {
+                $cookies['username'] = $usr;
+            }
+            if ($tok === '' && empty($cookies)) {
+                return ['ok' => false, 'base' => $base, 'token' => '', 'cookies' => [], 'error' => 'OLT tidak mengembalikan token/cookie sesi'];
+            }
+            return ['ok' => true, 'base' => $base, 'token' => $tok, 'cookies' => $cookies, 'error' => ''];
         }
         $lastErr = oltErrorText($ec);
         if ($ec !== 14 && $ec !== 6) {
@@ -279,15 +342,18 @@ function oltLoginToken(string $baseUrl, string $user, string $pass): array
         }
     }
 
-    return ['ok' => false, 'base' => $base, 'token' => '', 'error' => $lastErr];
+    return ['ok' => false, 'base' => $base, 'token' => '', 'cookies' => [], 'error' => $lastErr];
 }
 
-function oltLogoutToken(string $base, string $token): void
+/**
+ * @param array<string, string> $cookies
+ */
+function oltLogoutToken(string $base, string $token, array $cookies = []): void
 {
-    if ($base === '' || $token === '') {
+    if ($base === '' || ($token === '' && empty($cookies))) {
         return;
     }
-    oltHttpPostJson($base . '/setModules', ['logout' => ''], $token, 3);
+    oltHttpPostJson($base . '/setModules', ['logout' => ''], $token, 3, $cookies);
 }
 
 /**
@@ -302,10 +368,11 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
         return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => $login['error']];
     }
 
-    $base  = $login['base'];
-    $token = $login['token'];
-    $all   = [];
-    $total = 0;
+    $base    = $login['base'];
+    $token   = $login['token'];
+    $cookies = is_array($login['cookies'] ?? null) ? $login['cookies'] : [];
+    $all     = [];
+    $total   = 0;
 
     try {
         for ($page = 1; $page <= 10; $page++) {
@@ -320,7 +387,7 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
                     'sortProp'   => '',
                     'sortType'   => '',
                 ],
-            ], $token, 10);
+            ], $token, 10, $cookies);
 
             if (!$res['ok']) {
                 return ['ok' => false, 'total' => 0, 'devices' => [], 'error' => $res['error']];
@@ -344,7 +411,7 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
             }
         }
     } finally {
-        oltLogoutToken($base, $token);
+        oltLogoutToken($base, $token, $cookies);
     }
 
     $now     = time();
