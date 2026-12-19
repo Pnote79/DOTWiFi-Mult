@@ -405,16 +405,21 @@ class RouterosAPI
         $i = 0;
         if ($this->isIterable($arr)) {
             foreach ($arr as $k => $v) {
-                switch ($k[0]) {
-                    case "?":
-                        $el = "$k=$v";
-                        break;
-                    case "~":
-                        $el = "$k~$v";
-                        break;
-                    default:
-                        $el = "=$k=$v";
-                        break;
+                if (is_int($k)) {
+                    $el = (string) $v;
+                } else {
+                    $ks = (string) $k;
+                    switch ($ks[0] ?? '') {
+                        case "?":
+                            $el = "$ks=$v";
+                            break;
+                        case "~":
+                            $el = "$ks~$v";
+                            break;
+                        default:
+                            $el = "=$ks=$v";
+                            break;
+                    }
                 }
 
                 $last = ($i++ == $count - 1);

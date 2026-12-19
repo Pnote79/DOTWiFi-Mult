@@ -2157,7 +2157,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             $vc = '';
             for ($attempt = 0; $attempt < 15; $attempt++) {
                 $cand   = botRandomCode((int) $sel['length'], (string) ($sel['comment_prefix'] ?? ''));
-                $exists = $API->comm('/ip/hotspot/user/print', ['?name=' . $cand]);
+                $exists = $API->comm('/ip/hotspot/user/print', ['?name' => $cand]);
                 if (empty($exists)) {
                     $vc = $cand;
                     break;
@@ -2196,37 +2196,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                 return;
             }
 
-            // Potong saldo atomik di SQLite
-            $pdo->exec('BEGIN IMMEDIATE');
-            $stBal = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
-            $stBal->execute([':id' => (int) $user['id']]);
-            $balBefore = (int) $stBal->fetchColumn();
-
-            $stDed = $pdo->prepare('UPDATE users SET balance = balance - :c WHERE id = :id AND balance >= :c2');
-            $stDed->execute([':c' => $cost, ':id' => (int) $user['id'], ':c2' => $cost]);
-            if ($stDed->rowCount() <= 0) {
-                $pdo->exec('ROLLBACK');
-                // Hapus voucher yang terlanjur dibuat agar konsisten
-                $createdRows = $API->comm('/ip/hotspot/user/print', ['?name=' . $vc]);
-                if (is_array($createdRows)) {
-                    foreach ($createdRows as $cr) {
-                        if (!empty($cr['.id'])) {
-                            $API->comm('/ip/hotspot/user/remove', ['.id' => $cr['.id']]);
-                        }
-                    }
-                }
-                $API->disconnect();
-                botRequest('answerCallbackQuery', [
-                    'callback_query_id' => $cbId,
-                    'text'              => '❌ Saldo tidak mencukupi. Transaksi dibatalkan.',
-                    'show_alert'        => true,
-                ], $cfg);
-                return;
-            }
-
-            $sisaBal = max(0, $balBefore - $cost);
-
-            // Catat log voucher agar tampil di Seller Dashboard
+            // Pastikan tabel log tersedia sebelum memulai transaksi SQLite
             try {
                 $pdo->exec("
                     CREATE TABLE IF NOT EXISTS seller_voucher_logs (
@@ -2247,6 +2217,42 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                         created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
                     )
                 ");
+            } catch (Throwable $ddlErr) {
+                error_log('[bot] seller_voucher_logs ddl error: ' . $ddlErr->getMessage());
+            }
+
+            // Potong saldo atomik di SQLite
+            $pdo->exec('BEGIN IMMEDIATE');
+            $stBal = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
+            $stBal->execute([':id' => (int) $user['id']]);
+            $balBefore = (int) $stBal->fetchColumn();
+
+            $stDed = $pdo->prepare('UPDATE users SET balance = balance - :c WHERE id = :id AND balance >= :c2');
+            $stDed->execute([':c' => $cost, ':id' => (int) $user['id'], ':c2' => $cost]);
+            if ($stDed->rowCount() <= 0) {
+                $pdo->exec('ROLLBACK');
+                // Hapus voucher yang terlanjur dibuat agar konsisten
+                $createdRows = $API->comm('/ip/hotspot/user/print', ['?name' => $vc]);
+                if (is_array($createdRows)) {
+                    foreach ($createdRows as $cr) {
+                        if (!empty($cr['.id'])) {
+                            $API->comm('/ip/hotspot/user/remove', ['.id' => $cr['.id']]);
+                        }
+                    }
+                }
+                $API->disconnect();
+                botRequest('answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => '❌ Saldo tidak mencukupi. Transaksi dibatalkan.',
+                    'show_alert'        => true,
+                ], $cfg);
+                return;
+            }
+
+            $sisaBal = max(0, $balBefore - $cost);
+
+            // Catat log voucher agar tampil di Seller Dashboard
+            try {
                 $pdo->prepare(
                     'INSERT INTO seller_voucher_logs
                         (user_id, seller_name, profile_id, profile_name, profile_code, voucher_code,
@@ -2311,7 +2317,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             error_log('[bot] vchbuat error: ' . $e->getMessage());
             botRequest('answerCallbackQuery', [
                 'callback_query_id' => $cbId,
-                'text'              => '❌ Gagal membuat voucher.',
+                'text'              => '❌ Gagal membuat voucher: ' . mb_substr($e->getMessage(), 0, 120),
                 'show_alert'        => true,
             ], $cfg);
         }
