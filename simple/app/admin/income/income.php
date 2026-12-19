@@ -416,7 +416,11 @@ include __DIR__ . '/../../../partials/layout.php';
                                         <span title="Nama asli di MikroTik">MT: <?= incEsc($row['name']) ?></span>
                                         <span>·</span>
                                     <?php endif; ?>
-                                    <span><?= incEsc($row['host'] ?: $row['target']) ?></span>
+                                    <?php if ($row['host'] !== ''): ?>
+                                        <a href="http://<?= incEsc($row['host']) ?>" class="meta-chip" style="cursor:pointer;text-decoration:none;" data-remote-ip="<?= incEsc($row['host']) ?>" data-remote-label="<?= incEsc($row['display_name'] ?? $row['name']) ?>" title="Remote Web Client di dalam aplikasi"><?= incEsc($row['host']) ?> 🌐</a>
+                                    <?php else: ?>
+                                        <span><?= incEsc($row['target']) ?></span>
+                                    <?php endif; ?>
                                     <?php if ($row['phone'] !== ''): ?>
                                         <span>· <?= incEsc($row['phone']) ?></span>
                                     <?php endif; ?>

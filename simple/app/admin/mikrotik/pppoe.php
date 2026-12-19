@@ -353,8 +353,8 @@ include __DIR__ . '/../../../partials/layout.php';
                             <td><span class="prof-tag"><?= mtEsc($row['profile']) ?></span></td>
                             <td>
                                 <?php if ($hasLiveIp): ?>
-                                    <a class="ip-chip" href="http://<?= mtEsc($row['ip']) ?>" target="_blank" rel="noopener noreferrer" title="Buka IP perangkat">
-                                        <?= mtEsc($row['ip']) ?> ↗
+                                    <a class="ip-chip" href="http://<?= mtEsc($row['ip']) ?>" data-remote-ip="<?= mtEsc($row['ip']) ?>" data-remote-label="<?= mtEsc($row['name']) ?>" title="Remote Web Client di dalam aplikasi">
+                                        <?= mtEsc($row['ip']) ?> 🌐
                                     </a>
                                 <?php else: ?>
                                     <span style="color:var(--mk-muted);"><?= mtEsc($row['ip']) ?></span>

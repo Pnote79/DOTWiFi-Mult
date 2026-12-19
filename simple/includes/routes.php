@@ -89,6 +89,7 @@ if (!function_exists('panelRoutes')) {
             /* Internal JSON APIs (pakai prefix virtual rpc/ agar tidak bentrok dengan folder fisik api/) */
             'rpc/sessions' => ['file' => 'api/sessions.php', 'auth' => 'admin', 'json' => true],
             'rpc/mikrotik' => ['file' => 'api/mikrotik.php', 'auth' => 'admin', 'json' => true],
+            'rpc/remote'   => ['file' => 'api/remote.php',   'auth' => 'admin'],
             'rpc/map'      => ['file' => 'app/teknisi/api.php', 'auth' => 'teknisi', 'json' => true],
             'api/sessions' => ['file' => 'api/sessions.php', 'auth' => 'admin', 'json' => true],
             'api/mikrotik' => ['file' => 'api/mikrotik.php', 'auth' => 'admin', 'json' => true],
@@ -141,6 +142,7 @@ if (!defined('URL_QRIS_TOOL')) define('URL_QRIS_TOOL', BASE_URL . '/admin/qris')
 
 if (!defined('URL_API_SESSIONS')) define('URL_API_SESSIONS', BASE_URL . '/rpc/sessions');
 if (!defined('URL_API_MIKROTIK')) define('URL_API_MIKROTIK', BASE_URL . '/rpc/mikrotik');
+if (!defined('URL_REMOTE_PROXY')) define('URL_REMOTE_PROXY', BASE_URL . '/rpc/remote');
 if (!defined('URL_BOT_WEBHOOK'))  define('URL_BOT_WEBHOOK',  BASE_URL . '/bot/webhook');
 
 if (!function_exists('backend_asset')) {

@@ -366,4 +366,146 @@
             w.location.href = logoutUrl;
         }
     };
+
+    /* ---------- IN-APP REMOTE WEB CLIENT (PROXY HTTP/HTTPS LOKAL -> INTERNET) ---------- */
+    (function initRemoteClientModal() {
+        var modalEl = null;
+        var frameEl = null;
+        var hostInput = null;
+        var portInput = null;
+        var schemeSel = null;
+        var titleEl = null;
+        var directLink = null;
+        var currentIp = '';
+
+        function buildProxySrc(ip, port, scheme) {
+            var base = w.DOIT_REMOTE_URL || '/simple/rpc/remote';
+            var p = parseInt(port, 10) || (scheme === 'https' ? 443 : 80);
+            var s = (scheme === 'https' || p === 443) ? 'https' : 'http';
+            return base
+                + '?target=' + encodeURIComponent(ip)
+                + '&port=' + encodeURIComponent(String(p))
+                + '&scheme=' + encodeURIComponent(s)
+                + '&path=' + encodeURIComponent('/');
+        }
+
+        function ensureModal() {
+            if (modalEl) return;
+            modalEl = d.createElement('div');
+            modalEl.id = 'doit-remote-modal';
+            modalEl.style.cssText = 'display:none;position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.72);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:12px;';
+            modalEl.innerHTML =
+                '<div style="width:100%;max-width:1180px;height:90vh;background:#0f172a;border:1px solid #334155;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.55);">' +
+                    '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 14px;background:#1e293b;border-bottom:1px solid #334155;color:#f8fafc;">' +
+                        '<div style="display:flex;align-items:center;gap:8px;min-width:0;">' +
+                            '<span style="font-size:16px;">🌐</span>' +
+                            '<strong id="doit-rm-title" style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;">Remote Web Client</strong>' +
+                        '</div>' +
+                        '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;">' +
+                            '<select id="doit-rm-scheme" style="background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:4px 7px;font-size:12px;">' +
+                                '<option value="http">http://</option>' +
+                                '<option value="https">https://</option>' +
+                            '</select>' +
+                            '<input id="doit-rm-host" type="text" placeholder="IP Client" style="width:135px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:4px 8px;font-size:12px;font-family:monospace;">' +
+                            '<input id="doit-rm-port" type="number" min="1" max="65535" value="80" title="Port Web" style="width:68px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:4px 7px;font-size:12px;font-family:monospace;">' +
+                            '<button type="button" id="doit-rm-go" style="background:#2563eb;color:#fff;border:0;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;">Buka</button>' +
+                            '<button type="button" id="doit-rm-reload" title="Muat ulang" style="background:#334155;color:#fff;border:0;border-radius:8px;padding:5px 9px;font-size:12px;cursor:pointer;">🔄</button>' +
+                            '<a id="doit-rm-direct" href="#" target="_blank" rel="noopener noreferrer" title="Buka langsung (jika satu LAN)" style="background:#334155;color:#cbd5e1;text-decoration:none;border-radius:8px;padding:5px 9px;font-size:12px;">↗ LAN</a>' +
+                            '<button type="button" id="doit-rm-close" style="background:#e11d48;color:#fff;border:0;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;">✕ Tutup</button>' +
+                        '</div>' +
+                    '</div>' +
+                    '<iframe id="doit-rm-frame" src="about:blank" style="flex:1;width:100%;border:0;background:#ffffff;" referrerpolicy="no-referrer"></iframe>' +
+                '</div>';
+
+            d.body.appendChild(modalEl);
+            frameEl    = d.getElementById('doit-rm-frame');
+            hostInput  = d.getElementById('doit-rm-host');
+            portInput  = d.getElementById('doit-rm-port');
+            schemeSel  = d.getElementById('doit-rm-scheme');
+            titleEl    = d.getElementById('doit-rm-title');
+            directLink = d.getElementById('doit-rm-direct');
+
+            var navigate = function () {
+                var h = (hostInput.value || '').trim();
+                if (!h) return;
+                var p = parseInt(portInput.value, 10) || (schemeSel.value === 'https' ? 443 : 80);
+                var s = schemeSel.value === 'https' ? 'https' : 'http';
+                currentIp = h;
+                titleEl.textContent = 'Remote: ' + h + (p !== 80 && p !== 443 ? ':' + p : '');
+                directLink.href = s + '://' + h + ':' + p + '/';
+                frameEl.src = buildProxySrc(h, p, s);
+            };
+
+            d.getElementById('doit-rm-go').addEventListener('click', navigate);
+            d.getElementById('doit-rm-reload').addEventListener('click', navigate);
+            hostInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); navigate(); } });
+            portInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); navigate(); } });
+            d.getElementById('doit-rm-close').addEventListener('click', closeModal);
+            modalEl.addEventListener('click', function (e) { if (e.target === modalEl) closeModal(); });
+            d.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && modalEl && modalEl.style.display === 'flex') closeModal();
+            });
+        }
+
+        function closeModal() {
+            if (!modalEl) return;
+            modalEl.style.display = 'none';
+            if (frameEl) frameEl.src = 'about:blank';
+        }
+
+        w.openRemoteClientModal = function (ip, label, port, scheme) {
+            var cleanIp = String(ip || '').trim().replace(/^https?:\/\//i, '').split('/')[0];
+            if (!cleanIp) return;
+            var p = parseInt(port, 10) || 80;
+            var m = cleanIp.match(/^\[?([^\]]+)\]?:(\d{1,5})$/);
+            if (m) {
+                cleanIp = m[1];
+                if (!port) p = parseInt(m[2], 10) || 80;
+            }
+            var s = (scheme === 'https' || p === 443) ? 'https' : 'http';
+
+            ensureModal();
+            currentIp = cleanIp;
+            hostInput.value = cleanIp;
+            portInput.value = String(p);
+            schemeSel.value = s;
+            titleEl.textContent = label ? ('Remote: ' + label + ' (' + cleanIp + ')') : ('Remote: ' + cleanIp);
+            directLink.href = s + '://' + cleanIp + ':' + p + '/';
+            modalEl.style.display = 'flex';
+            frameEl.src = buildProxySrc(cleanIp, p, s);
+        };
+
+        // Tangkap klik pada semua tautan / chip IP client di dalam panel admin
+        d.addEventListener('click', function (e) {
+            if (!w.DOIT_REMOTE_URL) return;
+            var el = e.target && e.target.closest ? e.target.closest('[data-remote-ip], a.ip-chip, span.ip-chip') : null;
+            if (!el) return;
+
+            var ip = el.getAttribute('data-remote-ip') || '';
+            var port = el.getAttribute('data-remote-port') || '80';
+            var scheme = el.getAttribute('data-remote-scheme') || 'http';
+            var label = el.getAttribute('data-remote-label') || '';
+
+            if (!ip && el.tagName === 'A') {
+                var href = el.getAttribute('href') || '';
+                var hm = href.match(/^(https?):\/\/([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?::(\d{1,5}))?/i);
+                if (hm) {
+                    scheme = hm[1].toLowerCase();
+                    ip = hm[2];
+                    port = hm[3] || (scheme === 'https' ? '443' : '80');
+                }
+            }
+            if (!ip) {
+                var txt = (el.textContent || '').trim();
+                var tm = txt.match(/\b([0-9]{1,3}(?:\.[0-9]{1,3}){3})\b/);
+                if (tm) ip = tm[1];
+            }
+
+            if (ip && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
+                e.preventDefault();
+                e.stopPropagation();
+                w.openRemoteClientModal(ip, label, port, scheme);
+            }
+        });
+    })();
 })(window, document);

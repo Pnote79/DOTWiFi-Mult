@@ -387,8 +387,8 @@ include __DIR__ . '/../../../partials/layout.php';
                             </td>
                             <td>
                                 <div class="ip-group">
-                                    <a class="ip-chip" href="http://<?= mtEsc($row['host']) ?>" target="_blank" rel="noopener noreferrer" title="Buka Web UI perangkat">
-                                        <?= mtEsc($row['host']) ?> ↗
+                                    <a class="ip-chip" href="http://<?= mtEsc($row['host']) ?>" data-remote-ip="<?= mtEsc($row['host']) ?>" data-remote-label="<?= mtEsc($row['nama']) ?>" title="Remote Web UI perangkat di dalam aplikasi">
+                                        <?= mtEsc($row['host']) ?> 🌐
                                     </a>
                                     <button type="button" class="btn-copy" onclick="copyText('<?= mtEsc($row['host']) ?>', this)" title="Salin IP">📋</button>
                                 </div>

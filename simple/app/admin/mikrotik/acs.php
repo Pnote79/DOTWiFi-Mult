@@ -625,8 +625,8 @@ include __DIR__ . '/../../../partials/layout.php';
                             </td>
                             <td>
                                 <?php if ($hasIp): ?>
-                                    <a class="ip-chip" href="http://<?= acsEsc($d['ip']) ?>" target="_blank" rel="noopener noreferrer" title="Buka Web ONT">
-                                        <?= acsEsc($d['ip']) ?> ↗
+                                    <a class="ip-chip" href="http://<?= acsEsc($d['ip']) ?>" data-remote-ip="<?= acsEsc($d['ip']) ?>" data-remote-label="<?= acsEsc($d['ssid'] !== '-' ? $d['ssid'] : $d['id']) ?>" title="Remote Web ONT di dalam aplikasi">
+                                        <?= acsEsc($d['ip']) ?> 🌐
                                     </a>
                                 <?php else: ?>
                                     <span style="color:var(--mk-muted);"><?= acsEsc($d['ip']) ?></span>
