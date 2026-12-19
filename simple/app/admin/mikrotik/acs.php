@@ -546,10 +546,14 @@ function oltFetchOpticalDevices(string $baseUrl, string $user, string $pass): ar
         for ($page = 1; $page <= 10; $page++) {
             $stRes = oltHttpPostJson($base . '/getModules', [
                 'ontStatusInfo' => [
-                    'pageNum'   => $page,
-                    'pageCount' => 128,
-                    'sortProp'  => '',
-                    'sortType'  => '',
+                    'slotNumber' => 1,
+                    'ponPort'    => 0,
+                    'sn'         => '',
+                    'ontName'    => '',
+                    'pageNum'    => $page,
+                    'pageCount'  => 128,
+                    'sortProp'   => '',
+                    'sortType'   => '',
                 ],
             ], $token, 10, $cookies);
             if (!$stRes['ok'] || !isset($stRes['data']['ontStatusInfo']) || !is_array($stRes['data']['ontStatusInfo'])) {
