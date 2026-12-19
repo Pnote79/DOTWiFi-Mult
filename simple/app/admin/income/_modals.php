@@ -362,3 +362,82 @@
         </div>
     </div>
 </div>
+
+<!-- ==================== MODAL PENGATURAN TAGIHAN (PARENT, FILTER NAMA, PANJANG ID) ==================== -->
+<div class="inc-modal-backdrop" id="billingSettingsModal" role="dialog" aria-modal="true" aria-labelledby="billingSettingsTitle">
+    <div class="inc-modal">
+        <div class="inc-modal-head">
+            <h2 id="billingSettingsTitle">⚙️ Pengaturan Tagihan Pelanggan</h2>
+            <button type="button" class="inc-modal-close" onclick="closeModal('billingSettingsModal')" aria-label="Tutup">✕</button>
+        </div>
+        <form method="post">
+            <div class="inc-modal-body">
+                <input type="hidden" name="csrf_token" value="<?= incEsc($csrfToken) ?>">
+                <input type="hidden" name="action" value="save_billing_settings">
+
+                <div class="fm-group">
+                    <label for="bsParent">🗂️ Parent Tempat Pelanggan (MikroTik &amp; Database)</label>
+                    <select id="bsParent" name="billing_parent" class="fm-input">
+                        <option value="" <?= $activeDefaultParent === '' ? 'selected' : '' ?>>-- Semua / Tidak Dibatasi --</option>
+                        <?php foreach ($parentQueues as $pq): ?>
+                            <option value="<?= incEsc($pq['name']) ?>" <?= $activeDefaultParent === $pq['name'] ? 'selected' : '' ?>>
+                                <?= incEsc($pq['name']) ?> (<?= (int) $pq['child_count'] ?> pelanggan<?= $pq['in_mt'] ? ' · MT' : '' ?><?= $pq['in_db'] ? ' · DB' : '' ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <small style="color:var(--inc-muted);display:block;margin-top:4px;">
+                        Menentukan Parent Queue default yang dipakai di Portal Tagihan, Panel Seller, Bot Telegram, dan halaman ini.
+                    </small>
+                </div>
+
+                <div class="fm-grid" style="margin-top:12px;">
+                    <div class="fm-group">
+                        <label for="bsStripEnabled">✂️ Buang Kata pada Nama Pelanggan?</label>
+                        <select id="bsStripEnabled" name="strip_enabled" class="fm-input" onchange="toggleBillingStripWrap()">
+                            <option value="1" <?= ($billingSettings['strip_enabled'] ?? '1') === '1' ? 'selected' : '' ?>>Ya, buang kata tertentu</option>
+                            <option value="0" <?= ($billingSettings['strip_enabled'] ?? '1') === '0' ? 'selected' : '' ?>>Tidak, tampilkan nama asli MikroTik</option>
+                        </select>
+                    </div>
+
+                    <div class="fm-group">
+                        <label for="bsIdLength">🔢 Panjang ID Pelanggan (Oktet Akhir IP)</label>
+                        <select id="bsIdLength" name="id_length" class="fm-input">
+                            <?php $curIdLen = (int) ($billingSettings['id_length'] ?? 3); ?>
+                            <option value="0" <?= $curIdLen === 0 ? 'selected' : '' ?>>Asli tanpa 0 di depan (mis. 15)</option>
+                            <option value="2" <?= $curIdLen === 2 ? 'selected' : '' ?>>2 Digit (mis. 15 / 05)</option>
+                            <option value="3" <?= $curIdLen === 3 ? 'selected' : '' ?>>3 Digit (mis. 015)</option>
+                            <option value="4" <?= $curIdLen === 4 ? 'selected' : '' ?>>4 Digit (mis. 0015)</option>
+                            <option value="5" <?= $curIdLen === 5 ? 'selected' : '' ?>>5 Digit (mis. 00015)</option>
+                            <option value="6" <?= $curIdLen === 6 ? 'selected' : '' ?>>6 Digit (mis. 000015)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="bsStripWrap" style="<?= ($billingSettings['strip_enabled'] ?? '1') === '0' ? 'display:none;' : '' ?>">
+                    <div class="fm-group">
+                        <label for="bsStripWords">📝 Kata / Simbol yang Dibuang (pisahkan dengan koma)</label>
+                        <input type="text" id="bsStripWords" name="strip_words" class="fm-input"
+                               value="<?= incEsc($billingSettings['strip_words'] ?? '@,KWHotspot,kwhotspot.net,kwmedia,kwmedia.id') ?>"
+                               placeholder="Contoh: @,KWHotspot,kwhotspot.net,kwmedia,kwmedia.id">
+                        <div class="preset-row">
+                            <button type="button" class="preset-chip" onclick="setVal('bsStripWords','@,KWHotspot,kwhotspot.net,kwmedia,kwmedia.id')">Default (@, KWHotspot, kwmedia)</button>
+                            <button type="button" class="preset-chip" onclick="setVal('bsStripWords','@')">Hanya @</button>
+                        </div>
+                    </div>
+
+                    <label class="fm-check">
+                        <input type="checkbox" id="bsStripNumbers" name="strip_numbers" value="1" <?= ($billingSettings['strip_numbers'] ?? '1') === '1' ? 'checked' : '' ?>>
+                        <span>Buang angka &amp; titik pada nama (mis. <code>38.budi@kwmedia.id</code> menjadi <code>budi</code>)</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="inc-modal-foot">
+                <div class="fm-btn-group">
+                    <button type="button" class="fm-btn" onclick="closeModal('billingSettingsModal')">Batal</button>
+                    <button type="submit" class="fm-btn primary">💾 Simpan Pengaturan</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>

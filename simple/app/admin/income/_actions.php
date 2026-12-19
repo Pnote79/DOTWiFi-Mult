@@ -8,6 +8,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!hash_equals($csrfToken, $postedToken)) {
         $errorMessage = 'Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.';
+    } elseif ($action === 'save_billing_settings') {
+        $parentName   = trim((string) ($_POST['billing_parent'] ?? ''));
+        $stripEnabled = ((string) ($_POST['strip_enabled'] ?? '1') === '0') ? '0' : '1';
+        $stripNumbers = !empty($_POST['strip_numbers']) ? '1' : '0';
+        $stripWords   = trim((string) ($_POST['strip_words'] ?? ''));
+        $idLength     = (int) ($_POST['id_length'] ?? 3);
+
+        try {
+            $dbList = loadDbQueueParents($activeDefaultParent);
+            $pRow   = $parentName !== '' ? ($dbList[$parentName] ?? null) : null;
+            saveDefaultQueueParent(
+                $parentName,
+                (string) ($pRow['target'] ?? '0.0.0.0/0'),
+                (string) ($pRow['max_raw'] ?? '0/0'),
+                (string) ($pRow['comment'] ?? '')
+            );
+            $activeDefaultParent = $parentName;
+            $selectedParent      = $parentName !== '' ? $parentName : '__ALL__';
+
+            $billingSettings = billingSaveSettings([
+                'strip_enabled' => $stripEnabled,
+                'strip_words'   => $stripWords,
+                'strip_numbers' => $stripNumbers,
+                'id_length'     => $idLength,
+            ]);
+
+            $successMessage = 'Pengaturan Tagihan berhasil disimpan ke database ('
+                . 'Parent: ' . ($parentName !== '' ? $parentName : 'Semua')
+                . ' · Panjang ID: ' . ($billingSettings['id_length'] > 0 ? ($billingSettings['id_length'] . ' digit') : 'Asli')
+                . ').';
+        } catch (Throwable $e) {
+            error_log('save_billing_settings error: ' . $e->getMessage());
+            $errorMessage = 'Gagal menyimpan pengaturan tagihan: ' . $e->getMessage();
+        }
     } elseif ($action === 'set_default_parent') {
         $parentName   = trim((string) ($_POST['parent_name'] ?? ''));
         $parentTarget = trim((string) ($_POST['parent_target'] ?? '0.0.0.0/0'));

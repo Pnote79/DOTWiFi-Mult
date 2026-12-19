@@ -9,6 +9,7 @@ date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/../config/router-config.php';
 require_once __DIR__ . '/../config/router-api.php';
+require_once __DIR__ . '/../db/billing_settings.php';
 require_once __DIR__ . '/store.php';
 require_once __DIR__ . '/gateway.php';
 require_once __DIR__ . '/settle.php';
@@ -67,7 +68,7 @@ function getIpSuffix(string $ip): string
         return '';
     }
 
-    return str_pad(explode('.', $validIp)[3], 3, '0', STR_PAD_LEFT);
+    return billingFormatCustomerId(explode('.', $validIp)[3]);
 }
 
 function queueParts(string $comment): array
@@ -134,10 +135,7 @@ function findAnyWaPartIndex(array $parts): ?int
 
 function cleanQueueName(string $name): string
 {
-    $name = preg_replace('/@?(?:kwhotspot(?:\.net)?|kwmedia(?:\.id)?)/i', '', $name) ?? $name;
-    $name = preg_replace('/[0-9.]+/', '', $name) ?? $name;
-
-    return trim($name) !== '' ? trim($name) : '-';
+    return billingCleanCustomerName($name);
 }
 
 if (!function_exists('h')) {
@@ -413,8 +411,10 @@ function findMemberInQueues(string $query): ?array
     $digits = preg_replace('/\D+/', '', $query) ?? '';
     $isWaLike = strlen($needleWa) >= 8;
 
-    $suffix = ($digits !== '' && strlen($digits) <= 3)
-        ? str_pad($digits, 3, '0', STR_PAD_LEFT)
+    $idLen    = billingIdLength();
+    $maxDig   = max(3, $idLen);
+    $suffix   = ($digits !== '' && strlen($digits) <= $maxDig)
+        ? billingFormatCustomerId($digits)
         : '';
 
     foreach (queuesInParent() as $queue) {
@@ -614,10 +614,10 @@ function handlePay(): void
         $input = is_array($input) ? $input : [];
 
         $queueId = trim((string) ($input['queue_id'] ?? ''));
-        $clientId = preg_replace('/\D+/', '', (string) ($input['id'] ?? '')) ?? '';
-        $clientId = str_pad($clientId, 3, '0', STR_PAD_LEFT);
+        $clientIdRaw = preg_replace('/\D+/', '', (string) ($input['id'] ?? '')) ?? '';
+        $clientId = billingFormatCustomerId($clientIdRaw);
 
-        if ($queueId === '' || $clientId === '000') {
+        if ($queueId === '' || $clientId === '' || (int) $clientIdRaw <= 0) {
             jsonResponse(['ok' => false, 'message' => 'Data tagihan tidak lengkap.'], 400);
         }
 

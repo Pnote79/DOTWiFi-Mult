@@ -12,6 +12,7 @@ date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/../../includes/helpers.php';
 require_once __DIR__ . '/../../includes/connect.php';
+require_once __DIR__ . '/../../../db/billing_settings.php';
 
 session_ensure();
 
@@ -359,19 +360,12 @@ function sellerGetRecentBillings(PDO $pdo, int $userId, int $limit = 30): array
 
 function sellerCleanCustomerName(string $rawName): string
 {
-    $name = preg_replace('/@?(?:kwhotspot(?:\.net)?|kwmedia(?:\.id)?)/i', '', $rawName) ?? $rawName;
-    $name = trim($name);
-    return $name !== '' ? $name : trim($rawName);
+    return billingCleanCustomerName($rawName);
 }
 
 function sellerIpSuffix(string $ip): string
 {
-    if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-        return '';
-    }
-    $parts = explode('.', $ip);
-    $last  = (int) end($parts);
-    return str_pad((string) $last, 3, '0', STR_PAD_LEFT);
+    return billingIpSuffix($ip);
 }
 
 /**

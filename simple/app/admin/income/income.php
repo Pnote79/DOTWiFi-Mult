@@ -23,7 +23,10 @@ if (($_SESSION['role'] ?? '') !== 'admin') {
     exit;
 }
 
+require_once __DIR__ . '/../../../../db/billing_settings.php';
 require_once __DIR__ . '/_helpers.php';
+
+$billingSettings = billingLoadSettings();
 
 // Baca Parent Default langsung dari database SQLite (mikrotik_devices / queue_parents)
 $activeDefaultParent = getDefaultQueueParentFromDb();
@@ -167,23 +170,28 @@ try {
                 continue;
             }
 
-            $status = $parsed['status'];
-            $isPaid = $status === 'l';
+            $status    = $parsed['status'];
+            $isPaid    = $status === 'l';
+            $hostVal   = getQueueHost($qTarget);
+            $cleanName = billingCleanCustomerName($qName);
+            $custId    = billingIpSuffix($hostVal);
             $rows[] = [
-                'id'        => $qId,
-                'name'      => $qName,
-                'parent'    => $qParent,
-                'target'    => $qTarget,
-                'host'      => getQueueHost($qTarget),
-                'max_limit' => $qMaxFmt,
-                'date'      => $parsed['date'],
-                'status'    => $status,
-                'note'      => $parsed['note'],
-                'phone'     => $parsed['phone'],
-                'field1'    => $parsed['field1'],
-                'field2'    => $parsed['field2'],
-                'paid'      => $isPaid,
-                'amount'    => queueIncomeAmount($parsed),
+                'id'           => $qId,
+                'name'         => $qName,
+                'display_name' => $cleanName,
+                'customer_id'  => $custId,
+                'parent'       => $qParent,
+                'target'       => $qTarget,
+                'host'         => $hostVal,
+                'max_limit'    => $qMaxFmt,
+                'date'         => $parsed['date'],
+                'status'       => $status,
+                'note'         => $parsed['note'],
+                'phone'        => $parsed['phone'],
+                'field1'       => $parsed['field1'],
+                'field2'       => $parsed['field2'],
+                'paid'         => $isPaid,
+                'amount'       => queueIncomeAmount($parsed),
             ];
         }
     }
@@ -286,6 +294,7 @@ include __DIR__ . '/../../../partials/layout.php';
         <a href="<?= incEsc(URL_INCOME_DASHBOARD) ?>" class="inc-pill">📊 Ringkasan Income</a>
         <a href="<?= incEsc(URL_INCOME_LIST) ?>" class="inc-pill active">📋 Tagihan Bulanan</a>
         <a href="<?= incEsc(URL_INVOICE . '?settings=1') ?>" class="inc-pill">🎨 Tema Invoice &amp; Voucher</a>
+        <button type="button" class="inc-pill" onclick="openBillingSettingsModal()">⚙️ Pengaturan Tagihan</button>
         <button type="button" class="inc-pill add-btn" onclick="openCustomerModal('add')">➕ Tambah Pelanggan</button>
         <button type="button" class="inc-pill parent-btn" onclick="openParentModal()">🗂️ Kelola Parent (<?= $dbSavedCount ?> DB)</button>
     </div>
@@ -385,17 +394,28 @@ include __DIR__ . '/../../../partials/layout.php';
                 </thead>
                 <tbody>
                     <?php foreach ($rows as $row):
-                        $inv = buildRowInvoiceMeta($row);
+                        $invRow = $row;
+                        $invRow['name'] = $row['display_name'] ?? $row['name'];
+                        $inv = buildRowInvoiceMeta($invRow);
                     ?>
                         <tr class="income-data-row"
-                            data-name="<?= incEsc($row['name']) ?>"
+                            data-name="<?= incEsc(($row['display_name'] ?? $row['name']) . ' ' . $row['name'] . ' ' . ($row['customer_id'] ?? '')) ?>"
                             data-target="<?= incEsc($row['target']) ?>"
                             data-parent="<?= incEsc($row['parent']) ?>"
                             data-phone="<?= incEsc($row['phone']) ?>"
                             data-status="<?= $row['paid'] ? 'lunas' : 'belum' ?>">
                             <td>
-                                <span class="client-name"><?= incEsc($row['name']) ?></span>
+                                <span class="client-name">
+                                    <?php if (!empty($row['customer_id'])): ?>
+                                        <span class="meta-chip" style="margin-right:4px;">#<?= incEsc($row['customer_id']) ?></span>
+                                    <?php endif; ?>
+                                    <?= incEsc($row['display_name'] ?? $row['name']) ?>
+                                </span>
                                 <span class="client-meta">
+                                    <?php if (($row['display_name'] ?? $row['name']) !== $row['name']): ?>
+                                        <span title="Nama asli di MikroTik">MT: <?= incEsc($row['name']) ?></span>
+                                        <span>·</span>
+                                    <?php endif; ?>
                                     <span><?= incEsc($row['host'] ?: $row['target']) ?></span>
                                     <?php if ($row['phone'] !== ''): ?>
                                         <span>· <?= incEsc($row['phone']) ?></span>

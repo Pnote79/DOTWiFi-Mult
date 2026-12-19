@@ -122,8 +122,9 @@ if ($action === 'bill_search') {
     $qLower   = strtolower($q);
     $qDigits  = preg_replace('/\D+/', '', $q) ?? '';
     $qWa      = normalizeWaDigits($q);
-    $qSuffix  = ($qDigits !== '' && strlen($qDigits) <= 3)
-        ? str_pad($qDigits, 3, '0', STR_PAD_LEFT)
+    $qMaxDig  = max(3, billingIdLength());
+    $qSuffix  = ($qDigits !== '' && strlen($qDigits) <= $qMaxDig)
+        ? billingFormatCustomerId($qDigits)
         : '';
 
     $defaultParent = getDefaultQueueParentFromDb();

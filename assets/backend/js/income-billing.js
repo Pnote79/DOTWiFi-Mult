@@ -233,6 +233,20 @@
         document.getElementById('parentModal').classList.add('open');
     };
 
+    window.toggleBillingStripWrap = function () {
+        const sel = document.getElementById('bsStripEnabled');
+        const wrap = document.getElementById('bsStripWrap');
+        if (sel && wrap) {
+            wrap.style.display = sel.value === '0' ? 'none' : '';
+        }
+    };
+
+    window.openBillingSettingsModal = function () {
+        window.toggleBillingStripWrap();
+        const modal = document.getElementById('billingSettingsModal');
+        if (modal) modal.classList.add('open');
+    };
+
     window.fillEditParent = function (btn) {
         const d = btn.dataset;
         document.getElementById('parentAction').value = 'edit_parent';

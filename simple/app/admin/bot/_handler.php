@@ -14,6 +14,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../../../db/db.php';
 require_once __DIR__ . '/../../../../db/agenda.php';
 require_once __DIR__ . '/../../../../db/tg_cleanup.php';
+require_once __DIR__ . '/../../../../db/billing_settings.php';
 require_once __DIR__ . '/../../../includes/routeros_api.class.php';
 
 function botEsc(string|int|float|null $val): string
@@ -757,7 +758,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
 
                 $qLower        = strtolower($text);
                 $qDigits       = preg_replace('/\D+/', '', $text) ?? '';
-                $qSuffix       = ($qDigits !== '' && strlen($qDigits) <= 3) ? str_pad($qDigits, 3, '0', STR_PAD_LEFT) : '';
+                $qMaxDig       = max(3, billingIdLength());
+                $qSuffix       = ($qDigits !== '' && strlen($qDigits) <= $qMaxDig) ? billingFormatCustomerId($qDigits) : '';
                 $defaultParent = trim((string) ($cfg['queue_parent'] ?? ''));
 
                 $matches = [];
@@ -782,8 +784,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     }
 
                     $host    = botGetQueueHost($qTarget);
-                    $ipParts = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? explode('.', $host) : [];
-                    $custId  = $ipParts !== [] ? str_pad((string) end($ipParts), 3, '0', STR_PAD_LEFT) : '';
+                    $custId  = billingIpSuffix($host);
+                    $dispNm  = billingCleanCustomerName($qName);
                     $phone   = (string) ($parsed['phone'] ?? '');
                     $phDig   = preg_replace('/\D+/', '', $phone) ?? '';
 
@@ -794,7 +796,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                         $score = 95;
                     } elseif ($qDigits !== '' && strlen($qDigits) >= 4 && $phDig !== '' && str_contains($phDig, $qDigits)) {
                         $score = 85;
-                    } elseif (str_contains(strtolower($qName), $qLower)) {
+                    } elseif (str_contains(strtolower($qName), $qLower) || str_contains(strtolower($dispNm), $qLower)) {
                         $score = 70;
                     } elseif ($host !== '' && str_contains(strtolower($host), $qLower)) {
                         $score = 60;
@@ -808,7 +810,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     $matches[] = [
                         'score'   => $score,
                         'id'      => $qId,
-                        'name'    => $qName,
+                        'name'    => $dispNm,
                         'host'    => $host,
                         'cust_id' => $custId,
                         'phone'   => $phone,
@@ -1222,8 +1224,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
                 )
             ");
-            $ipParts = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? explode('.', $host) : [];
-            $custId  = $ipParts !== [] ? str_pad((string) end($ipParts), 3, '0', STR_PAD_LEFT) : '';
+            $custId = billingIpSuffix($host);
             $pdo->prepare(
                 'INSERT INTO seller_billing_logs
                     (receipt_no, user_id, seller_name, queue_id, customer_name, customer_id,
@@ -2076,9 +2077,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         $row   = [];
 
         foreach ($rates as $r) {
-            $priceLbl = number_format($r['cost'], 0, ',', '.');
-            $row[]    = [
-                'text'          => '🎟 ' . $r['name'] . ' (Rp ' . $priceLbl . ')',
+            $row[] = [
+                'text'          => '🎟 ' . $r['name'],
                 'callback_data' => 'vchbuat_' . $r['id'],
             ];
             if (count($row) === 2) {
