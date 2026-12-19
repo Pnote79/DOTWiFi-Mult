@@ -342,6 +342,68 @@
         }
     });
 
+    var ML_KEY = 'doit_mobile_lite';
+
+    function isMobileLiteActive() {
+        try {
+            var pref = w.localStorage.getItem(ML_KEY);
+            if (pref === '1') return true;
+            if (pref === '0') return false;
+        } catch (_) {}
+        return w.innerWidth <= 768;
+    }
+
+    function syncMobileTableLabels() {
+        var sels = '.mk-table-wrap table, .table-wrap table, .hs-table-wrap table, .sl-table-wrap table, .inc-table-wrap table, .log-table-wrap table';
+        d.querySelectorAll(sels).forEach(function (tbl) {
+            var headers = Array.from(tbl.querySelectorAll('thead th')).map(function (th) {
+                return (th.textContent || '').replace(/\s+/g, ' ').trim();
+            });
+            if (!headers.length) return;
+            tbl.querySelectorAll('tbody tr').forEach(function (tr) {
+                if (tr.id === 'emptyRow') return;
+                Array.from(tr.children).forEach(function (td, idx) {
+                    if (td.tagName === 'TD' && !td.hasAttribute('data-label') && headers[idx]) {
+                        td.setAttribute('data-label', headers[idx]);
+                    }
+                });
+            });
+        });
+    }
+
+    function applyMobileLite(on) {
+        if (d.body) {
+            d.body.classList.toggle('mobile-lite', !!on);
+        }
+        d.querySelectorAll('.btn-mobile-lite').forEach(function (btn) {
+            btn.classList.toggle('active', !!on);
+            btn.textContent = on ? '📱 Mode HP: ON' : '📱 Mode HP';
+        });
+        if (on) {
+            syncMobileTableLabels();
+        }
+    }
+
+    w.toggleMobileLite = function () {
+        var next = !d.body.classList.contains('mobile-lite');
+        try {
+            w.localStorage.setItem(ML_KEY, next ? '1' : '0');
+        } catch (_) {}
+        applyMobileLite(next);
+    };
+
+    w.doitSyncMobileTables = syncMobileTableLabels;
+
+    applyMobileLite(isMobileLiteActive());
+
+    w.addEventListener('resize', function () {
+        try {
+            var pref = w.localStorage.getItem(ML_KEY);
+            if (pref === '1' || pref === '0') return;
+        } catch (_) {}
+        applyMobileLite(w.innerWidth <= 768);
+    });
+
     w.logOut = function () {
         var logoutUrl = w.DOIT_LOGOUT_URL || '/simple/logout';
         if (typeof w.Swal !== 'undefined') {

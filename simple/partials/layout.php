@@ -258,6 +258,9 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
             </div>
             <div data-theme-mount></div>
         </div>
+        <button type="button" onclick="toggleMobileLite()" class="btn-mobile-lite" title="Tampilan HP ringan tanpa geser kanan-kiri">
+            📱 Mode HP
+        </button>
         <button onclick="logOut()" class="btn btn-block btn-outline-warning btn-sm" style="border-radius: 8px;">
             🚪 Logout
         </button>
