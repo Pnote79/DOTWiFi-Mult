@@ -21,7 +21,7 @@ if ($fcRole === 'admin') {
     $fcApiUrl = defined('URL_API_SELLER_CHAT') ? URL_API_SELLER_CHAT : (BASE_URL . '/rpc/seller-chat');
 } else {
     $fcCsrf   = function_exists('sellerCsrfToken') ? sellerCsrfToken() : (string) ($_SESSION['seller_csrf'] ?? '');
-    $fcApiUrl = defined('URL_VOUCHER_GENERATE') ? URL_VOUCHER_GENERATE : (BASE_URL . '/seller/api');
+    $fcApiUrl = defined('URL_SELLER_API') ? URL_SELLER_API : (BASE_URL . '/seller/api');
 }
 
 $fcApkUrl  = defined('URL_DOWNLOAD_APK') ? URL_DOWNLOAD_APK : (BASE_URL . '/download-apk');
