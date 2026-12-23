@@ -551,8 +551,8 @@ require_once __DIR__ . '/../../../partials/layout.php';
                             $rBrand = str_replace('@', '', (string) ($a['router_brand'] ?: $a['router_name'] ?: ''));
                         ?>
                             <tr>
-                                <td class="font-weight-bold">
-                                    👤 <?= rtEsc($a['username']) ?>
+                                <td class="font-weight-bold" onclick="openUserLoginInfo(<?= $aid ?>)" style="cursor:pointer;" title="Klik untuk info perangkat HP, IP &amp; lokasi login">
+                                    <span class="text-primary">👤 <?= rtEsc($a['username']) ?> 📱</span>
                                     <?php if ($aid === $currentUid): ?>
                                         <span class="badge badge-info ml-1">Anda</span>
                                     <?php endif; ?>
@@ -895,6 +895,7 @@ require_once __DIR__ . '/../../../partials/layout.php';
 })();
 </script>
 
+<?php include __DIR__ . '/../../../partials/user_login_modal.php'; ?>
 </div><!-- /#main-content -->
 </body>
 </html>

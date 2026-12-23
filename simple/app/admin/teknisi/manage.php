@@ -307,8 +307,8 @@ require_once __DIR__ . '/../../../partials/layout.php';
                                 $active = ((int) ($t['is_active'] ?? 0) === 1);
                             ?>
                             <tr>
-                                <td>
-                                    <strong><?= tkEsc($t['username']) ?></strong><br>
+                                <td onclick="openUserLoginInfo(<?= (int) $t['id'] ?>)" style="cursor:pointer;" title="Klik untuk info perangkat HP, IP &amp; lokasi login">
+                                    <strong class="text-primary"><?= tkEsc($t['username']) ?> 📱</strong><br>
                                     <small class="text-muted">Dibuat: <?= tkEsc($t['created_at']) ?></small>
                                 </td>
                                 <td>
@@ -399,6 +399,7 @@ function openEditTek(d) {
 }
 </script>
 
+<?php include __DIR__ . '/../../../partials/user_login_modal.php'; ?>
 </div><!-- /#main-content -->
 </body>
 </html>

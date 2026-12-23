@@ -489,10 +489,10 @@ include __DIR__ . '/../../../partials/layout.php';
                             data-low="<?= $isLow ? 'yes' : 'no' ?>"
                             data-search="<?= slEsc(strtolower(($s['username'] ?? '') . ' ' . ($s['phone'] ?? '') . ' ' . ($s['telegram'] ?? '') . ' ' . ($s['chat_id'] ?? ''))) ?>">
                             <td>
-                                <div class="seller-cell">
+                                <div class="seller-cell" onclick="openUserLoginInfo(<?= $sid ?>)" style="cursor:pointer;" title="Klik untuk info perangkat HP, IP &amp; lokasi login">
                                     <span class="avatar-badge"><?= slEsc($initial) ?></span>
                                     <div>
-                                        <span class="u-name"><?= slEsc($s['username']) ?></span>
+                                        <span class="u-name"><?= slEsc($s['username']) ?> <span style="font-size:11px;opacity:.75;">📱</span></span>
                                         <span class="u-meta">
                                             #<?= $sid ?>
                                             <?= !empty($s['telegram']) ? ' · TG: ' . slEsc($s['telegram']) : '' ?>
@@ -776,6 +776,7 @@ include __DIR__ . '/../../../partials/layout.php';
     </div>
 </div>
 
+<?php include __DIR__ . '/../../../partials/user_login_modal.php'; ?>
 </div><!-- /#main-content -->
 
 <script src="<?= htmlspecialchars(backend_asset('js/admin-seller.js'), ENT_QUOTES, 'UTF-8') ?>"></script>

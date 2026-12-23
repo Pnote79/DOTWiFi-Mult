@@ -119,6 +119,17 @@ private const ROUTES = [
             $target = self::ROUTES['seller'];
         }
 
+        // Catat info perangkat (HP/PC), IP, dan lokasi login
+        try {
+            $trackerLib = __DIR__ . '/../../db/login_tracker.php';
+            if (is_file($trackerLib)) {
+                require_once $trackerLib;
+                loginTrackerRecord((int) $user['id'], (string) $user['username'], $role, $online);
+            }
+        } catch (Throwable) {
+            // Jangan gagalkan proses login jika pencatatan gagal
+        }
+
         return [
             'ok'       => true,
             'error'    => null,
