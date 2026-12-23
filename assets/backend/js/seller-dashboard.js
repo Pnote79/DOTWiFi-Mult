@@ -163,12 +163,8 @@
                     </div>
                     <span class="profit-pill">${esc(p.profile || 'Hotspot')}</span>
                 </div>
-                <div class="pkg-prices">
-                    <div>
-                        <span class="pkg-cost-label">Durasi</span>
-                        <span class="pkg-cost" style="font-size:13px;">${esc(p.validity || '-')}</span>
-                    </div>
-                    <div class="pkg-sell">
+                <div class="pkg-prices" style="justify-content:flex-end;">
+                    <div class="pkg-sell" style="text-align:right;">
                         <span class="pkg-cost-label">Harga Jual</span>
                         ${rp(p.amount)}
                     </div>
