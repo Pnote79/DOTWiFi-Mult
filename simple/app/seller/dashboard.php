@@ -159,7 +159,7 @@ $bootPayload = [
             <div class="card-head" style="margin-bottom:12px;">
                 <div>
                     <h2>🎟️ Pilih Paket Hotspot</h2>
-                    <p>Ketuk kartu voucher untuk langsung generate dengan saldo Anda.</p>
+                    <p>Ketuk kartu voucher untuk langsung generate sesuai harga jual.</p>
                 </div>
             </div>
             <div class="pkg-grid" id="pkg-grid"></div>
@@ -394,11 +394,11 @@ $bootPayload = [
     <button type="button" class="b-tab" data-tab="profile"><span class="b-ico">👤</span><span>Akun</span></button>
 </nav>
 
-<!-- ==================== MODAL 0: GENERATE DENGAN SALDO ==================== -->
+<!-- ==================== MODAL 0: GENERATE VOUCHER ==================== -->
 <div class="modal-overlay" id="generate-modal" role="dialog" aria-modal="true">
     <div class="modal-box">
         <button type="button" class="modal-close" onclick="closeModal('generate-modal')" aria-label="Tutup">&times;</button>
-        <h2 style="margin:0 36px 4px 0;font-size:19px;font-weight:800;">Generate dengan Saldo</h2>
+        <h2 style="margin:0 36px 4px 0;font-size:19px;font-weight:800;">Generate Voucher</h2>
         <p id="sel-pkg-sub" style="margin:0 0 12px;font-size:12.5px;color:var(--muted);">Pilih paket voucher</p>
 
         <div class="qty-row">
@@ -426,30 +426,26 @@ $bootPayload = [
                 <strong id="calc-pkg">-</strong>
             </div>
             <div class="calc-row">
-                <span>Harga Jual ke Pembeli</span>
-                <strong id="calc-sell">Rp 0</strong>
+                <span>Masa Aktif / Durasi</span>
+                <strong id="calc-validity">-</strong>
             </div>
-            <div class="calc-row profit">
-                <span>Estimasi Profit Seller</span>
-                <strong id="calc-profit">+Rp 0</strong>
+            <div class="calc-row">
+                <span>Kuota Data</span>
+                <strong id="calc-quota">-</strong>
+            </div>
+            <div class="calc-row">
+                <span>Harga Satuan (Jual)</span>
+                <strong id="calc-unit">Rp 0</strong>
             </div>
             <div class="calc-row total">
-                <span>Potong Saldo Seller</span>
-                <strong id="calc-cost">Rp 0</strong>
-            </div>
-            <div class="calc-row" id="calc-rem-row">
-                <span>Sisa Saldo Setelah Cetak</span>
-                <strong id="calc-remaining">Rp 0</strong>
+                <span>Total Harga Jual</span>
+                <strong id="calc-sell">Rp 0</strong>
             </div>
         </div>
 
         <button type="button" class="btn-primary-big" id="btn-generate" disabled>
             ⚡ Generate Voucher Sekarang
         </button>
-
-        <div class="saldo-warn" id="saldo-warn">
-            ⚠️ Saldo tidak mencukupi. Silakan Top Up saldo terlebih dahulu atau kurangi jumlah voucher.
-        </div>
     </div>
 </div>
 

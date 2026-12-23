@@ -147,32 +147,29 @@
 
         grid.innerHTML = state.packages.map((p, idx) => {
             const selected = Number(p.id) === Number(state.selectedPkgId);
-            const enough   = state.balance >= Number(p.cost);
             const bgGrad   = SHUFFLED_GRADIENTS[idx % SHUFFLED_GRADIENTS.length];
             const metaParts = [];
             if (p.validity) metaParts.push(p.validity);
-            if (p.limit_bytes > 0) metaParts.push(`${p.limit_bytes} GB`);
+            metaParts.push(p.limit_bytes > 0 ? `${p.limit_bytes} GB` : 'Unlimited');
             const meta = metaParts.join(' · ') || p.profile;
 
             return `
-            <button type="button" class="pkg-card${selected ? ' selected' : ''}${enough ? '' : ' insufficient'}" style="--vc-bg:${bgGrad};" data-pkg-id="${esc(p.id)}">
+            <button type="button" class="pkg-card${selected ? ' selected' : ''}" style="--vc-bg:${bgGrad};" data-pkg-id="${esc(p.id)}">
                 <div class="pkg-top">
                     <div>
                         <span class="pkg-tag">🎟️ VOUCHER</span>
                         <div class="pkg-name">${esc(p.name)}</div>
                         <div class="pkg-meta">${esc(meta)}</div>
                     </div>
-                    ${enough
-                        ? (p.profit > 0 ? `<span class="profit-pill">+${rp(p.profit)}</span>` : '')
-                        : `<span class="warn-pill">Saldo Kurang</span>`}
+                    <span class="profit-pill">${esc(p.profile || 'Hotspot')}</span>
                 </div>
                 <div class="pkg-prices">
                     <div>
-                        <span class="pkg-cost-label">Potong Saldo</span>
-                        <span class="pkg-cost">${rp(p.cost)}</span>
+                        <span class="pkg-cost-label">Durasi</span>
+                        <span class="pkg-cost" style="font-size:13px;">${esc(p.validity || '-')}</span>
                     </div>
                     <div class="pkg-sell">
-                        <span class="pkg-cost-label">Jual</span>
+                        <span class="pkg-cost-label">Harga Jual</span>
                         ${rp(p.amount)}
                     </div>
                 </div>
@@ -196,40 +193,31 @@
     function updateCalculator() {
         const pkg = getSelectedPkg();
         const btn = $('btn-generate');
-        const warn = $('saldo-warn');
 
         if (!pkg) {
-            $('sel-pkg-sub').textContent    = 'Belum ada paket dipilih';
-            $('calc-pkg').textContent       = '-';
-            $('calc-sell').textContent      = 'Rp 0';
-            $('calc-profit').textContent    = '+Rp 0';
-            $('calc-cost').textContent      = 'Rp 0';
-            $('calc-remaining').textContent = rp(state.balance);
+            $('sel-pkg-sub').textContent   = 'Belum ada paket dipilih';
+            $('calc-pkg').textContent      = '-';
+            $('calc-validity').textContent = '-';
+            $('calc-quota').textContent    = '-';
+            $('calc-unit').textContent     = 'Rp 0';
+            $('calc-sell').textContent     = 'Rp 0';
             btn.disabled = true;
-            warn.classList.remove('show');
             return;
         }
 
         const qty       = Math.max(1, Math.min(20, Number(state.qty) || 1));
-        const totalSell = Number(pkg.amount) * qty;
-        const totalCost = Number(pkg.cost) * qty;
-        const profit    = Number(pkg.profit) * qty;
-        const remaining = state.balance - totalCost;
-        const enough    = remaining >= 0;
+        const unitSell  = Number(pkg.amount);
+        const totalSell = unitSell * qty;
 
-        $('sel-pkg-sub').textContent    = `Profile: ${pkg.profile}${pkg.limit_bytes > 0 ? ` · Kuota ${pkg.limit_bytes} GB` : ''}`;
-        $('calc-pkg').textContent       = `${pkg.name} × ${qty}`;
-        $('calc-sell').textContent      = rp(totalSell);
-        $('calc-profit').textContent    = `+${rp(profit)}`;
-        $('calc-cost').textContent      = rp(totalCost);
-        $('calc-remaining').textContent = enough ? rp(remaining) : `Kurang ${rp(Math.abs(remaining))}`;
-        $('calc-rem-row').classList.toggle('danger', !enough);
+        $('sel-pkg-sub').textContent   = `Profile: ${pkg.profile}${pkg.limit_bytes > 0 ? ` · Kuota ${pkg.limit_bytes} GB` : ' · Unlimited'}`;
+        $('calc-pkg').textContent      = `${pkg.name} × ${qty}`;
+        $('calc-validity').textContent = pkg.validity || '-';
+        $('calc-quota').textContent    = pkg.limit_bytes > 0 ? `${pkg.limit_bytes} GB` : 'Unlimited';
+        $('calc-unit').textContent     = rp(unitSell);
+        $('calc-sell').textContent     = rp(totalSell);
 
-        btn.disabled = !enough;
-        btn.textContent = enough
-            ? `⚡ Generate ${qty} Voucher (${rp(totalCost)})`
-            : '⚠️ Saldo Tidak Mencukupi';
-        warn.classList.toggle('show', !enough);
+        btn.disabled = false;
+        btn.textContent = `⚡ Generate ${qty} Voucher (${rp(totalSell)})`;
 
         document.querySelectorAll('.qty-chip').forEach(c =>
             c.classList.toggle('active', Number(c.dataset.qty) === qty)
@@ -255,12 +243,6 @@
         if (!pkg) return;
 
         const btn = $('btn-generate');
-        const totalCost = Number(pkg.cost) * state.qty;
-        if (state.balance < totalCost) {
-            showToast('Saldo tidak cukup untuk generate paket ini.', 'error');
-            return;
-        }
-
         btn.disabled = true;
         btn.textContent = '⏳ Menghubungi MikroTik & Membuat Voucher...';
 
@@ -438,8 +420,7 @@
         const tipText = resolveVoucherTip(vt.footer_tip);
         $('res-summary').innerHTML =
             `Berhasil membuat <b>${data.count} voucher ${esc(pkg.name)}</b> · ` +
-            `Potong saldo <b>${rp(data.total_cost)}</b> · ` +
-            `Sisa saldo <b style="color:var(--green);">${rp(data.balance_after)}</b>`;
+            `Total Harga Jual <b style="color:var(--green);">${rp(data.total_sell)}</b>`;
 
         const list = $('res-tickets');
         list.innerHTML = (data.codes || []).map(code => {

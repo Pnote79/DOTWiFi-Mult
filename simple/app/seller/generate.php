@@ -886,35 +886,17 @@ if ($pkg === null) {
 }
 
 $unitSell   = (int) $pkg['amount'];
-$unitCost   = (int) $pkg['cost'];
-$unitProfit = (int) $pkg['profit'];
-$totalCost  = $unitCost * $qty;
+$unitCost   = $unitSell;
+$unitProfit = 0;
 
-if ($unitCost <= 0) {
-    sellerJsonOut(['ok' => false, 'message' => 'Harga paket belum dikonfigurasi dengan benar.'], 400);
+if ($unitSell <= 0) {
+    sellerJsonOut(['ok' => false, 'message' => 'Harga jual paket belum dikonfigurasi dengan benar.'], 400);
 }
 
-/* Cek saldo awal sebelum menghubungi router */
-$userId   = (int) $seller['id'];
-$stBal    = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
+$userId = (int) $seller['id'];
+$stBal  = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
 $stBal->execute([':id' => $userId]);
-$curBal   = (int) $stBal->fetchColumn();
-
-if ($curBal < $totalCost) {
-    sellerJsonOut([
-        'ok'      => false,
-        'code'    => 'insufficient_balance',
-        'message' => sprintf(
-            'Saldo tidak cukup! Saldo Anda Rp %s, dibutuhkan Rp %s untuk %d voucher %s.',
-            number_format($curBal, 0, ',', '.'),
-            number_format($totalCost, 0, ',', '.'),
-            $qty,
-            $pkg['name']
-        ),
-        'balance' => $curBal,
-        'needed'  => $totalCost,
-    ], 400);
-}
+$curBal = (int) $stBal->fetchColumn();
 
 /** Generate kode voucher acak yang mudah dibaca (tanpa O/0/I/1). */
 function sellerRandomCode(int $length, string $prefix = ''): string
@@ -993,49 +975,18 @@ $createdCount = count($generatedCodes);
 if ($createdCount === 0) {
     sellerJsonOut([
         'ok'      => false,
-        'message' => 'Gagal membuat voucher di MikroTik: ' . ($routerError ?: 'Router tidak merespons. Saldo tidak dipotong.'),
+        'message' => 'Gagal membuat voucher di MikroTik: ' . ($routerError ?: 'Router tidak merespons.'),
         'balance' => $curBal,
     ], 502);
 }
 
-/* Potong saldo secara atomik sesuai jumlah voucher yang benar-benar berhasil dibuat */
-$actualCost   = $unitCost * $createdCount;
+/* Catat riwayat voucher langsung berdasarkan harga jual tanpa memotong saldo */
 $actualOmset  = $unitSell * $createdCount;
-$actualProfit = $unitProfit * $createdCount;
+$actualCost   = $actualOmset;
+$actualProfit = 0;
 
 try {
     $pdo->exec('BEGIN IMMEDIATE');
-
-    $stCheck = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
-    $stCheck->execute([':id' => $userId]);
-    $balBefore = (int) $stCheck->fetchColumn();
-
-    if ($balBefore < $actualCost) {
-        $pdo->exec('ROLLBACK');
-        // Hapus voucher yang terlanjur dibuat agar konsisten
-        try {
-            withRouterLock(function () use ($generatedCodes): void {
-                foreach ($generatedCodes as $vc) {
-                    foreach (api('/ip/hotspot/user/print', ['?name=' . $vc]) as $row) {
-                        if (!empty($row['.id'])) {
-                            api('/ip/hotspot/user/remove', ['=.id=' . $row['.id']]);
-                        }
-                    }
-                }
-            });
-        } catch (Throwable $e) {
-            // catat saja
-        }
-        sellerJsonOut([
-            'ok'      => false,
-            'message' => 'Saldo berubah dan tidak mencukupi. Transaksi dibatalkan.',
-            'balance' => $balBefore,
-        ], 409);
-    }
-
-    $balAfter = $balBefore - $actualCost;
-    $stUpd    = $pdo->prepare('UPDATE users SET balance = :bal WHERE id = :id');
-    $stUpd->execute([':bal' => $balAfter, ':id' => $userId]);
 
     $stLog = $pdo->prepare(
         "INSERT INTO seller_voucher_logs
@@ -1046,10 +997,8 @@ try {
              :sell, :cost, :profit, :bbef, :baft, :lbytes, :val, :cat)"
     );
 
-    $runningBal = $balBefore;
-    $nowStr     = date('Y-m-d H:i:s');
+    $nowStr = date('Y-m-d H:i:s');
     foreach ($generatedCodes as $vc) {
-        $nextBal = $runningBal - $unitCost;
         $stLog->execute([
             ':uid'    => $userId,
             ':sname'  => $sellerName,
@@ -1058,15 +1007,14 @@ try {
             ':pcode'  => $pkg['profile'],
             ':vcode'  => $vc,
             ':sell'   => $unitSell,
-            ':cost'   => $unitCost,
-            ':profit' => $unitProfit,
-            ':bbef'   => $runningBal,
-            ':baft'   => $nextBal,
+            ':cost'   => $unitSell,
+            ':profit' => 0,
+            ':bbef'   => $curBal,
+            ':baft'   => $curBal,
             ':lbytes' => $limitBytesVal,
             ':val'    => $pkg['validity'],
             ':cat'    => $nowStr,
         ]);
-        $runningBal = $nextBal;
     }
 
     $pdo->exec('COMMIT');
@@ -1081,8 +1029,8 @@ try {
         'total_sell'     => $actualOmset,
         'total_cost'     => $actualCost,
         'total_profit'   => $actualProfit,
-        'balance_before' => $balBefore,
-        'balance_after'  => $balAfter,
+        'balance_before' => $curBal,
+        'balance_after'  => $curBal,
         'brand'          => sellerBrandName(),
         'dns'            => sellerHotspotDns(),
         'created_at'     => $nowStr,
@@ -1096,6 +1044,6 @@ try {
     error_log('seller generate db error: ' . $e->getMessage());
     sellerJsonOut([
         'ok'      => false,
-        'message' => 'Terjadi kesalahan saat menyimpan transaksi saldo.',
+        'message' => 'Terjadi kesalahan saat menyimpan riwayat voucher.',
     ], 500);
 }
