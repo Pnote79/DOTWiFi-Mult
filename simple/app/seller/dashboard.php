@@ -128,8 +128,6 @@ $bootPayload = [
         <div class="bal-actions">
             <button type="button" class="bal-btn white" onclick="openTopUpModal()">⚡ Top Up QRIS</button>
             <button type="button" class="bal-btn glass" onclick="openDepositModal()">📥 Request Deposit</button>
-            <button type="button" class="bal-btn glass" onclick="switchTab('chat')">💬 Chat Admin</button>
-            <a class="bal-btn glass" href="<?= sellerEsc(URL_DOWNLOAD_APK) ?>" download="DOiTWiFi-Mobile.apk" style="text-decoration:none;">📱 Download APK</a>
             <button type="button" class="bal-btn glass" onclick="syncState(true)">🔄 Refresh</button>
         </div>
     </section>
@@ -406,10 +404,6 @@ $bootPayload = [
             </form>
 
             <hr style="border:0;border-top:1px solid var(--line);margin:20px 0;">
-
-            <a href="<?= sellerEsc(URL_DOWNLOAD_APK) ?>" download="DOiTWiFi-Mobile.apk" class="btn-primary-big" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;margin-bottom:10px;">
-                📱 Download Aplikasi Android (APK)
-            </a>
 
             <button type="button" class="btn-secondary" style="width:100%;border-color:var(--red);color:var(--red);" onclick="doLogout()">
                 🚪 Logout dari Akun Seller
@@ -735,5 +729,6 @@ $bootPayload = [
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
 <script>window.SELLER_BOOT = <?= json_encode($bootPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?>;</script>
 <script src="<?= sellerEsc(backend_asset('js/seller-dashboard.js')) ?>"></script>
+<?php include __DIR__ . '/../../partials/floating_chat.php'; ?>
 </body>
 </html>

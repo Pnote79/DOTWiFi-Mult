@@ -301,3 +301,4 @@ window.DOIT_BACKUP_URL = <?= $sidebarIsSuperAdmin ? json_encode(URL_BACKUP) : 'n
 <?php endif; ?>
 </script>
 <script src="<?= htmlspecialchars($backendJsUrl, ENT_QUOTES, 'UTF-8') ?>" defer></script>
+<?php include __DIR__ . '/floating_chat.php'; ?>
