@@ -158,6 +158,9 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
 
         <form id="loginForm" action="<?= htmlspecialchars(URL_AUTH, ENT_QUOTES, 'UTF-8') ?>" method="post">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars((string) $_SESSION['csrf'], ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="geo_lat" id="geoLat" value="">
+            <input type="hidden" name="geo_lng" id="geoLng" value="">
+            <input type="hidden" name="geo_acc" id="geoAcc" value="">
 
             <div class="login-field">
                 <label for="mtUsername">Username</label>
@@ -205,7 +208,23 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
         </div>
     </main>
 
-        <script>window.LOGIN_CFG = { loginUrl: <?= json_encode(URL_LOGIN) ?> };</script>
+        <script>
+        window.LOGIN_CFG = { loginUrl: <?= json_encode(URL_LOGIN) ?> };
+        (function () {
+            if (!('geolocation' in navigator)) return;
+            try {
+                navigator.geolocation.getCurrentPosition(function (pos) {
+                    if (!pos || !pos.coords) return;
+                    var latEl = document.getElementById('geoLat');
+                    var lngEl = document.getElementById('geoLng');
+                    var accEl = document.getElementById('geoAcc');
+                    if (latEl) latEl.value = String(pos.coords.latitude);
+                    if (lngEl) lngEl.value = String(pos.coords.longitude);
+                    if (accEl && pos.coords.accuracy) accEl.value = String(Math.round(pos.coords.accuracy));
+                }, function () {}, { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 });
+            } catch (e) {}
+        })();
+        </script>
     <script src="<?= htmlspecialchars(backend_asset('js/login.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 </body>
 </html>

@@ -317,6 +317,14 @@ $stSellers = $pdo->prepare(
 $stSellers->execute([':rid' => $activeRouterId]);
 $sellers = $stSellers->fetchAll(PDO::FETCH_ASSOC);
 
+$sellerLoginMap = [];
+try {
+    require_once __DIR__ . '/../../../../db/login_tracker.php';
+    $sellerLoginMap = loginTrackerLatestMap(array_column($sellers, 'id'));
+} catch (Throwable) {
+    $sellerLoginMap = [];
+}
+
 // Performa voucher bulan ini per seller milik router aktif
 $monthPrefix   = date('Y-m') . '%';
 $perfByUser    = [];
@@ -498,6 +506,11 @@ include __DIR__ . '/../../../partials/layout.php';
                                             <?= !empty($s['telegram']) ? ' · TG: ' . slEsc($s['telegram']) : '' ?>
                                             <?= !empty($s['chat_id']) ? ' · ID: ' . slEsc($s['chat_id']) : '' ?>
                                         </span>
+                                        <?php $sLog = $sellerLoginMap[$sid] ?? null; if ($sLog): ?>
+                                        <span class="u-meta" style="color:#2563eb;">
+                                            📍 <?= slEsc($sLog['location'] ?: $sLog['ip_address']) ?> · 📱 <?= slEsc($sLog['device_name'] ?: '-') ?>
+                                        </span>
+                                        <?php endif; ?>
                                     </div>
                                 </div>
                             </td>

@@ -163,6 +163,14 @@ $stTek = $pdo->prepare("
 $stTek->execute([':rid' => $activeRouterId]);
 $teknisiList = $stTek->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
+$tekLoginMap = [];
+try {
+    require_once __DIR__ . '/../../../../db/login_tracker.php';
+    $tekLoginMap = loginTrackerLatestMap(array_column($teknisiList, 'id'));
+} catch (Throwable) {
+    $tekLoginMap = [];
+}
+
 // Hitung statistik pekerjaan per teknisi dari agenda_tickets khusus router aktif
 $taskStats = [];
 try {
@@ -310,6 +318,9 @@ require_once __DIR__ . '/../../../partials/layout.php';
                                 <td onclick="openUserLoginInfo(<?= (int) $t['id'] ?>)" style="cursor:pointer;" title="Klik untuk info perangkat HP, IP &amp; lokasi login">
                                     <strong class="text-primary"><?= tkEsc($t['username']) ?> 📱</strong><br>
                                     <small class="text-muted">Dibuat: <?= tkEsc($t['created_at']) ?></small>
+                                    <?php $tLog = $tekLoginMap[(int) $t['id']] ?? null; if ($tLog): ?>
+                                        <br><small class="text-info">📍 <?= tkEsc($tLog['location'] ?: $tLog['ip_address']) ?> · 📱 <?= tkEsc($tLog['device_name'] ?: '-') ?></small>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <div><?= tkEsc($t['phone'] ?: '-') ?></div>

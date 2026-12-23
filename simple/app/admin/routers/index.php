@@ -239,6 +239,14 @@ if (!$isSuperAdmin) {
     $allAdmins  = array_values(array_filter($allAdmins, static fn(array $a): bool => (int) ($a['id'] ?? 0) === $currentUid));
 }
 
+$adminLoginMap = [];
+try {
+    require_once __DIR__ . '/../../../../db/login_tracker.php';
+    $adminLoginMap = loginTrackerLatestMap(array_column($allAdmins, 'id'));
+} catch (Throwable) {
+    $adminLoginMap = [];
+}
+
 // Hitung jumlah admin per router
 $adminCountByRouter = [];
 foreach ($allAdmins as $a) {
@@ -555,6 +563,9 @@ require_once __DIR__ . '/../../../partials/layout.php';
                                     <span class="text-primary">👤 <?= rtEsc($a['username']) ?> 📱</span>
                                     <?php if ($aid === $currentUid): ?>
                                         <span class="badge badge-info ml-1">Anda</span>
+                                    <?php endif; ?>
+                                    <?php $aLog = $adminLoginMap[$aid] ?? null; if ($aLog): ?>
+                                        <div class="small font-weight-normal text-info mt-1">📍 <?= rtEsc($aLog['location'] ?: $aLog['ip_address']) ?> · 📱 <?= rtEsc($aLog['device_name'] ?: '-') ?></div>
                                     <?php endif; ?>
                                 </td>
                                 <td>

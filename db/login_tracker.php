@@ -287,6 +287,65 @@ if (!function_exists('loginTrackerGeoIp')) {
     }
 }
 
+if (!function_exists('loginTrackerReverseGeo')) {
+    function loginTrackerReverseGeo(float $lat, float $lon): string
+    {
+        $url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='
+            . rawurlencode((string) $lat)
+            . '&lon=' . rawurlencode((string) $lon)
+            . '&zoom=14&addressdetails=1';
+        $raw = '';
+        if (function_exists('curl_init')) {
+            $ch = @curl_init($url);
+            if ($ch) {
+                @curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_CONNECTTIMEOUT => 1,
+                    CURLOPT_TIMEOUT        => 2,
+                    CURLOPT_USERAGENT      => 'DOiTWiFi-Panel/1.0',
+                ]);
+                $resp = @curl_exec($ch);
+                if (is_string($resp)) {
+                    $raw = $resp;
+                }
+                @curl_close($ch);
+            }
+        } else {
+            $ctx = stream_context_create([
+                'http' => [
+                    'timeout' => 1.5,
+                    'header'  => "User-Agent: DOiTWiFi-Panel/1.0\r\n",
+                ],
+            ]);
+            $resp = @file_get_contents($url, false, $ctx);
+            if (is_string($resp)) {
+                $raw = $resp;
+            }
+        }
+
+        if ($raw !== '') {
+            $json = json_decode($raw, true);
+            if (is_array($json)) {
+                $addr = is_array($json['address'] ?? null) ? $json['address'] : [];
+                $parts = array_filter([
+                    trim((string) ($addr['village'] ?? $addr['suburb'] ?? $addr['neighbourhood'] ?? '')),
+                    trim((string) ($addr['city_district'] ?? $addr['district'] ?? '')),
+                    trim((string) ($addr['city'] ?? $addr['town'] ?? $addr['county'] ?? $addr['regency'] ?? '')),
+                    trim((string) ($addr['state'] ?? '')),
+                ], fn($v) => $v !== '');
+                $parts = array_values(array_unique($parts));
+                if ($parts) {
+                    return implode(', ', array_slice($parts, 0, 3));
+                }
+                if (!empty($json['display_name'])) {
+                    return mb_substr((string) $json['display_name'], 0, 120);
+                }
+            }
+        }
+        return sprintf('GPS (%.5f, %.5f)', $lat, $lon);
+    }
+}
+
 if (!function_exists('loginTrackerRecord')) {
     function loginTrackerRecord(int $userId, string $username, string $role, bool $routerOnline = false): void
     {
@@ -300,6 +359,21 @@ if (!function_exists('loginTrackerRecord')) {
         $ua  = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
         $dev = loginTrackerParseUa($ua);
         $geo = loginTrackerGeoIp($ip, $pdo);
+
+        // Jika browser/HP mengirim koordinat GPS saat login, prioritaskan lokasi GPS yang lebih akurat
+        $rawLat = $_POST['geo_lat'] ?? null;
+        $rawLng = $_POST['geo_lng'] ?? null;
+        if (is_numeric($rawLat) && is_numeric($rawLng)) {
+            $gLat = (float) $rawLat;
+            $gLng = (float) $rawLng;
+            if ($gLat >= -90.0 && $gLat <= 90.0 && $gLng >= -180.0 && $gLng <= 180.0 && ($gLat !== 0.0 || $gLng !== 0.0)) {
+                $acc = is_numeric($_POST['geo_acc'] ?? null) ? (int) round((float) $_POST['geo_acc']) : 0;
+                $gpsLoc = loginTrackerReverseGeo($gLat, $gLng);
+                $geo['latitude']  = $gLat;
+                $geo['longitude'] = $gLng;
+                $geo['location']  = $gpsLoc . ($acc > 0 ? " (GPS ±{$acc}m)" : ' (GPS)');
+            }
+        }
 
         $st = $pdo->prepare("
             INSERT INTO user_login_logs (
@@ -383,5 +457,45 @@ if (!function_exists('loginTrackerUserDetail')) {
             'latest'      => $history[0] ?? null,
             'history'     => $history,
         ];
+    }
+}
+
+if (!function_exists('loginTrackerLatestMap')) {
+    /**
+     * Ambil info login terakhir untuk sekumpulan user_id sekaligus.
+     *
+     * @param int[] $userIds
+     * @return array<int, array<string, mixed>>
+     */
+    function loginTrackerLatestMap(array $userIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), fn($id) => $id > 0)));
+        if (empty($ids)) {
+            return [];
+        }
+        try {
+            $pdo = db();
+            loginTrackerEnsureTable($pdo);
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $sql = "
+                SELECT l.user_id, l.ip_address, l.device_name, l.location, l.latitude, l.longitude, l.logged_in_at
+                FROM user_login_logs l
+                INNER JOIN (
+                    SELECT user_id, MAX(id) AS max_id
+                    FROM user_login_logs
+                    WHERE user_id IN ({$placeholders})
+                    GROUP BY user_id
+                ) m ON m.max_id = l.id
+            ";
+            $st = $pdo->prepare($sql);
+            $st->execute($ids);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $out[(int) $row['user_id']] = $row;
+            }
+            return $out;
+        } catch (Throwable) {
+            return [];
+        }
     }
 }
