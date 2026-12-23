@@ -26,10 +26,19 @@
 
     window.switchTab = function (tab) {
         const isSellers = tab === 'sellers';
+        const isLogs    = tab === 'logs';
+        const isChat    = tab === 'chat';
         document.getElementById('paneSellers').hidden = !isSellers;
-        document.getElementById('paneLogs').hidden    = isSellers;
+        document.getElementById('paneLogs').hidden    = !isLogs;
+        const paneChat = document.getElementById('paneChat');
+        if (paneChat) paneChat.hidden = !isChat;
         document.getElementById('tabBtnSellers').classList.toggle('active', isSellers);
-        document.getElementById('tabBtnLogs').classList.toggle('active', !isSellers);
+        document.getElementById('tabBtnLogs').classList.toggle('active', isLogs);
+        const tabChat = document.getElementById('tabBtnChat');
+        if (tabChat) tabChat.classList.toggle('active', isChat);
+        if (isChat && typeof window.loadAdminInbox === 'function') {
+            window.loadAdminInbox();
+        }
     };
 
     window.openAddModal = function () {
@@ -131,4 +140,193 @@
             }
         });
     });
+
+    window.openBroadcastModal = function () {
+        const msg = document.getElementById('bc-message');
+        if (msg) msg.value = '';
+        $('#modalBroadcast').modal('show');
+    };
+
+    (function initAdminSellerChat() {
+        const cfg = window.ADMIN_SELLER_CHAT_CFG;
+        if (!cfg || !cfg.apiUrl) return;
+
+        let activeSellerId = 0;
+        let sellersCache = [];
+
+        function esc(v) {
+            return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+                return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+            });
+        }
+
+        function updateBadge(n) {
+            const b = document.getElementById('adm-chat-badge');
+            if (!b) return;
+            const num = Number(n || 0);
+            b.textContent = String(num);
+            b.style.display = num > 0 ? '' : 'none';
+        }
+
+        function renderBroadcasts(list) {
+            const el = document.getElementById('adm-broadcast-list');
+            if (!el) return;
+            if (!Array.isArray(list) || !list.length) {
+                el.innerHTML = '<div class="text-muted small">Belum ada broadcast yang dikirim.</div>';
+                return;
+            }
+            el.innerHTML = list.map(b => {
+                const lbl = b.target_role === 'all' ? 'Semua (Seller & Teknisi)' : (b.target_role === 'teknisi' ? 'Teknisi' : 'Seller');
+                return '<div class="p-2 rounded border" style="background:#f8fafc;">'
+                     + '<div class="d-flex justify-content-between small text-muted mb-1"><span><b>📢 Target: ' + esc(lbl) + '</b></span><span>' + esc(b.created_at) + '</span></div>'
+                     + '<div style="font-size:13px;white-space:pre-line;">' + esc(b.message) + '</div>'
+                     + '</div>';
+            }).join('');
+        }
+
+        function renderSellers() {
+            const box = document.getElementById('adm-chat-sellers');
+            if (!box) return;
+            if (!sellersCache.length) {
+                box.innerHTML = '<div class="p-3 text-muted small">Belum ada seller.</div>';
+                return;
+            }
+            box.innerHTML = sellersCache.map(s => {
+                const isSel = Number(s.id) === Number(activeSellerId);
+                return '<button type="button" class="btn btn-block text-left border-bottom rounded-0 py-2 px-3 ' + (isSel ? 'bg-light' : 'bg-white') + '" onclick="openSellerChat(' + Number(s.id) + ')" style="margin:0;">'
+                     + '<div class="d-flex justify-content-between align-items-center">'
+                     + '<strong style="font-size:13.5px;">' + esc(s.username) + '</strong>'
+                     + (Number(s.unread) > 0 ? '<span class="badge badge-danger">' + Number(s.unread) + '</span>' : '')
+                     + '</div>'
+                     + '<div class="text-muted text-truncate" style="font-size:11.5px;">' + esc(s.last_message || 'Belum ada pesan') + '</div>'
+                     + '</button>';
+            }).join('');
+        }
+
+        function renderMessages(msgs) {
+            const box = document.getElementById('adm-chat-messages');
+            if (!box) return;
+            if (!Array.isArray(msgs) || !msgs.length) {
+                box.innerHTML = '<div class="text-center text-muted small m-auto">Belum ada percakapan dengan seller ini.</div>';
+                return;
+            }
+            box.innerHTML = msgs.map(m => {
+                const isMe = m.sender_role === 'admin';
+                return '<div style="display:flex;flex-direction:column;align-items:' + (isMe ? 'flex-end' : 'flex-start') + ';">'
+                     + '<div style="max-width:80%;padding:8px 12px;border-radius:12px;font-size:13px;white-space:pre-line;' + (isMe ? 'background:#2563eb;color:#fff;' : 'background:#fff;color:#0f172a;border:1px solid #e2e8f0;') + '">' + esc(m.message) + '</div>'
+                     + '<div class="text-muted" style="font-size:10.5px;margin-top:2px;">' + esc(isMe ? (m.sender_name || 'Admin') : 'Seller') + ' · ' + esc(m.created_at) + '</div>'
+                     + '</div>';
+            }).join('');
+            box.scrollTop = box.scrollHeight;
+        }
+
+        window.loadAdminInbox = async function () {
+            try {
+                const res = await fetch(cfg.apiUrl + '?action=inbox', { cache: 'no-store' });
+                const d = await res.json();
+                if (!res.ok || !d.ok) return;
+                sellersCache = d.sellers || [];
+                updateBadge(d.total_unread || 0);
+                renderSellers();
+                renderBroadcasts(d.broadcasts || []);
+            } catch {}
+        };
+
+        window.openSellerChat = async function (sellerId) {
+            activeSellerId = Number(sellerId || 0);
+            const pane = document.getElementById('paneChat');
+            if (pane && pane.hidden) {
+                window.switchTab('chat');
+            }
+            const sObj = sellersCache.find(x => Number(x.id) === activeSellerId);
+            const titleEl = document.getElementById('adm-chat-title');
+            if (titleEl) titleEl.textContent = '💬 Chat dengan ' + (sObj ? sObj.username : ('Seller #' + activeSellerId));
+
+            const inp = document.getElementById('adm-chat-input');
+            const btn = document.getElementById('adm-chat-send');
+            if (inp) inp.disabled = false;
+            if (btn) btn.disabled = false;
+
+            renderSellers();
+            try {
+                const res = await fetch(cfg.apiUrl + '?action=thread&seller_id=' + encodeURIComponent(activeSellerId), { cache: 'no-store' });
+                const d = await res.json();
+                if (res.ok && d.ok) {
+                    renderMessages(d.messages || []);
+                    window.loadAdminInbox();
+                }
+            } catch {}
+        };
+
+        const chatForm = document.getElementById('adm-chat-form');
+        if (chatForm) {
+            chatForm.addEventListener('submit', async function (e) {
+                e.preventDefault();
+                if (!activeSellerId) return;
+                const inp = document.getElementById('adm-chat-input');
+                const btn = document.getElementById('adm-chat-send');
+                const msg = (inp ? inp.value : '').trim();
+                if (!msg) return;
+                if (btn) btn.disabled = true;
+                try {
+                    const res = await fetch(cfg.apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': cfg.csrf },
+                        body: JSON.stringify({ action: 'reply', csrf_token: cfg.csrf, seller_id: activeSellerId, message: msg })
+                    });
+                    const d = await res.json();
+                    if (!res.ok || !d.ok) throw new Error(d.message || 'Gagal mengirim.');
+                    if (inp) inp.value = '';
+                    renderMessages(d.messages || []);
+                    window.loadAdminInbox();
+                } catch (err) {
+                    alert(err.message || 'Gagal mengirim pesan.');
+                } finally {
+                    if (btn) btn.disabled = false;
+                }
+            });
+        }
+
+        const bcForm = document.getElementById('adm-broadcast-form');
+        if (bcForm) {
+            bcForm.addEventListener('submit', async function (e) {
+                e.preventDefault();
+                const target = document.getElementById('bc-target').value;
+                const msgEl  = document.getElementById('bc-message');
+                const btn    = document.getElementById('bc-submit');
+                const msg    = (msgEl ? msgEl.value : '').trim();
+                if (!msg) return;
+                if (btn) btn.disabled = true;
+                try {
+                    const res = await fetch(cfg.apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': cfg.csrf },
+                        body: JSON.stringify({ action: 'broadcast', csrf_token: cfg.csrf, target_role: target, message: msg })
+                    });
+                    const d = await res.json();
+                    if (!res.ok || !d.ok) throw new Error(d.message || 'Gagal mengirim broadcast.');
+                    $('#modalBroadcast').modal('hide');
+                    renderBroadcasts(d.broadcasts || []);
+                    if (window.Swal) {
+                        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: d.message || 'Broadcast terkirim!', showConfirmButton: false, timer: 2500 });
+                    }
+                } catch (err) {
+                    alert(err.message || 'Gagal mengirim broadcast.');
+                } finally {
+                    if (btn) btn.disabled = false;
+                }
+            });
+        }
+
+        window.loadAdminInbox();
+        setInterval(function () {
+            window.loadAdminInbox();
+            if (activeSellerId && document.getElementById('paneChat') && !document.getElementById('paneChat').hidden) {
+                fetch(cfg.apiUrl + '?action=thread&seller_id=' + encodeURIComponent(activeSellerId), { cache: 'no-store' })
+                    .then(r => r.json())
+                    .then(d => { if (d && d.ok) renderMessages(d.messages || []); })
+                    .catch(() => {});
+            }
+        }, 15000);
+    })();
 })();

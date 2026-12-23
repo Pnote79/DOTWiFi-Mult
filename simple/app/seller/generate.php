@@ -78,21 +78,41 @@ if ($action === 'state') {
     $topups   = sellerGetTopupLogs($pdo, $uid, 15);
     $billings = sellerGetRecentBillings($pdo, $uid, 30);
     $unread   = count(array_filter($topups, static fn($r) => (int) ($r['is_read'] ?? 1) === 0));
+    $chatRid  = max(1, (int) ($seller['router_id'] ?? (defined('ROUTER_ID') ? ROUTER_ID : 1)));
+    $chatUnr  = 0;
+    try {
+        require_once dirname(__DIR__, 3) . '/db/seller_chat.php';
+        $chatUnr = sellerChatUnreadForSeller($chatRid, $uid);
+    } catch (Throwable) {
+        $chatUnr = 0;
+    }
 
     sellerJsonOut([
-        'ok'         => true,
-        'balance'    => (int) $seller['balance'],
-        'username'   => (string) $seller['username'],
-        'phone'      => (string) ($seller['phone'] ?? ''),
-        'stats'      => $stats,
-        'vouchers'   => $logs,
-        'topups'     => $topups,
-        'billings'   => $billings,
-        'unread'     => $unread,
+        'ok'          => true,
+        'balance'     => (int) $seller['balance'],
+        'username'    => (string) $seller['username'],
+        'phone'       => (string) ($seller['phone'] ?? ''),
+        'stats'       => $stats,
+        'vouchers'    => $logs,
+        'topups'      => $topups,
+        'billings'    => $billings,
+        'unread'      => $unread,
+        'chat_unread' => $chatUnr,
         'brand'       => sellerBrandName(),
         'dns'         => sellerHotspotDns(),
         'voucher_tpl' => sellerVoucherTemplateConfig(),
     ]);
+}
+
+/* ============================================================================
+ * 1a. GET chat_list — ambil chat seller <-> admin & pengumuman broadcast admin
+ * ============================================================================ */
+if ($action === 'chat_list') {
+    require_once dirname(__DIR__, 3) . '/db/seller_chat.php';
+    $chatRid  = max(1, (int) ($seller['router_id'] ?? (defined('ROUTER_ID') ? ROUTER_ID : 1)));
+    $markRead = !empty($_GET['mark_read']);
+    $chatData = sellerChatForSeller($chatRid, (int) $seller['id'], $markRead, 80);
+    sellerJsonOut(['ok' => true] + $chatData);
 }
 
 /* ============================================================================
@@ -340,6 +360,28 @@ if ($action === 'mark_read') {
         // abaikan bila tabel belum punya data
     }
     sellerJsonOut(['ok' => true]);
+}
+
+/* ============================================================================
+ * 2b. POST chat_send & chat_read — kirim pesan ke Admin / tandai dibaca
+ * ============================================================================ */
+if ($action === 'chat_send') {
+    require_once dirname(__DIR__, 3) . '/db/seller_chat.php';
+    $msg = trim((string) ($in['message'] ?? ''));
+    if ($msg === '') {
+        sellerJsonOut(['ok' => false, 'message' => 'Pesan tidak boleh kosong.'], 400);
+    }
+    $chatRid = max(1, (int) ($seller['router_id'] ?? (defined('ROUTER_ID') ? ROUTER_ID : 1)));
+    sellerChatSend($chatRid, (int) $seller['id'], (int) $seller['id'], 'seller', (string) $seller['username'], $msg);
+    $chatData = sellerChatForSeller($chatRid, (int) $seller['id'], true, 80);
+    sellerJsonOut(['ok' => true] + $chatData);
+}
+
+if ($action === 'chat_read') {
+    require_once dirname(__DIR__, 3) . '/db/seller_chat.php';
+    $chatRid  = max(1, (int) ($seller['router_id'] ?? (defined('ROUTER_ID') ? ROUTER_ID : 1)));
+    $chatData = sellerChatForSeller($chatRid, (int) $seller['id'], true, 80);
+    sellerJsonOut(['ok' => true] + $chatData);
 }
 
 /* ============================================================================

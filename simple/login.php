@@ -204,6 +204,10 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
                style="display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:10px 14px;border-radius:11px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.42);color:#d97706;font-size:13px;font-weight:700;text-decoration:none;">
                 ☕ Daftar layanan DOiTWiFi
             </a>
+            <a href="<?= htmlspecialchars(URL_DOWNLOAD_APK, ENT_QUOTES, 'UTF-8') ?>" download="DOiTWiFi-Mobile.apk"
+               style="display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:9px 14px;border-radius:11px;background:rgba(37,99,235,0.12);border:1px solid rgba(59,130,246,0.35);color:#2563eb;font-size:13px;font-weight:700;text-decoration:none;">
+                📱 Download Aplikasi Android (APK)
+            </a>
             <button type="button" class="login-reset-link" onclick="manualReset()">Ganti Akun / Bersihkan Sesi</button>
         </div>
     </main>

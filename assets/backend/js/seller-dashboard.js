@@ -69,6 +69,7 @@
         );
         if (tabName === 'stats') renderChart();
         if (tabName === 'vouchers' && !state.mtLoaded) window.loadMikrotikVouchers(false);
+        if (tabName === 'chat') window.loadSellerChat(true);
     };
 
     document.querySelectorAll('.tab-btn, .b-tab').forEach(b =>
@@ -1379,6 +1380,12 @@
             state.topups   = Array.isArray(data.topups) ? data.topups : state.topups;
             state.billings = Array.isArray(data.billings) ? data.billings : state.billings;
             state.unread   = Number(data.unread) || 0;
+            if (typeof data.chat_unread === 'number') {
+                updateChatBadges(data.chat_unread);
+            }
+            if (document.getElementById('sec-chat') && document.getElementById('sec-chat').classList.contains('active')) {
+                window.loadSellerChat(true);
+            }
             if (data.voucher_tpl && typeof data.voucher_tpl === 'object') {
                 BOOT.voucher_tpl = data.voucher_tpl;
             }
@@ -1754,6 +1761,92 @@
             document.querySelectorAll('.modal-overlay.show').forEach(m => m.classList.remove('show'));
         }
     });
+
+    function updateChatBadges(cnt) {
+        const n = Number(cnt || 0);
+        ['chat-badge', 'b-chat-badge'].forEach(id => {
+            const el = $(id);
+            if (!el) return;
+            el.textContent = String(n);
+            el.style.display = n > 0 ? '' : 'none';
+        });
+    }
+
+    function renderSellerChat(data) {
+        const bcBox = $('seller-broadcast-list');
+        const msgBox = $('seller-chat-box');
+        if (!bcBox || !msgBox) return;
+
+        const bcs = Array.isArray(data.broadcasts) ? data.broadcasts : [];
+        if (!bcs.length) {
+            bcBox.innerHTML = '<div style="font-size:12.5px;color:var(--muted);">Belum ada pengumuman dari admin.</div>';
+        } else {
+            bcBox.innerHTML = bcs.map(b => `
+                <div style="background:rgba(37,99,235,.07);border:1px solid rgba(37,99,235,.22);border-left:4px solid #2563eb;border-radius:10px;padding:9px 11px;">
+                    <div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);margin-bottom:3px;">
+                        <strong style="color:#2563eb;">📢 ${esc(b.sender_name || 'Admin')}</strong>
+                        <span>${esc(b.created_at || '')}</span>
+                    </div>
+                    <div style="font-size:13px;white-space:pre-line;">${esc(b.message || '')}</div>
+                </div>
+            `).join('');
+        }
+
+        const msgs = Array.isArray(data.messages) ? data.messages : [];
+        if (!msgs.length) {
+            msgBox.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12.5px;margin:auto;">Belum ada percakapan. Tulis pesan di bawah untuk menghubungi Admin.</div>';
+        } else {
+            msgBox.innerHTML = msgs.map(m => {
+                const isMe = m.sender_role !== 'admin';
+                return `
+                <div style="display:flex;flex-direction:column;align-items:${isMe ? 'flex-end' : 'flex-start'};">
+                    <div style="max-width:82%;padding:8px 12px;border-radius:12px;font-size:13px;line-height:1.45;white-space:pre-line;${isMe ? 'background:#2563eb;color:#fff;border-bottom-right-radius:3px;' : 'background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-bottom-left-radius:3px;'}">
+                        ${esc(m.message || '')}
+                    </div>
+                    <div style="font-size:10px;color:var(--muted);margin-top:2px;">${esc(isMe ? 'Anda' : (m.sender_name || 'Admin'))} · ${esc(m.created_at || '')}</div>
+                </div>`;
+            }).join('');
+            msgBox.scrollTop = msgBox.scrollHeight;
+        }
+        updateChatBadges(data.unread_total || 0);
+    }
+
+    window.loadSellerChat = async function (markRead = false) {
+        try {
+            const res = await fetch(`${BOOT.api_url}?action=chat_list${markRead ? '&mark_read=1' : ''}`, { cache: 'no-store' });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+                renderSellerChat(data);
+            }
+        } catch {}
+    };
+
+    const chatForm = $('seller-chat-form');
+    if (chatForm) {
+        chatForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const inp = $('seller-chat-input');
+            const btn = $('seller-chat-send');
+            const msg = (inp ? inp.value : '').trim();
+            if (!msg) return;
+            if (btn) btn.disabled = true;
+            try {
+                const res = await fetch(`${BOOT.api_url}?action=chat_send`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': BOOT.csrf },
+                    body: JSON.stringify({ action: 'chat_send', csrf: BOOT.csrf, message: msg })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) throw new Error(data.message || 'Gagal mengirim pesan.');
+                if (inp) inp.value = '';
+                renderSellerChat(data);
+            } catch (err) {
+                showToast(err.message || 'Gagal mengirim pesan.', 'error');
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        });
+    }
 
     /* ---------- START ---------- */
     renderHeaderStats();

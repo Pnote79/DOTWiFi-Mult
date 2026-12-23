@@ -412,6 +412,8 @@ include __DIR__ . '/../../../partials/layout.php';
     <div class="sl-nav">
         <button type="button" class="sl-pill active" id="tabBtnSellers" onclick="switchTab('sellers')">👥 Seller (<?= $totalSellers ?>)</button>
         <button type="button" class="sl-pill" id="tabBtnLogs" onclick="switchTab('logs')">📜 Riwayat Top Up (<?= count($topupLogs) ?>)</button>
+        <button type="button" class="sl-pill" id="tabBtnChat" onclick="switchTab('chat')">💬 Chat Seller <span id="adm-chat-badge" class="badge badge-danger ml-1" style="display:none;">0</span></button>
+        <button type="button" class="sl-pill" onclick="openBroadcastModal()">📢 Broadcast</button>
         <button type="button" class="sl-pill primary" onclick="openAddModal()">＋ Tambah Seller</button>
     </div>
 </header>
@@ -543,6 +545,10 @@ include __DIR__ . '/../../../partials/layout.php';
                             </td>
                             <td>
                                 <div class="act-row">
+                                    <button type="button" class="btn-act" style="background:#eff6ff;border-color:#93c5fd;color:#1d4ed8;"
+                                            onclick="openSellerChat(<?= $sid ?>)">
+                                        💬 Chat
+                                    </button>
                                     <button type="button" class="btn-act btn-topup"
                                             onclick='openTopupModal(<?= $sid ?>, <?= htmlspecialchars((string) json_encode((string) $s["username"]), ENT_QUOTES, "UTF-8") ?>, <?= $bal ?>)'>
                                         💰 Top Up
@@ -636,7 +642,85 @@ include __DIR__ . '/../../../partials/layout.php';
             </table>
         </div>
     </section>
+
+    <!-- TAB 3: CHAT SELLER & BROADCAST ADMIN -->
+    <section class="sl-panel tab-pane-box" id="paneChat" hidden>
+        <div class="sl-toolbar" style="margin-bottom:12px;">
+            <strong style="font-size:.95rem;">💬 Chat Seller &amp; Broadcast Pengumuman</strong>
+            <div class="sl-nav">
+                <button type="button" class="sl-pill primary" onclick="openBroadcastModal()">📢 Kirim Broadcast</button>
+                <button type="button" class="sl-pill" onclick="loadAdminInbox()">🔄 Refresh</button>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-md-4 mb-3">
+                <div class="card border-0 shadow-sm" style="border-radius:12px;overflow:hidden;">
+                    <div class="card-header bg-white font-weight-bold py-2">👥 Daftar Seller</div>
+                    <div id="adm-chat-sellers" style="max-height:420px;overflow-y:auto;"></div>
+                </div>
+            </div>
+            <div class="col-md-8 mb-3">
+                <div class="card border-0 shadow-sm" style="border-radius:12px;overflow:hidden;">
+                    <div class="card-header bg-white d-flex justify-content-between align-items-center py-2">
+                        <span class="font-weight-bold" id="adm-chat-title">Pilih seller untuk memulai chat</span>
+                    </div>
+                    <div id="adm-chat-messages" style="height:320px;overflow-y:auto;padding:12px;background:#f8fafc;display:flex;flex-direction:column;gap:8px;">
+                        <div class="text-center text-muted small m-auto">Pilih salah satu seller di sebelah kiri atau klik tombol <b>💬 Chat</b> di tabel seller.</div>
+                    </div>
+                    <form id="adm-chat-form" class="card-footer bg-white d-flex" style="gap:8px;">
+                        <input type="text" id="adm-chat-input" class="form-control form-control-sm" placeholder="Ketik balasan ke seller..." disabled>
+                        <button type="submit" id="adm-chat-send" class="btn btn-primary btn-sm font-weight-bold text-nowrap" disabled>Kirim ➤</button>
+                    </form>
+                </div>
+
+                <div class="card border-0 shadow-sm mt-3" style="border-radius:12px;overflow:hidden;">
+                    <div class="card-header bg-white font-weight-bold py-2">📢 Riwayat Broadcast Admin</div>
+                    <div id="adm-broadcast-list" class="p-3" style="max-height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+                        <div class="text-muted small">Belum ada broadcast yang dikirim.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
 </div>
+
+<!-- MODAL BROADCAST ADMIN -->
+<div class="modal fade" id="modalBroadcast" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <form id="adm-broadcast-form" class="modal-content" autocomplete="off">
+            <div class="modal-header py-3">
+                <h5 class="modal-title" style="font-weight:800;font-size:1rem;">📢 Kirim Broadcast Pengumuman</h5>
+                <button type="button" class="close" data-dismiss="modal" style="color:var(--sl-muted);"><span>&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="bc-target" class="small font-weight-bold">Target Penerima</label>
+                    <select id="bc-target" class="form-control">
+                        <option value="seller">🏪 Semua Seller</option>
+                        <option value="teknisi">🛠️ Semua Teknisi / User</option>
+                        <option value="all">🌐 Semua (Seller &amp; Teknisi)</option>
+                    </select>
+                </div>
+                <div class="form-group mb-0">
+                    <label for="bc-message" class="small font-weight-bold">Isi Pesan Pengumuman *</label>
+                    <textarea id="bc-message" class="form-control" rows="4" required maxlength="2000" placeholder="Tulis pengumuman harga, promo, atau info gangguan..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Batal</button>
+                <button type="submit" id="bc-submit" class="btn btn-sm btn-primary font-weight-bold px-3">📢 Kirim Broadcast</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+window.ADMIN_SELLER_CHAT_CFG = {
+    apiUrl: <?= json_encode(URL_API_SELLER_CHAT, JSON_UNESCAPED_SLASHES) ?>,
+    csrf:   <?= json_encode($csrfToken) ?>
+};
+</script>
 
 <!-- MODAL TAMBAH SELLER -->
 <div class="modal fade" id="modalAdd" tabindex="-1" role="dialog" aria-hidden="true">

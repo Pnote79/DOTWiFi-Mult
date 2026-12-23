@@ -57,6 +57,16 @@ try {
 } catch (Throwable) {
     $tkMedia = ['favicon' => '', 'logo' => ''];
 }
+
+$tkBroadcasts = [];
+try {
+    require_once dirname(__DIR__, 3) . '/db/seller_chat.php';
+    $tkRid = defined('ROUTER_ID') && (int) ROUTER_ID > 0 ? (int) ROUTER_ID : (int) ($_SESSION['active_router_id'] ?? $_SESSION['assigned_router_id'] ?? 1);
+    $tkUid = (int) ($_SESSION['user_id'] ?? 0);
+    $tkBroadcasts = sellerChatBroadcastsForUser(max(1, $tkRid), $tkUid, 'teknisi', 3);
+} catch (Throwable) {
+    $tkBroadcasts = [];
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -407,6 +417,7 @@ try {
     </div>
     <div class="tk-hd-right">
         <div data-theme-mount></div>
+        <a href="<?= tdEsc(URL_DOWNLOAD_APK) ?>" download="DOiTWiFi-Mobile.apk" class="tk-hd-btn" title="Download Aplikasi Android">📱 <span class="tk-hd-hide-sm">APK</span></a>
         <?php if ($role === 'admin'): ?>
             <a href="<?= tdEsc(URL_HOME) ?>" class="tk-hd-btn" title="Panel Admin">← <span class="tk-hd-hide-sm">Panel </span>Admin</a>
         <?php endif; ?>
@@ -423,6 +434,12 @@ try {
 <main class="tk-container">
     <!-- TAB 1: TUGAS LAPANGAN PSB & GANGGUAN -->
     <section class="tk-pane active" id="pane-tasks">
+        <?php if (!empty($tkBroadcasts)): ?>
+            <div style="background:rgba(37,99,235,.08);border:1px solid rgba(37,99,235,.28);border-left:4px solid #2563eb;border-radius:12px;padding:10px 12px;margin-bottom:10px;">
+                <div style="font-size:11px;font-weight:800;color:#2563eb;margin-bottom:3px;">📢 PENGUMUMAN ADMIN · <?= tdEsc((string) ($tkBroadcasts[0]['created_at'] ?? '')) ?></div>
+                <div style="font-size:13px;white-space:pre-line;"><?= tdEsc((string) ($tkBroadcasts[0]['message'] ?? '')) ?></div>
+            </div>
+        <?php endif; ?>
         <div class="tk-kpi-grid">
             <div class="tk-kpi"><small>🏠 PSB Aktif</small><strong id="tk-kpi-psb" style="color:#2563eb;">0</strong></div>
             <div class="tk-kpi"><small>🛠️ Gangguan Aktif</small><strong id="tk-kpi-trb" style="color:#dc2626;">0</strong></div>
