@@ -1,0 +1,29 @@
+android.content.res.Resources#getIdentifier present: false
+Web content present: true
+Referenced Strings:
+https://info.kwhotspot.online
+Cookie
+tel:081328969125
+http://192.168.45.254:8080
+kwhotspot_alerts
+AndroidNotify
+notif_url
+android.intent.action.VIEW
+http://172.17.0.252:8008
+GET
+https://wa.me/6281328969125
+notification
+download
+android.permission.POST_NOTIFICATIONS
+android.intent.action.DIAL
+@online.kwhotspot.info:drawable/ic_launcher_vector : reachable=false
+@online.kwhotspot.info:mipmap/ic_launcher : reachable=true
+    @online.kwhotspot.info:drawable/ic_launcher_vector
+@online.kwhotspot.info:string/app_name : reachable=true
+
+The root reachable resources are:
+ mipmap:ic_launcher:2130837504
+ string:app_name:2130903040
+Unused resources are: 
+
+Resource shrinking did not work (grew from 38525 to 38533); using original instead

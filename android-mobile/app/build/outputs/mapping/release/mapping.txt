@@ -1,0 +1,175 @@
+# compiler: R8
+# compiler_version: 8.5.35
+# min_api: 24
+# common_typos_disable
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+# pg_map_id: 4407322
+# pg_map_hash: SHA-256 44073224f8406d26a5c196f3ceafa123ef5dade06a35b5d867593128e7826008
+online.kwhotspot.info.MainActivity -> online.kwhotspot.info.MainActivity:
+# {"id":"sourceFile","fileName":"MainActivity.java"}
+    android.webkit.WebView webView -> a
+    android.widget.LinearLayout loadingView -> b
+    android.widget.TextView loadingStatus -> c
+    android.widget.LinearLayout errorView -> d
+    android.widget.TextView errorDetail -> e
+    java.util.concurrent.ExecutorService executor -> f
+    android.os.Handler mainHandler -> g
+    java.util.concurrent.atomic.AtomicInteger notifySeq -> h
+    int currentServerIndex -> i
+    boolean pageLoadedOnce -> j
+    long lastBackPressMs -> k
+    android.webkit.ValueCallback filePathCallback -> l
+    java.lang.String[] SERVER_URLS -> m
+    1:1:void applyFullScreen():0:0 -> a
+    1:1:android.widget.Button makeButton(java.lang.String,java.lang.String,java.lang.Runnable):0:0 -> b
+    1:1:void showAllFailedWarning():0:0 -> c
+    1:1:void startSequentialConnect(int):0 -> c
+    2:2:void startSequentialConnect(int):0:0 -> c
+    1:1:void createNotificationChannel():0:0 -> onCreate
+    1:1:void onCreate(android.os.Bundle):0 -> onCreate
+    2:2:void requestNotificationPermission():0:0 -> onCreate
+    2:2:void onCreate(android.os.Bundle):0 -> onCreate
+    3:3:void onCreate(android.os.Bundle):0:0 -> onCreate
+    4:4:void setupWebView():0:0 -> onCreate
+    4:4:void onCreate(android.os.Bundle):0 -> onCreate
+    5:5:void onCreate(android.os.Bundle):0:0 -> onCreate
+    6:6:android.widget.LinearLayout buildLoadingOverlay():0:0 -> onCreate
+    6:6:void onCreate(android.os.Bundle):0 -> onCreate
+    7:7:void onCreate(android.os.Bundle):0:0 -> onCreate
+    8:8:android.widget.LinearLayout buildErrorOverlay():0:0 -> onCreate
+    8:8:void onCreate(android.os.Bundle):0 -> onCreate
+    9:9:void onCreate(android.os.Bundle):0:0 -> onCreate
+online.kwhotspot.info.MainActivity$$ExternalSyntheticApiModelOutline0 -> a.a:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    1:1:int a.MainActivity$$ExternalSyntheticApiModelOutline0.m():0:0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:android.view.WindowInsetsController a.MainActivity$$ExternalSyntheticApiModelOutline0.m(android.view.Window):0:0 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline0.m(android.view.Window):0:0 -> c
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline0.m(android.view.WindowInsetsController):0:0 -> d
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline0.m(android.view.WindowInsetsController,int):0:0 -> e
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:int a.MainActivity$$ExternalSyntheticApiModelOutline0.m$1():0:0 -> f
+      # {"id":"com.android.tools.r8.synthesized"}
+online.kwhotspot.info.MainActivity$$ExternalSyntheticApiModelOutline10 -> a.b:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    1:1:android.app.Notification$Builder a.MainActivity$$ExternalSyntheticApiModelOutline10.m(android.content.Context):0:0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:android.app.NotificationChannel a.MainActivity$$ExternalSyntheticApiModelOutline10.m():0:0 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline10.m(android.app.NotificationChannel):0:0 -> c
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline10.m(android.app.NotificationManager,android.app.NotificationChannel):0:0 -> d
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline10.m(android.webkit.WebView):0:0 -> e
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline10.m$1(android.app.NotificationChannel):0:0 -> f
+      # {"id":"com.android.tools.r8.synthesized"}
+online.kwhotspot.info.MainActivity$$ExternalSyntheticApiModelOutline6 -> a.c:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline6.m(android.view.WindowManager$LayoutParams):0:0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+online.kwhotspot.info.MainActivity$$ExternalSyntheticLambda13 -> a.d:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.info.MainActivity online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$2$89dfe68ff3503d584a9bfc1d2d515c553a89924977c83a2805486773b7363e26$1.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda13.<init>(online.kwhotspot.info.MainActivity):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void online.kwhotspot.info.MainActivity.lambda$setupWebView$0(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long):0:0 -> onDownloadStart
+online.kwhotspot.info.MainActivity$$ExternalSyntheticLambda14 -> a.e:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.info.MainActivity online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$2$c98de3e42f585437e3ad461a38b6b7e86364bfd52af57969729d47a95fd848d5$0.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$2$c98de3e42f585437e3ad461a38b6b7e86364bfd52af57969729d47a95fd848d5$0.f$1 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    int online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$2$c98de3e42f585437e3ad461a38b6b7e86364bfd52af57969729d47a95fd848d5$0.f$2 -> c
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda14.<init>(online.kwhotspot.info.MainActivity,java.lang.String,int):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:boolean online.kwhotspot.info.MainActivity.probeUrl(java.lang.String):0:0 -> run
+    1:1:void online.kwhotspot.info.MainActivity.lambda$startSequentialConnect$2(java.lang.String,int):0 -> run
+      # {"id":"com.android.tools.r8.residualsignature","signature":"()V"}
+    2:2:void online.kwhotspot.info.MainActivity.lambda$startSequentialConnect$2(java.lang.String,int):0:0 -> run
+online.kwhotspot.info.MainActivity$$ExternalSyntheticLambda15 -> a.f:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    int a.MainActivity$$ExternalSyntheticLambda15.$r8$classId -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.info.MainActivity online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$2$f0db5092d22a207c0f5b3a6b38a960b1c5f97b30101393d6620904ddfab6b8e9$0.f$0 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda15.<init>(online.kwhotspot.info.MainActivity,int):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void online.kwhotspot.info.MainActivity.lambda$buildErrorOverlay$4():0:0 -> run
+    1:1:void a.MainActivity$$ExternalSyntheticLambda15.run():0 -> run
+      # {"id":"com.android.tools.r8.synthesized"}
+    2:2:void a.MainActivity$$ExternalSyntheticLambda15.run():0:0 -> run
+    3:3:void online.kwhotspot.info.MainActivity.lambda$buildErrorOverlay$3():0:0 -> run
+    3:3:void a.MainActivity$$ExternalSyntheticLambda15.run():0 -> run
+online.kwhotspot.info.MainActivity$$ExternalSyntheticLambda17 -> a.g:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.info.MainActivity online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$3$06efc6c22bfa2eff656b0b0696060bfe0bfb98f4157a37bf850246bb8330ccb2$0.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    boolean online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$3$06efc6c22bfa2eff656b0b0696060bfe0bfb98f4157a37bf850246bb8330ccb2$0.f$1 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$3$06efc6c22bfa2eff656b0b0696060bfe0bfb98f4157a37bf850246bb8330ccb2$0.f$2 -> c
+      # {"id":"com.android.tools.r8.synthesized"}
+    int online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$3$06efc6c22bfa2eff656b0b0696060bfe0bfb98f4157a37bf850246bb8330ccb2$0.f$3 -> d
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda17.<init>(online.kwhotspot.info.MainActivity,boolean,java.lang.String,int):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void online.kwhotspot.info.MainActivity.lambda$startSequentialConnect$1(boolean,java.lang.String,int):0:0 -> run
+      # {"id":"com.android.tools.r8.residualsignature","signature":"()V"}
+online.kwhotspot.info.MainActivity$$ExternalSyntheticLambda18 -> a.h:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    java.lang.Runnable online.kwhotspot.info.MainActivity$$InternalSyntheticLambda$3$50bac83a0324ca1471217f98b29ad42cf29df850991a1b562add8de5629f3a4b$0.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda18.<init>(java.lang.Runnable):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    3:8:void online.kwhotspot.info.MainActivity.lambda$makeButton$5(java.lang.Runnable,android.view.View):0:0 -> onClick
+      # {"id":"com.android.tools.r8.residualsignature","signature":"(Landroid/view/View;)V"}
+online.kwhotspot.info.MainActivity$1 -> a.i:
+# {"id":"sourceFile","fileName":"MainActivity.java"}
+    online.kwhotspot.info.MainActivity this$0 -> a
+    1:6:void <init>(online.kwhotspot.info.MainActivity):0:0 -> <init>
+    1:1:boolean onShowFileChooser(android.webkit.WebView,android.webkit.ValueCallback,android.webkit.WebChromeClient$FileChooserParams):0:0 -> onShowFileChooser
+online.kwhotspot.info.MainActivity$2 -> a.j:
+# {"id":"sourceFile","fileName":"MainActivity.java"}
+    online.kwhotspot.info.MainActivity this$0 -> a
+    1:6:void <init>(online.kwhotspot.info.MainActivity):0:0 -> <init>
+    1:1:void online.kwhotspot.info.MainActivity.injectNotificationPolyfill(android.webkit.WebView):0:0 -> onPageFinished
+    1:1:void onPageFinished(android.webkit.WebView,java.lang.String):0 -> onPageFinished
+    1:1:void onReceivedError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceError):0:0 -> onReceivedError
+    1:1:void onReceivedHttpError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceResponse):0:0 -> onReceivedHttpError
+online.kwhotspot.info.MainActivity$NotificationBridge -> a.l:
+# {"id":"sourceFile","fileName":"MainActivity.java"}
+    online.kwhotspot.info.MainActivity this$0 -> a
+    1:6:void <init>(online.kwhotspot.info.MainActivity):0:0 -> <init>
+    1:1:void show(java.lang.String,java.lang.String,java.lang.String):0:0 -> show
+online.kwhotspot.info.MainActivity$NotificationBridge$$ExternalSyntheticLambda0 -> a.k:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.info.MainActivity$NotificationBridge online.kwhotspot.info.MainActivity$NotificationBridge$$InternalSyntheticLambda$3$93e6fa0f06dc70a73fda07b95028f6ce4ca2134f0f6530d85e67799e17195378$0.f$0 -> a
+      # {"id":"com.android.tools.r8.residualsignature","signature":"La/l;"}
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.info.MainActivity$NotificationBridge$$InternalSyntheticLambda$3$93e6fa0f06dc70a73fda07b95028f6ce4ca2134f0f6530d85e67799e17195378$0.f$1 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.info.MainActivity$NotificationBridge$$InternalSyntheticLambda$3$93e6fa0f06dc70a73fda07b95028f6ce4ca2134f0f6530d85e67799e17195378$0.f$2 -> c
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.info.MainActivity$NotificationBridge$$InternalSyntheticLambda$3$93e6fa0f06dc70a73fda07b95028f6ce4ca2134f0f6530d85e67799e17195378$0.f$3 -> d
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$NotificationBridge$$ExternalSyntheticLambda0.<init>(a.MainActivity$NotificationBridge,java.lang.String,java.lang.String,java.lang.String):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+      # {"id":"com.android.tools.r8.residualsignature","signature":"(La/l;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"}
+    1:1:void online.kwhotspot.info.MainActivity$NotificationBridge.lambda$show$0(java.lang.String,java.lang.String,java.lang.String):0:0 -> run
+      # {"id":"com.android.tools.r8.residualsignature","signature":"()V"}
+    2:2:void online.kwhotspot.info.MainActivity.showNativeNotification(java.lang.String,java.lang.String,java.lang.String):0:0 -> run
+    2:2:void online.kwhotspot.info.MainActivity$NotificationBridge.lambda$show$0(java.lang.String,java.lang.String,java.lang.String):0 -> run

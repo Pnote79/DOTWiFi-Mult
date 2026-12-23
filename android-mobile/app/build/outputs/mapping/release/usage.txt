@@ -1,0 +1,27 @@
+online.kwhotspot.info.MainActivity:
+    private static final java.lang.String ADMIN_PHONE
+    private static final java.lang.String ADMIN_WA
+    private static final java.lang.String CHANNEL_ID
+    private static final int REQ_FILE
+    private static final int REQ_NOTIF
+online.kwhotspot.info.R$drawable
+online.kwhotspot.info.R$mipmap
+online.kwhotspot.info.R$string
+online.kwhotspot.info.R
+online.kwhotspot.info.MainActivity$NotificationBridge:
+    public static void lambda$show$0()
+online.kwhotspot.info.MainActivity:
+    public static android.widget.LinearLayout buildErrorOverlay()
+    public static android.widget.LinearLayout buildLoadingOverlay()
+    public static void createNotificationChannel()
+    public static void injectNotificationPolyfill()
+    public static synthetic void lambda$buildErrorOverlay$3()
+    public static synthetic void lambda$buildErrorOverlay$4()
+    public static synthetic void lambda$setupWebView$0()
+    public static synthetic void lambda$startSequentialConnect$1()
+    public static void lambda$startSequentialConnect$2()
+    public static boolean probeUrl()
+    public static void requestNotificationPermission()
+    public static void setupWebView()
+    public static void showAllFailedWarning()
+    public static void showNativeNotification()

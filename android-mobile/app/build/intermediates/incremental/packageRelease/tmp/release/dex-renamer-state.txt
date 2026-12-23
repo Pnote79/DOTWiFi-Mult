@@ -1,0 +1,4 @@
+#Mon Dec 21 10:56:00 EST 2026
+base.0=C\:\\Users\\ASUS\\Desktop\\assets\\DOiTWIFi - PHP\\android-mobile\\app\\build\\intermediates\\dex\\release\\minifyReleaseWithR8\\classes.dex
+renamed.0=classes.dex
+path.0=classes.dex

@@ -1,0 +1,1 @@
+-keep class online.kwhotspot.info.MainActivity { <init>(); }

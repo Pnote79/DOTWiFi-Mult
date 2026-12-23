@@ -87,10 +87,11 @@ try {
         }
         body {
             margin: 0;
-            padding-bottom: 76px;
+            padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
             background: var(--bg);
             color: var(--ink);
             font-family: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+            -webkit-tap-highlight-color: transparent;
         }
         .tk-header {
             position: sticky;
@@ -105,8 +106,8 @@ try {
             gap: 10px;
             box-shadow: 0 8px 24px rgba(15, 23, 42, .22);
         }
-        .tk-brand { display: flex; align-items: center; gap: 10px; }
-        .tk-brand-logo { font-size: 1.25rem; font-weight: 900; letter-spacing: .2px; }
+        .tk-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .tk-brand-logo { font-size: 1.25rem; font-weight: 900; letter-spacing: .2px; white-space: nowrap; }
         .tk-brand-logo .a { color: #ef4444; }
         .tk-brand-logo .b { color: #ffffff; }
         .tk-role-pill {
@@ -117,11 +118,16 @@ try {
             background: rgba(56, 189, 248, .2);
             color: #7dd3fc;
             border: 1px solid rgba(56, 189, 248, .35);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 180px;
         }
-        .tk-hd-right { display: flex; align-items: center; gap: 8px; }
+        .tk-hd-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
         .tk-hd-btn {
             display: inline-flex;
             align-items: center;
+            justify-content: center;
             gap: 5px;
             padding: 6px 11px;
             border-radius: 9px;
@@ -132,11 +138,12 @@ try {
             font-weight: 700;
             text-decoration: none;
             cursor: pointer;
+            white-space: nowrap;
         }
         .tk-hd-btn:hover { background: rgba(255,255,255,.18); }
 
         .tk-top-tabs {
-            background: #ffffff;
+            background: var(--card);
             border-bottom: 1px solid var(--border);
             padding: 8px 18px;
             display: flex;
@@ -145,8 +152,8 @@ try {
         }
         .tk-tab {
             border: 1px solid var(--border);
-            background: #f8fafc;
-            color: #475569;
+            background: var(--th-card2, #f8fafc);
+            color: var(--muted);
             padding: 8px 14px;
             border-radius: 10px;
             font-size: 13px;
@@ -174,7 +181,7 @@ try {
             gap: 10px;
             margin-bottom: 14px;
         }
-        @media (max-width: 760px) { .tk-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 760px) { .tk-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; } }
         .tk-kpi {
             background: var(--card);
             border: 1px solid var(--border);
@@ -207,15 +214,18 @@ try {
             font-size: 12px;
             font-weight: 800;
             cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
         .tk-chip.active { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+        .tk-search-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
         .tk-ticket-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 12px;
         }
-        @media (max-width: 820px) { .tk-ticket-grid { grid-template-columns: 1fr; } }
+        @media (max-width: 820px) { .tk-ticket-grid { grid-template-columns: 1fr; gap: 10px; } }
 
         .tk-card {
             background: var(--card);
@@ -231,18 +241,21 @@ try {
         .tk-card.type-trouble { border-left-color: var(--red); }
         .tk-card.st-selesai   { border-left-color: var(--grn); opacity: .92; }
 
-        .tk-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+        .tk-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
         .tk-no { font-family: monospace; font-size: 11.5px; color: var(--muted); font-weight: 700; }
-        .tk-cust { font-size: 16px; font-weight: 900; color: var(--ink); }
-        .tk-meta { font-size: 12.5px; color: #334155; line-height: 1.5; }
+        .tk-cust { font-size: 16px; font-weight: 900; color: var(--ink); word-break: break-word; }
+        .tk-meta { font-size: 12.5px; color: var(--ink); opacity: .88; line-height: 1.55; word-break: break-word; }
+        .tk-meta a { color: inherit; text-decoration: underline; text-decoration-style: dotted; }
         .tk-desc {
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
+            background: var(--th-card2, #f8fafc);
+            border: 1px solid var(--border);
             border-radius: 10px;
             padding: 8px 10px;
             font-size: 12px;
-            color: #334155;
+            color: var(--ink);
+            opacity: .9;
             white-space: pre-line;
+            word-break: break-word;
         }
         .tk-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 
@@ -300,12 +313,67 @@ try {
             border-top: 1px solid var(--border);
             z-index: 950;
             grid-template-columns: repeat(3, 1fr);
-            padding: 6px 8px;
+            padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
             box-shadow: 0 -6px 20px rgba(15, 23, 42, .08);
         }
         @media (max-width: 760px) {
             .tk-bnav { display: grid; }
             .tk-top-tabs { display: none; }
+            .tk-container { margin-top: 10px; padding: 0 10px; }
+            .tk-kpi { padding: 10px 12px; border-radius: 12px; }
+            .tk-kpi small { font-size: 10px; }
+            .tk-kpi strong { font-size: 20px; }
+            .tk-bar { padding: 9px 10px; border-radius: 12px; }
+            .tk-chips {
+                width: 100%;
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                scrollbar-width: none;
+                padding-bottom: 2px;
+            }
+            .tk-chips::-webkit-scrollbar { display: none; }
+            .tk-chip { padding: 7px 12px; font-size: 12px; }
+            .tk-search-row { width: 100%; }
+            .tk-search-row .nm-input { flex: 1 1 140px; min-width: 0; min-height: 40px; font-size: 16px; }
+            .tk-search-row .nm-btn { min-height: 40px; }
+            .tk-card { padding: 12px 13px; }
+            .tk-acts {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 7px;
+            }
+            .tk-acts .nm-btn { min-height: 40px; width: 100%; font-size: 12.5px; }
+            .tk-panel { padding: 13px; border-radius: 14px; }
+            .tk-tools-search { flex-wrap: nowrap; }
+            .tk-tools-search .nm-input { min-width: 0; min-height: 42px; font-size: 16px; }
+            .tk-tools-search .nm-btn { min-height: 42px; flex-shrink: 0; }
+            .nm-fg input, .nm-fg select, .nm-fg textarea { font-size: 16px; min-height: 42px; }
+            .nm-fg textarea { min-height: 82px; }
+            .nm-modal-bg { align-items: flex-end; padding: 0; }
+            .nm-modal {
+                max-width: 100% !important;
+                border-radius: 18px 18px 0 0;
+                max-height: 90vh;
+                padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+            }
+            .nm-modal-ft { gap: 8px; }
+            .nm-modal-ft .nm-btn { flex: 1; min-height: 44px; font-size: 13.5px; }
+            .nm-toast {
+                bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+                left: 12px;
+                right: 12px;
+                text-align: center;
+            }
+        }
+        @media (max-width: 640px) {
+            .tk-header { padding: 10px 12px; gap: 6px; }
+            .tk-brand { gap: 6px; }
+            .tk-brand-logo { font-size: 1.05rem; }
+            .tk-role-pill { font-size: 10px; padding: 2px 7px; max-width: 112px; }
+            .tk-hd-right { gap: 5px; }
+            .tk-hd-btn { padding: 6px 9px; font-size: 11.5px; min-height: 34px; }
+            .tk-hd-btn .tk-hd-hide-sm { display: none; }
         }
         .tk-bnav button {
             border: 0;
@@ -313,15 +381,18 @@ try {
             color: var(--muted);
             font-size: 11px;
             font-weight: 800;
+            min-height: 46px;
             padding: 6px 4px;
             border-radius: 10px;
             display: flex;
             flex-direction: column;
             align-items: center;
+            justify-content: center;
             gap: 2px;
             cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
         }
-        .tk-bnav button.active { color: #2563eb; background: #eff6ff; }
+        .tk-bnav button.active { color: #2563eb; background: rgba(37, 99, 235, .1); }
     </style>
 </head>
 <body>
@@ -337,9 +408,9 @@ try {
     <div class="tk-hd-right">
         <div data-theme-mount></div>
         <?php if ($role === 'admin'): ?>
-            <a href="<?= tdEsc(URL_HOME) ?>" class="tk-hd-btn">← Panel Admin</a>
+            <a href="<?= tdEsc(URL_HOME) ?>" class="tk-hd-btn" title="Panel Admin">← <span class="tk-hd-hide-sm">Panel </span>Admin</a>
         <?php endif; ?>
-        <a href="<?= tdEsc(URL_LOGOUT) ?>" class="tk-hd-btn" onclick="return confirm('Keluar dari Dashboard Teknisi?')">🚪 Logout</a>
+        <a href="<?= tdEsc(URL_LOGOUT) ?>" class="tk-hd-btn" title="Logout" onclick="return confirm('Keluar dari Dashboard Teknisi?')">🚪 <span class="tk-hd-hide-sm">Logout</span></a>
     </div>
 </header>
 
@@ -367,10 +438,10 @@ try {
                 <button type="button" class="tk-chip" data-filter="selesai">✅ Selesai</button>
                 <button type="button" class="tk-chip" data-filter="all">📋 Semua</button>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <div class="tk-search-row">
                 <input type="text" class="nm-input" id="tk-search" placeholder="Cari nama / alamat / tiket...">
-                <button type="button" class="nm-btn nm-btn-primary" id="btn-new-ticket">➕ Catat Laporan</button>
-                <button type="button" class="nm-btn" id="btn-refresh-tickets">🔄</button>
+                <button type="button" class="nm-btn nm-btn-primary" id="btn-new-ticket">➕ Catat</button>
+                <button type="button" class="nm-btn" id="btn-refresh-tickets" title="Muat Ulang">🔄</button>
             </div>
         </div>
 
@@ -388,7 +459,7 @@ try {
             <div class="tk-panel">
                 <h3>🔍 Cek Status Pelanggan (MikroTik)</h3>
                 <p class="sub">Cari PPPoE / Simple Queue pelanggan secara real-time saat troubleshooting di lapangan.</p>
-                <div style="display:flex;gap:6px;margin-bottom:10px;">
+                <div class="tk-tools-search" style="display:flex;gap:6px;margin-bottom:10px;">
                     <input type="text" class="nm-input" id="tool-mt-q" style="flex:1;" placeholder="Ketik nama, IP, username PPPoE, atau No. WA...">
                     <button type="button" class="nm-btn nm-btn-primary" id="tool-mt-btn">🔍 Cek</button>
                 </div>
@@ -642,7 +713,7 @@ function renderTickets() {
             </div>
             <div class="tk-meta">
                 ${t.address ? `<div>📍 <b>${escH(t.address)}</b></div>` : ''}
-                ${t.phone ? `<div>📞 ${escH(t.phone)}</div>` : ''}
+                ${t.phone ? `<div>📞 <a href="tel:${escH(String(t.phone).replace(/[^0-9+]/g, ''))}">${escH(t.phone)}</a></div>` : ''}
                 ${t.package_name ? `<div>📦 Paket: <b>${escH(t.package_name)}</b></div>` : ''}
                 ${t.technician ? `<div>👷 Teknisi: <b>${escH(t.technician)}</b></div>` : ''}
             </div>

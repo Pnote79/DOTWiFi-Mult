@@ -139,7 +139,7 @@
     min-height: 540px;
 }
 @media (max-width: 700px) {
-    .nm-canvas-card { min-height: 430px; }
+    .nm-canvas-card { min-height: 360px; height: 54vh; }
 }
 
 .nm-map-el {
@@ -149,7 +149,7 @@
     z-index: 1;
 }
 @media (max-width: 700px) {
-    .nm-map-el { min-height: 430px; }
+    .nm-map-el { min-height: 360px; height: 54vh; }
 }
 
 .nm-side-panel {
@@ -721,3 +721,13 @@ body.nm-fs-lock { overflow: hidden !important; }
 }
 .nm-toast.ok  { background: #065f46; }
 .nm-toast.err { background: #991b1b; }
+
+@media (max-width: 700px) {
+    .nm-toolbar { padding: 8px 10px; gap: 6px; border-radius: 12px; }
+    .nm-btn { min-height: 38px; padding: 7px 10px; }
+    .nm-side-panel { max-height: 360px; border-radius: 14px; }
+    .nm-popup { min-width: 190px; max-width: calc(100vw - 72px); }
+    .nm-popup .pbtn { padding: 6px 10px; font-size: 12px; }
+    .nm-mt-row { flex-wrap: wrap; }
+    .nm-mt-row > div:first-child { min-width: 0; flex: 1 1 180px; word-break: break-word; }
+}
