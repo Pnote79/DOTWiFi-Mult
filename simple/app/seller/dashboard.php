@@ -149,7 +149,6 @@ $bootPayload = [
         <button type="button" class="tab-btn" data-tab="billing"><span class="t-ico">🧾</span><span class="t-full"> Cek Tagihan</span><span class="t-short">Tagihan</span></button>
         <button type="button" class="tab-btn" data-tab="vouchers"><span class="t-ico">🎟️</span><span class="t-full"> Riwayat Voucher</span><span class="t-short">Voucher</span></button>
         <button type="button" class="tab-btn" data-tab="stats"><span class="t-ico">📊</span><span class="t-full"> Statistik &amp; Top Up</span><span class="t-short">Statistik</span></button>
-        <button type="button" class="tab-btn" data-tab="chat"><span class="t-ico">💬</span><span class="t-full"> Chat Admin</span><span class="t-short">Chat</span> <span class="notif-badge" id="chat-badge" style="display:none;position:static;margin-left:3px;">0</span></button>
         <button type="button" class="tab-btn" data-tab="profile"><span class="t-ico">👤</span><span class="t-full"> Akun Seller</span><span class="t-short">Akun</span></button>
     </nav>
 
@@ -345,38 +344,6 @@ $bootPayload = [
         </div>
     </section>
 
-    <!-- ==================== TAB 4: CHAT ADMIN & BROADCAST ==================== -->
-    <section class="panel-section" id="sec-chat">
-        <div class="card" style="margin-bottom:12px;">
-            <div class="card-head" style="margin-bottom:10px;">
-                <div>
-                    <h2>📢 Pengumuman / Broadcast Admin</h2>
-                    <p>Info resmi &amp; pembaruan dari Admin ke semua Seller</p>
-                </div>
-                <button type="button" class="btn-secondary" onclick="loadSellerChat(true)">🔄 Muat</button>
-            </div>
-            <div id="seller-broadcast-list" style="display:flex;flex-direction:column;gap:8px;">
-                <div style="font-size:12.5px;color:var(--muted);">Belum ada pengumuman dari admin.</div>
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-head" style="margin-bottom:10px;">
-                <div>
-                    <h2>💬 Chat Langsung ke Admin</h2>
-                    <p>Kirim pertanyaan, kendala voucher, atau konfirmasi langsung ke Admin</p>
-                </div>
-            </div>
-            <div id="seller-chat-box" style="background:var(--th-card2,#f8fafc);border:1px solid var(--line);border-radius:12px;padding:12px;height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
-                <div style="text-align:center;color:var(--muted);font-size:12.5px;margin:auto;">Memuat percakapan...</div>
-            </div>
-            <form id="seller-chat-form" style="display:flex;gap:8px;align-items:center;">
-                <input type="text" id="seller-chat-input" class="form-control" style="flex:1;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--th-card2,#fff);color:var(--ink);font-size:14px;" placeholder="Tulis pesan ke Admin..." autocomplete="off">
-                <button type="submit" class="btn-primary-big" id="seller-chat-send" style="width:auto;padding:10px 18px;margin:0;white-space:nowrap;">Kirim ➤</button>
-            </form>
-        </div>
-    </section>
-
     <!-- ==================== TAB 5: PROFIL SELLER ==================== -->
     <section class="panel-section" id="sec-profile">
         <div class="card" style="max-width:540px;margin:0 auto;">
@@ -424,7 +391,6 @@ $bootPayload = [
     <button type="button" class="b-tab" data-tab="billing"><span class="b-ico">🧾</span><span>Tagihan</span></button>
     <button type="button" class="b-tab" data-tab="vouchers"><span class="b-ico">🎟️</span><span>Voucher</span></button>
     <button type="button" class="b-tab" data-tab="stats"><span class="b-ico">📊</span><span>Statistik</span></button>
-    <button type="button" class="b-tab" data-tab="chat" style="position:relative;"><span class="b-ico">💬</span><span>Chat</span><span class="notif-badge" id="b-chat-badge" style="display:none;top:2px;right:10px;">0</span></button>
     <button type="button" class="b-tab" data-tab="profile"><span class="b-ico">👤</span><span>Akun</span></button>
 </nav>
 
