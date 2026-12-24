@@ -94,6 +94,7 @@ if (!function_exists('panelRoutes')) {
             'api/mikrotik'        => ['file' => 'api/mikrotik.php',        'auth' => 'admin', 'json' => true],
             'rpc/user-login-info' => ['file' => 'api/user_login_info.php', 'auth' => 'admin', 'json' => true],
             'rpc/seller-chat'     => ['file' => 'api/seller_chat.php',     'auth' => 'admin', 'json' => true],
+            'rpc/queue-traffic'   => ['file' => 'app/admin/income/queue_traffic.php', 'auth' => 'admin', 'json' => true],
             'download-apk'        => ['file' => 'api/download_apk.php',    'auth' => 'public'],
         ];
     }
@@ -113,7 +114,8 @@ if (!defined('URL_TEKNISI'))       define('URL_TEKNISI',       BASE_URL . '/tekn
 if (!defined('URL_TEKNISI_API'))   define('URL_TEKNISI_API',   BASE_URL . '/teknisi/api');
 if (!defined('URL_API_MAP'))         define('URL_API_MAP',         BASE_URL . '/rpc/map');
 if (!defined('URL_API_USER_LOGIN'))  define('URL_API_USER_LOGIN',  BASE_URL . '/rpc/user-login-info');
-if (!defined('URL_API_SELLER_CHAT')) define('URL_API_SELLER_CHAT', BASE_URL . '/rpc/seller-chat');
+if (!defined('URL_API_SELLER_CHAT'))   define('URL_API_SELLER_CHAT',   BASE_URL . '/rpc/seller-chat');
+if (!defined('URL_API_QUEUE_TRAFFIC')) define('URL_API_QUEUE_TRAFFIC', BASE_URL . '/rpc/queue-traffic');
 if (!defined('URL_DOWNLOAD_APK'))    define('URL_DOWNLOAD_APK',    BASE_URL . '/download-apk');
 if (!defined('URL_SETTINGS'))      define('URL_SETTINGS',      BASE_URL . '/admin/settings');
 if (!defined('URL_ROUTERS'))       define('URL_ROUTERS',       BASE_URL . '/admin/routers');

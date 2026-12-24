@@ -661,7 +661,7 @@ include __DIR__ . '/../../../partials/layout.php';
 
 <script>
 (function () {
-    const ENDPOINT = 'queue_traffic.php';
+    const ENDPOINT = <?= json_encode(defined('URL_API_QUEUE_TRAFFIC') ? URL_API_QUEUE_TRAFFIC : (BASE_URL . '/rpc/queue-traffic'), JSON_UNESCAPED_SLASHES) ?>;
     let qtTimer = null;
     let qtPaused = false;
     let qtCurrent = null;
