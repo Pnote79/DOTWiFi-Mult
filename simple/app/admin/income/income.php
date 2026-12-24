@@ -405,11 +405,20 @@ include __DIR__ . '/../../../partials/layout.php';
                             data-phone="<?= incEsc($row['phone']) ?>"
                             data-status="<?= $row['paid'] ? 'lunas' : 'belum' ?>">
                             <td>
-                                <span class="client-name">
+                                <span class="client-name" role="button" tabindex="0"
+                                      style="cursor:pointer;"
+                                      title="Klik untuk pantau live trafik & detail Simple Queue"
+                                      onclick="openQueueTrafficModal(this)"
+                                      onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openQueueTrafficModal(this);}"
+                                      data-id="<?= incEsc($row['id']) ?>"
+                                      data-name="<?= incEsc($row['name']) ?>"
+                                      data-display-name="<?= incEsc($row['display_name'] ?? $row['name']) ?>"
+                                      data-host="<?= incEsc($row['host'] ?: $row['target']) ?>">
                                     <?php if (!empty($row['customer_id'])): ?>
                                         <span class="meta-chip" style="margin-right:4px;">#<?= incEsc($row['customer_id']) ?></span>
                                     <?php endif; ?>
                                     <?= incEsc($row['display_name'] ?? $row['name']) ?>
+                                    <span style="font-size:11px;opacity:.7;margin-left:4px;">📶</span>
                                 </span>
                                 <span class="client-meta">
                                     <?php if (($row['display_name'] ?? $row['name']) !== $row['name']): ?>
@@ -532,6 +541,289 @@ include __DIR__ . '/../../../partials/layout.php';
 </div>
 
 <?php include __DIR__ . '/_modals.php'; ?>
+
+<!-- MODAL LIVE TRAFIK & DETAIL SIMPLE QUEUE -->
+<style>
+.qt-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(3px);z-index:9999;display:none;align-items:center;justify-content:center;padding:16px}
+.qt-backdrop.open{display:flex}
+.qt-modal{background:#fff;color:#0f172a;border-radius:16px;width:100%;max-width:640px;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,.28);border:1px solid #e2e8f0}
+.qt-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid #e2e8f0;position:sticky;top:0;background:#fff;z-index:2}
+.qt-title{margin:0;font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.qt-sub{font-size:12px;color:#64748b;margin-top:3px}
+.qt-dot{width:9px;height:9px;border-radius:50%;background:#10b981;display:inline-block;box-shadow:0 0 0 3px rgba(16,185,129,.2)}
+.qt-dot.off{background:#94a3b8;box-shadow:none}
+.qt-dot.err{background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.2)}
+.qt-close{background:#f1f5f9;border:none;border-radius:8px;width:32px;height:32px;font-size:18px;cursor:pointer;color:#475569}
+.qt-close:hover{background:#e2e8f0}
+.qt-body{padding:16px 20px;display:flex;flex-direction:column;gap:14px}
+.qt-grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:520px){.qt-grid2{grid-template-columns:1fr}}
+.qt-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px}
+.qt-lbl{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#64748b;display:flex;justify-content:space-between;align-items:center}
+.qt-val{font-size:22px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+.qt-val.up{color:#2563eb}
+.qt-val.down{color:#059669}
+.qt-bar{height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:8px}
+.qt-bar > span{display:block;height:100%;width:0%;border-radius:999px;transition:width .35s ease}
+.qt-bar.up > span{background:#2563eb}
+.qt-bar.down > span{background:#10b981}
+.qt-chart-wrap{background:#0f172a;border-radius:12px;padding:10px 12px;color:#cbd5e1}
+.qt-chart-legend{display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px}
+.qt-detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:8px}
+.qt-kv{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px}
+.qt-kv span{display:block;font-size:10px;text-transform:uppercase;color:#64748b;font-weight:700}
+.qt-kv b{display:block;font-size:13px;color:#0f172a;margin-top:2px;word-break:break-word}
+.qt-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc;border-radius:0 0 16px 16px;flex-wrap:wrap}
+.qt-btn{border:1px solid #cbd5e1;background:#fff;color:#0f172a;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer}
+.qt-btn:hover{background:#f1f5f9}
+.qt-btn.primary{background:#2563eb;color:#fff;border-color:#2563eb}
+.qt-err{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:8px 12px;border-radius:10px;font-size:12px;display:none}
+.client-name:hover{color:#2563eb;text-decoration:underline}
+</style>
+
+<div id="queueTrafficModal" class="qt-backdrop" role="dialog" aria-modal="true" aria-labelledby="qtModalTitle" onclick="if(event.target===this)closeQueueTrafficModal()">
+    <div class="qt-modal">
+        <div class="qt-head">
+            <div>
+                <h3 class="qt-title" id="qtModalTitle">
+                    <span class="qt-dot off" id="qtDot"></span>
+                    <span id="qtClientName">Live Trafik Klien</span>
+                </h3>
+                <div class="qt-sub" id="qtClientSub">Simple Queue</div>
+            </div>
+            <button type="button" class="qt-close" onclick="closeQueueTrafficModal()" aria-label="Tutup">&times;</button>
+        </div>
+        <div class="qt-body">
+            <div class="qt-err" id="qtErr"></div>
+
+            <!-- LIVE RATE UP / DOWN -->
+            <div class="qt-grid2">
+                <div class="qt-card">
+                    <div class="qt-lbl"><span>⬆ Upload (Live)</span><span id="qtMaxUp">Max: -</span></div>
+                    <div class="qt-val up" id="qtRateUp">0 bps</div>
+                    <div class="qt-bar up"><span id="qtBarUp"></span></div>
+                </div>
+                <div class="qt-card">
+                    <div class="qt-lbl"><span>⬇ Download (Live)</span><span id="qtMaxDown">Max: -</span></div>
+                    <div class="qt-val down" id="qtRateDown">0 bps</div>
+                    <div class="qt-bar down"><span id="qtBarDown"></span></div>
+                </div>
+            </div>
+
+            <!-- TOTAL BYTES UP / DOWN -->
+            <div class="qt-grid2">
+                <div class="qt-card">
+                    <div class="qt-lbl"><span>Total Upload (Bytes)</span><span id="qtPktUp">0 pkt</span></div>
+                    <div class="qt-val" id="qtBytesUp" style="font-size:19px;">0 B</div>
+                </div>
+                <div class="qt-card">
+                    <div class="qt-lbl"><span>Total Download (Bytes)</span><span id="qtPktDown">0 pkt</span></div>
+                    <div class="qt-val" id="qtBytesDown" style="font-size:19px;">0 B</div>
+                </div>
+            </div>
+
+            <!-- MINI GRAFIK LIVE -->
+            <div class="qt-chart-wrap">
+                <div class="qt-chart-legend">
+                    <span>📈 Grafik Live Trafik (20 sampel terakhir)</span>
+                    <span>
+                        <span style="color:#60a5fa;">● Upload</span> &nbsp;
+                        <span style="color:#34d399;">● Download</span>
+                    </span>
+                </div>
+                <canvas id="qtChart" width="580" height="110" style="width:100%;height:110px;display:block;"></canvas>
+            </div>
+
+            <!-- DETAIL SIMPLE QUEUE -->
+            <div class="qt-detail-grid">
+                <div class="qt-kv"><span>Total Gabungan</span><b id="qtBytesTotal">-</b></div>
+                <div class="qt-kv"><span>Target</span><b id="qtTarget">-</b></div>
+                <div class="qt-kv"><span>Parent</span><b id="qtParent">-</b></div>
+                <div class="qt-kv"><span>Max Limit (Up/Down)</span><b id="qtMaxLimit">-</b></div>
+                <div class="qt-kv"><span>Limit-At</span><b id="qtLimitAt">-</b></div>
+                <div class="qt-kv"><span>Burst Limit</span><b id="qtBurstLimit">-</b></div>
+                <div class="qt-kv"><span>Priority</span><b id="qtPriority">-</b></div>
+                <div class="qt-kv"><span>Packet Rate (Up/Down)</span><b id="qtPktRate">-</b></div>
+                <div class="qt-kv"><span>Dropped (Up/Down)</span><b id="qtDropped">-</b></div>
+                <div class="qt-kv"><span>Status Queue</span><b id="qtStatus">-</b></div>
+            </div>
+        </div>
+        <div class="qt-foot">
+            <span style="font-size:11px;color:#64748b;" id="qtUpdated">Menunggu data...</span>
+            <div style="display:flex;gap:8px;">
+                <button type="button" class="qt-btn" id="qtPauseBtn" onclick="toggleQtPause()">⏸ Jeda</button>
+                <button type="button" class="qt-btn primary" onclick="fetchQueueTraffic()">🔄 Refresh</button>
+                <button type="button" class="qt-btn" onclick="closeQueueTrafficModal()">Tutup</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const ENDPOINT = 'queue_traffic.php';
+    let qtTimer = null;
+    let qtPaused = false;
+    let qtCurrent = null;
+    let qtHistory = [];
+    const MAX_POINTS = 20;
+
+    function fmtRate(bps) {
+        bps = Number(bps) || 0;
+        if (bps >= 1e9) return (bps / 1e9).toFixed(2) + ' Gbps';
+        if (bps >= 1e6) return (bps / 1e6).toFixed(2) + ' Mbps';
+        if (bps >= 1e3) return (bps / 1e3).toFixed(1) + ' Kbps';
+        return bps + ' bps';
+    }
+
+    function fmtBytes(bytes) {
+        bytes = Number(bytes) || 0;
+        if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + ' GB';
+        if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + ' MB';
+        if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return bytes + ' B';
+    }
+
+    function fmtNum(n) {
+        return (Number(n) || 0).toLocaleString('id-ID');
+    }
+
+    function drawChart() {
+        const canvas = document.getElementById('qtChart');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        // grid lines
+        ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+        ctx.lineWidth = 1;
+        for (let i = 1; i <= 3; i++) {
+            const y = (h / 4) * i;
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+        }
+        if (qtHistory.length < 2) return;
+
+        let maxVal = 1000;
+        for (const p of qtHistory) {
+            if (p.up > maxVal) maxVal = p.up;
+            if (p.down > maxVal) maxVal = p.down;
+        }
+
+        const stepX = w / (MAX_POINTS - 1);
+        const startX = w - (qtHistory.length - 1) * stepX;
+
+        function plot(key, color) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            qtHistory.forEach((p, idx) => {
+                const x = startX + idx * stepX;
+                const y = h - 6 - ((p[key] / maxVal) * (h - 14));
+                if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+        }
+        plot('up', '#60a5fa');
+        plot('down', '#34d399');
+    }
+
+    window.fetchQueueTraffic = async function () {
+        if (!qtCurrent) return;
+        const errEl = document.getElementById('qtErr');
+        const dotEl = document.getElementById('qtDot');
+        try {
+            const qs = new URLSearchParams({ id: qtCurrent.id || '', name: qtCurrent.name || '' });
+            const res = await fetch(ENDPOINT + '?' + qs.toString(), { cache: 'no-store' });
+            const data = await res.json();
+            if (!data.ok || !data.queue) {
+                errEl.textContent = '⚠️ ' + (data.msg || 'Gagal membaca trafik queue.');
+                errEl.style.display = 'block';
+                dotEl.className = 'qt-dot err';
+                return;
+            }
+            errEl.style.display = 'none';
+            const q = data.queue;
+            dotEl.className = q.disabled ? 'qt-dot off' : (q.invalid ? 'qt-dot err' : 'qt-dot');
+
+            document.getElementById('qtRateUp').textContent = fmtRate(q.rate_up);
+            document.getElementById('qtRateDown').textContent = fmtRate(q.rate_down);
+            document.getElementById('qtMaxUp').textContent = 'Max: ' + (q.max_up > 0 ? fmtRate(q.max_up) : 'Unl');
+            document.getElementById('qtMaxDown').textContent = 'Max: ' + (q.max_down > 0 ? fmtRate(q.max_down) : 'Unl');
+
+            const pctUp = q.max_up > 0 ? Math.min(100, (q.rate_up / q.max_up) * 100) : (q.rate_up > 0 ? 15 : 0);
+            const pctDn = q.max_down > 0 ? Math.min(100, (q.rate_down / q.max_down) * 100) : (q.rate_down > 0 ? 15 : 0);
+            document.getElementById('qtBarUp').style.width = pctUp.toFixed(1) + '%';
+            document.getElementById('qtBarDown').style.width = pctDn.toFixed(1) + '%';
+
+            document.getElementById('qtBytesUp').textContent = fmtBytes(q.bytes_up);
+            document.getElementById('qtBytesDown').textContent = fmtBytes(q.bytes_down);
+            document.getElementById('qtPktUp').textContent = fmtNum(q.packets_up) + ' pkt';
+            document.getElementById('qtPktDown').textContent = fmtNum(q.packets_down) + ' pkt';
+            document.getElementById('qtBytesTotal').textContent = fmtBytes(q.bytes_total);
+
+            document.getElementById('qtTarget').textContent = q.target || '-';
+            document.getElementById('qtParent').textContent = q.parent || 'none';
+            document.getElementById('qtMaxLimit').textContent = q.max_limit_fmt || '-';
+            document.getElementById('qtLimitAt').textContent = q.limit_at_fmt || '-';
+            document.getElementById('qtBurstLimit').textContent = q.burst_limit_fmt || '-';
+            document.getElementById('qtPriority').textContent = q.priority || '-';
+            document.getElementById('qtPktRate').textContent = q.pkt_rate_up + ' / ' + q.pkt_rate_down + ' pps';
+            document.getElementById('qtDropped').textContent = fmtNum(q.dropped_up) + ' / ' + fmtNum(q.dropped_down);
+            document.getElementById('qtStatus').textContent = q.disabled ? 'Disabled' : (q.invalid ? 'Invalid' : 'Aktif');
+            document.getElementById('qtUpdated').textContent = 'Update: ' + new Date().toLocaleTimeString('id-ID');
+
+            qtHistory.push({ up: q.rate_up, down: q.rate_down });
+            if (qtHistory.length > MAX_POINTS) qtHistory.shift();
+            drawChart();
+        } catch (e) {
+            errEl.textContent = '⚠️ Gagal menghubungi server: ' + (e && e.message ? e.message : e);
+            errEl.style.display = 'block';
+            dotEl.className = 'qt-dot err';
+        }
+    };
+
+    window.openQueueTrafficModal = function (el) {
+        qtCurrent = {
+            id: el.getAttribute('data-id') || '',
+            name: el.getAttribute('data-name') || '',
+            displayName: el.getAttribute('data-display-name') || el.getAttribute('data-name') || 'Klien',
+            host: el.getAttribute('data-host') || ''
+        };
+        qtPaused = false;
+        qtHistory = [];
+        document.getElementById('qtPauseBtn').textContent = '⏸ Jeda';
+        document.getElementById('qtClientName').textContent = qtCurrent.displayName;
+        document.getElementById('qtClientSub').textContent = 'Queue: ' + qtCurrent.name + (qtCurrent.host ? ' · ' + qtCurrent.host : '');
+        document.getElementById('qtErr').style.display = 'none';
+        document.getElementById('queueTrafficModal').classList.add('open');
+
+        drawChart();
+        window.fetchQueueTraffic();
+        if (qtTimer) clearInterval(qtTimer);
+        qtTimer = setInterval(function () {
+            if (!qtPaused) window.fetchQueueTraffic();
+        }, 2000);
+    };
+
+    window.closeQueueTrafficModal = function () {
+        document.getElementById('queueTrafficModal').classList.remove('open');
+        if (qtTimer) { clearInterval(qtTimer); qtTimer = null; }
+        qtCurrent = null;
+    };
+
+    window.toggleQtPause = function () {
+        qtPaused = !qtPaused;
+        document.getElementById('qtPauseBtn').textContent = qtPaused ? '▶ Lanjut' : '⏸ Jeda';
+    };
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && document.getElementById('queueTrafficModal').classList.contains('open')) {
+            window.closeQueueTrafficModal();
+        }
+    });
+})();
+</script>
 
 </div><!-- /#main-content -->
 
