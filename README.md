@@ -1,4 +1,4 @@
-# DOiTWiFi (v2.0.5 — Pro Edition)
+# DOiTWiFi 
 
 Aplikasi manajemen jaringan ISP / RT-RW Net berbasis **PHP + SQLite + MikroTik RouterOS API** yang mencakup portal pembelian voucher & pembayaran tagihan mandiri dengan QRIS, panel Admin multi-router, dashboard Seller, dashboard Teknisi lapangan (mobile-friendly), peta jaringan FTTH/ODP interaktif, serta integrasi Bot Telegram.
 
