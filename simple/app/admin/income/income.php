@@ -93,6 +93,89 @@ $findQueueById = static function (RouterosAPI $api, string $id): ?array {
     return null;
 };
 
+// Endpoint detail trafik Simple Queue untuk panel pelanggan.
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['traffic_queue'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+
+    $trafficQueueId = trim((string) $_GET['traffic_queue']);
+    if ($trafficQueueId === '') {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Queue ID tidak valid.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    try {
+        $trafficApi = $connectRouter();
+        $trafficRows = $trafficApi->comm('/queue/simple/print', [
+            '?.id=' . $trafficQueueId,
+            '.proplist' => '.id,name,target,parent,max-limit,bytes,rate,bytes-in,bytes-out,rate-in,rate-out,packets,disabled',
+        ]);
+
+        if (!is_array($trafficRows) || empty($trafficRows)) {
+            throw new RuntimeException('Simple Queue tidak ditemukan.');
+        }
+
+        $trafficQueue = $trafficRows[0];
+        $bytesText = (string) ($trafficQueue['bytes'] ?? '');
+        if ($bytesText === '' && isset($trafficQueue['bytes-in'], $trafficQueue['bytes-out'])) {
+            $bytesText = (string) $trafficQueue['bytes-in'] . '/' . (string) $trafficQueue['bytes-out'];
+        }
+        $bytes = explode('/', $bytesText !== '' ? $bytesText : '0/0', 2);
+        $rateText = (string) ($trafficQueue['rate'] ?? '');
+        if ($rateText === '' && isset($trafficQueue['rate-in'], $trafficQueue['rate-out'])) {
+            $rateText = (string) $trafficQueue['rate-in'] . '/' . (string) $trafficQueue['rate-out'];
+        }
+        $rate = explode('/', $rateText !== '' ? $rateText : '0/0', 2);
+
+        $parseTrafficNumber = static function (mixed $value): float {
+            $text = strtolower(trim((string) $value));
+            if ($text === '') {
+                return 0.0;
+            }
+            if (preg_match('/([0-9]+(?:\.[0-9]+)?)/', $text, $match) !== 1) {
+                return 0.0;
+            }
+            $number = (float) $match[1];
+            if (str_contains($text, 'g')) {
+                $number *= 1000000000;
+            } elseif (str_contains($text, 'm')) {
+                $number *= 1000000;
+            } elseif (str_contains($text, 'k')) {
+                $number *= 1000;
+            }
+            return $number;
+        };
+
+        echo json_encode([
+            'ok' => true,
+            'queue' => [
+                'id' => (string) ($trafficQueue['.id'] ?? $trafficQueueId),
+                'name' => (string) ($trafficQueue['name'] ?? ''),
+                'target' => (string) ($trafficQueue['target'] ?? ''),
+                'parent' => (string) ($trafficQueue['parent'] ?? 'none'),
+                'max_limit' => (string) ($trafficQueue['max-limit'] ?? ''),
+                'disabled' => (string) ($trafficQueue['disabled'] ?? 'false'),
+                'total_upload' => $parseTrafficNumber($bytes[0] ?? 0),
+                'total_download' => $parseTrafficNumber($bytes[1] ?? 0),
+                'rate_upload' => $parseTrafficNumber($rate[0] ?? 0),
+                'rate_download' => $parseTrafficNumber($rate[1] ?? 0),
+            ],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $trafficApi->disconnect();
+        exit;
+    } catch (Throwable $exception) {
+        if (isset($trafficApi) && $trafficApi instanceof RouterosAPI) {
+            $trafficApi->disconnect();
+        }
+        http_response_code(502);
+        echo json_encode([
+            'ok' => false,
+            'error' => 'Gagal membaca trafik Simple Queue: ' . $exception->getMessage(),
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
+
 require __DIR__ . '/_actions.php';
 
 /* ---------- 1. BACA PARENT & PROFIL MEMBER DARI DATABASE ---------- */
@@ -405,12 +488,17 @@ include __DIR__ . '/../../../partials/layout.php';
                             data-phone="<?= incEsc($row['phone']) ?>"
                             data-status="<?= $row['paid'] ? 'lunas' : 'belum' ?>">
                             <td>
-                                <span class="client-name">
+                                <button type="button" class="client-name client-name-button"
+                                        data-queue-id="<?= incEsc($row['id']) ?>"
+                                        data-client-name="<?= incEsc($row['display_name'] ?? $row['name']) ?>"
+                                        onclick="openTrafficDetail(this)"
+                                        title="Lihat detail total dan trafik live pelanggan">
                                     <?php if (!empty($row['customer_id'])): ?>
                                         <span class="meta-chip" style="margin-right:4px;">#<?= incEsc($row['customer_id']) ?></span>
                                     <?php endif; ?>
                                     <?= incEsc($row['display_name'] ?? $row['name']) ?>
-                                </span>
+                                    <span class="traffic-link">↗ Trafik</span>
+                                </button>
                                 <span class="client-meta">
                                     <?php if (($row['display_name'] ?? $row['name']) !== $row['name']): ?>
                                         <span title="Nama asli di MikroTik">MT: <?= incEsc($row['name']) ?></span>
@@ -541,6 +629,7 @@ window.INC_BILLING_CFG = <?= json_encode([
     'defaultDueDate' => $defaultDueYmd,
     'autoOpen'       => $autoOpen,
     'filterStatus'   => $filterStatus,
+    'trafficUrl'     => strtok($_SERVER['REQUEST_URI'] ?? '', '?') ?: '',
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
 </script>
 <script src="<?= incEsc(backend_asset('js/income-billing.js')) ?>"></script>

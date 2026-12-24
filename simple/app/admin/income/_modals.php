@@ -1,3 +1,41 @@
+<!-- ==================== MODAL DETAIL TRAFIK PELANGGAN ==================== -->
+<div class="inc-modal-backdrop" id="trafficModal" role="dialog" aria-modal="true" aria-labelledby="trafficModalTitle">
+    <div class="inc-modal traffic-modal">
+        <div class="inc-modal-head">
+            <h2 id="trafficModalTitle">📡 Detail Trafik Pelanggan</h2>
+            <button type="button" class="inc-modal-close" onclick="closeTrafficDetail()" aria-label="Tutup">✕</button>
+        </div>
+        <div class="inc-modal-body">
+            <div class="traffic-client-head">
+                <div>
+                    <strong id="trafficClientName">-</strong>
+                    <span id="trafficQueueMeta">Menunggu data Simple Queue...</span>
+                </div>
+                <span class="traffic-live-badge"><i></i> Live</span>
+            </div>
+            <div class="traffic-status" id="trafficStatus">Memuat trafik dari MikroTik...</div>
+            <div class="traffic-grid">
+                <div class="traffic-card upload">
+                    <span class="traffic-label">▲ Upload Live</span>
+                    <strong id="trafficRateUpload">-</strong>
+                </div>
+                <div class="traffic-card download">
+                    <span class="traffic-label">▼ Download Live</span>
+                    <strong id="trafficRateDownload">-</strong>
+                </div>
+                <div class="traffic-card upload total">
+                    <span class="traffic-label">Total Upload</span>
+                    <strong id="trafficTotalUpload">-</strong>
+                </div>
+                <div class="traffic-card download total">
+                    <span class="traffic-label">Total Download</span>
+                    <strong id="trafficTotalDownload">-</strong>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- ==================== MODAL TAMBAH / EDIT PELANGGAN ==================== -->
 <div class="inc-modal-backdrop" id="customerModal" role="dialog" aria-modal="true" aria-labelledby="custModalTitle">
     <div class="inc-modal">

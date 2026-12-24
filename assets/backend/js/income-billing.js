@@ -60,14 +60,129 @@
         if (el) el.classList.remove('open');
     };
 
+    /* ---------- DETAIL TRAFIK SIMPLE QUEUE ---------- */
+    let trafficQueueId = '';
+    let trafficTimer = null;
+    let trafficAbort = null;
+    let previousTraffic = null;
+
+    function formatTrafficBytes(value) {
+        let bytes = Number(value) || 0;
+        if (bytes >= 1099511627776) return (bytes / 1099511627776).toFixed(2) + ' TB';
+        if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + ' GB';
+        if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + ' MB';
+        if (bytes >= 1024) return (bytes / 1024).toFixed(2) + ' KB';
+        return bytes.toFixed(0) + ' B';
+    }
+
+    function formatTrafficRate(value) {
+        let bits = Number(value) || 0;
+        if (bits >= 1000000000) return (bits / 1000000000).toFixed(2) + ' Gbps';
+        if (bits >= 1000000) return (bits / 1000000).toFixed(2) + ' Mbps';
+        if (bits >= 1000) return (bits / 1000).toFixed(1) + ' Kbps';
+        return bits.toFixed(0) + ' bps';
+    }
+
+    async function refreshTrafficDetail() {
+        if (!trafficQueueId) return;
+
+        if (trafficAbort) trafficAbort.abort();
+        trafficAbort = new AbortController();
+
+        try {
+            const url = new URL(CFG.trafficUrl || window.location.pathname, window.location.origin);
+            url.searchParams.set('traffic_queue', trafficQueueId);
+            const response = await fetch(url.toString(), {
+                headers: { 'Accept': 'application/json' },
+                signal: trafficAbort.signal,
+                cache: 'no-store'
+            });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) {
+                throw new Error(payload.error || 'Gagal membaca trafik.');
+            }
+
+            const queue = payload.queue || {};
+            const now = Date.now();
+            const totalUpload = Number(queue.total_upload) || 0;
+            const totalDownload = Number(queue.total_download) || 0;
+            let liveUpload = Number(queue.rate_upload) || 0;
+            let liveDownload = Number(queue.rate_download) || 0;
+
+            if (previousTraffic) {
+                const elapsed = Math.max((now - previousTraffic.time) / 1000, 1);
+                const deltaUpload = Math.max(totalUpload - previousTraffic.upload, 0);
+                const deltaDownload = Math.max(totalDownload - previousTraffic.download, 0);
+                liveUpload = deltaUpload > 0 ? (deltaUpload * 8) / elapsed : liveUpload;
+                liveDownload = deltaDownload > 0 ? (deltaDownload * 8) / elapsed : liveDownload;
+            }
+
+            document.getElementById('trafficTotalUpload').textContent = formatTrafficBytes(totalUpload);
+            document.getElementById('trafficTotalDownload').textContent = formatTrafficBytes(totalDownload);
+            document.getElementById('trafficRateUpload').textContent = formatTrafficRate(liveUpload);
+            document.getElementById('trafficRateDownload').textContent = formatTrafficRate(liveDownload);
+
+            const limit = queue.max_limit || 'Unlimited';
+            const target = queue.target || '-';
+            const state = String(queue.disabled).toLowerCase() === 'true' ? ' · Disabled' : '';
+            document.getElementById('trafficQueueMeta').textContent = `${target} · Max: ${limit}${state}`;
+            document.getElementById('trafficStatus').textContent = 'Data diperbarui ' + new Date().toLocaleTimeString('id-ID');
+            document.getElementById('trafficStatus').className = 'traffic-status ok';
+
+            previousTraffic = { time: now, upload: totalUpload, download: totalDownload };
+        } catch (error) {
+            if (error.name === 'AbortError') return;
+            document.getElementById('trafficStatus').textContent = error.message || 'Gagal membaca trafik.';
+            document.getElementById('trafficStatus').className = 'traffic-status err';
+        }
+    }
+
+    window.openTrafficDetail = function (btn) {
+        trafficQueueId = btn.dataset.queueId || '';
+        if (!trafficQueueId) return;
+
+        previousTraffic = null;
+        document.getElementById('trafficClientName').textContent = btn.dataset.clientName || 'Pelanggan';
+        document.getElementById('trafficQueueMeta').textContent = 'Memuat data Simple Queue...';
+        document.getElementById('trafficStatus').textContent = 'Memuat trafik dari MikroTik...';
+        document.getElementById('trafficStatus').className = 'traffic-status';
+        document.getElementById('trafficRateUpload').textContent = '-';
+        document.getElementById('trafficRateDownload').textContent = '-';
+        document.getElementById('trafficTotalUpload').textContent = '-';
+        document.getElementById('trafficTotalDownload').textContent = '-';
+        document.getElementById('trafficModal').classList.add('open');
+
+        refreshTrafficDetail();
+        clearInterval(trafficTimer);
+        trafficTimer = setInterval(refreshTrafficDetail, 3000);
+    };
+
+    window.closeTrafficDetail = function () {
+        clearInterval(trafficTimer);
+        trafficTimer = null;
+        if (trafficAbort) trafficAbort.abort();
+        trafficAbort = null;
+        trafficQueueId = '';
+        previousTraffic = null;
+        document.getElementById('trafficModal')?.classList.remove('open');
+    };
+
     document.querySelectorAll('.inc-modal-backdrop').forEach(bd => {
         bd.addEventListener('click', (e) => {
-            if (e.target === bd) bd.classList.remove('open');
+            if (e.target === bd) {
+                bd.classList.remove('open');
+                if (bd.id === 'trafficModal' && typeof window.closeTrafficDetail === 'function') {
+                    window.closeTrafficDetail();
+                }
+            }
         });
     });
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            if (typeof window.closeTrafficDetail === 'function') {
+                window.closeTrafficDetail();
+            }
             document.querySelectorAll('.inc-modal-backdrop.open').forEach(el => el.classList.remove('open'));
         }
     });
