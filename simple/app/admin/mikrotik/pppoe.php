@@ -334,7 +334,15 @@ include __DIR__ . '/../../../partials/layout.php';
                             data-profile="<?= mtEsc($row['profile']) ?>"
                             data-search="<?= mtEsc(strtolower($row['name'] . ' ' . $row['ip'] . ' ' . $row['remote_address'] . ' ' . $row['caller_id'] . ' ' . $row['profile'] . ' ' . $row['comment'])) ?>">
                             <td>
-                                <span class="u-name"><?= mtEsc($row['name']) ?></span>
+                                <span class="u-name" role="button" tabindex="0"
+                                      title="Klik untuk detail PPPoE, WiFi, ONT & Kredensial Router"
+                                      onclick="openDeviceDetailModal(this)"
+                                      onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDeviceDetailModal(this);}"
+                                      data-dev-type="pppoe"
+                                      data-dev-name="<?= mtEsc($row['name']) ?>"
+                                      data-dev-ip="<?= mtEsc($hasLiveIp ? $row['ip'] : ($row['remote_address'] ?: '')) ?>">
+                                    <?= mtEsc($row['name']) ?>
+                                </span>
                                 <span class="u-meta">
                                     <?= mtEsc($row['service']) ?>
                                     <?= $row['caller_id'] !== '' ? ' · ' . mtEsc($row['caller_id']) : '' ?>
@@ -430,6 +438,7 @@ include __DIR__ . '/../../../partials/layout.php';
     </section>
 </div>
 
+<?php include __DIR__ . '/_device_modal.php'; ?>
 </div><!-- /#main-content -->
 
 <script>window.MK_PPPOE_CFG = { initialFilter: <?= json_encode($initialFilter) ?> };</script>

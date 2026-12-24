@@ -380,7 +380,15 @@ include __DIR__ . '/../../../partials/layout.php';
                             data-isolir="<?= $row['is_isolir'] ? 'yes' : 'no' ?>"
                             data-search="<?= mtEsc(strtolower($row['nama'] . ' ' . $row['ap'] . ' ' . $row['host'] . ' ' . $row['comment'])) ?>">
                             <td>
-                                <span class="u-name"><?= mtEsc($row['nama']) ?></span>
+                                <span class="u-name" role="button" tabindex="0"
+                                      title="Klik untuk detail WiFi, ONT & Kredensial Router"
+                                      onclick="openDeviceDetailModal(this)"
+                                      onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDeviceDetailModal(this);}"
+                                      data-dev-type="static"
+                                      data-dev-name="<?= mtEsc($row['nama']) ?>"
+                                      data-dev-ip="<?= mtEsc($row['host']) ?>">
+                                    <?= mtEsc($row['nama']) ?>
+                                </span>
                                 <span class="u-meta">
                                     <?= $row['ap'] !== '' ? 'AP/Info: ' . mtEsc($row['ap']) : ($row['interval'] !== '' ? 'Interval: ' . mtEsc($row['interval']) : 'Netwatch Host') ?>
                                 </span>
@@ -474,6 +482,7 @@ include __DIR__ . '/../../../partials/layout.php';
     </section>
 </div>
 
+<?php include __DIR__ . '/_device_modal.php'; ?>
 </div><!-- /#main-content -->
 
 <script>window.MK_STATIC_CFG = { initialFilter: <?= json_encode($initialFilter) ?> };</script>
