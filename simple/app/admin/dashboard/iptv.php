@@ -80,6 +80,19 @@ include __DIR__ . '/../../../partials/layout.php';
         <button type="button" class="iptv-btn" onclick="iptvResetDemo()">↺ Reset</button>
     </div>
 
+    <div class="iptv-toolbar" style="padding:9px 14px;gap:6px;">
+        <span style="font-size:12px;font-weight:700;color:#475569;margin-right:4px;">📡 Playlist Cepat:</span>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/countries/id.m3u','🇮🇩 TV Indonesia')">🇮🇩 TV Indonesia</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/languages/ind.m3u','Bahasa Indonesia')">Bahasa ID</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/categories/movies.m3u','Movies')">🎬 Movies</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/categories/news.m3u','News')">📰 News</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/categories/sports.m3u','Sports')">⚽ Sports</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/categories/entertainment.m3u','Entertainment')">🎭 Entertainment</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/categories/kids.m3u','Kids')">🧒 Kids</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/categories/music.m3u','Music')">🎵 Music</button>
+        <button type="button" class="iptv-btn" onclick="iptvLoadPreset('https://iptv-org.github.io/iptv/index.m3u','Semua Internasional')">🌍 Semua Inter</button>
+    </div>
+
     <div class="iptv-grid">
         <div class="iptv-player-card">
             <div class="iptv-video-box">
@@ -302,9 +315,19 @@ include __DIR__ . '/../../../partials/layout.php';
         window.iptvRenderList();
     };
 
+    window.iptvLoadPreset = function (url, label) {
+        document.getElementById('iptvM3uUrl').value = url;
+        document.getElementById('iptvNowTitle').textContent = 'Memuat ' + (label || 'playlist') + '...';
+        document.getElementById('iptvNowSub').textContent = url;
+        window.iptvLoadUrl();
+    };
+
     loadStored();
     rebuildGroups();
     window.iptvRenderList();
+    if (!localStorage.getItem(STORE_KEY)) {
+        window.iptvLoadPreset('https://iptv-org.github.io/iptv/countries/id.m3u', '🇮🇩 TV Indonesia');
+    }
 })();
 </script>
 </body>
