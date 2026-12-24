@@ -57,7 +57,6 @@ if (!function_exists('panelRoutes')) {
             'admin/backup'   => ['file' => 'app/admin/dashboard/backup.php', 'auth' => 'admin'],
             'admin/update'   => ['file' => 'app/admin/dashboard/update.php', 'auth' => 'admin'],
             'admin/about'    => ['file' => 'app/admin/dashboard/about.php',  'auth' => 'admin'],
-            'admin/iptv'     => ['file' => 'app/admin/dashboard/iptv.php',   'auth' => 'admin'],
 
             /* Admin Income & Invoice (invoice mendukung tautan publik bertanda-tangan HMAC) */
             'admin/income'  => ['file' => 'app/admin/income/dashboard.php', 'auth' => 'admin'],
@@ -126,7 +125,6 @@ if (!defined('URL_MEDIA'))         define('URL_MEDIA',         BASE_URL . '/admi
 if (!defined('URL_BACKUP'))        define('URL_BACKUP',        BASE_URL . '/admin/backup');
 if (!defined('URL_UPDATE'))        define('URL_UPDATE',        BASE_URL . '/admin/update');
 if (!defined('URL_ABOUT'))         define('URL_ABOUT',         BASE_URL . '/admin/about');
-if (!defined('URL_IPTV'))          define('URL_IPTV',          BASE_URL . '/admin/iptv');
 
 if (!defined('URL_INCOME_DASHBOARD')) define('URL_INCOME_DASHBOARD', BASE_URL . '/admin/income');
 if (!defined('URL_INCOME_LIST'))      define('URL_INCOME_LIST',      BASE_URL . '/admin/billing');
