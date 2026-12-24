@@ -239,6 +239,12 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
                     <?php endif; ?>
                 </div>
             </li>
+            <li class="nav-item">
+                <a class="nav-link d-flex align-items-center" href="<?= URL_IPTV ?>">
+                    <span class="nav-icon">📺</span>
+                    <span class="ml-2">IPTV Hiburan</span>
+                </a>
+            </li>
         </ul>
     </div>
 
