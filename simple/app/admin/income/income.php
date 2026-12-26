@@ -425,7 +425,22 @@ include __DIR__ . '/../../../partials/layout.php';
                                         <span title="Nama asli di MikroTik">MT: <?= incEsc($row['name']) ?></span>
                                         <span>·</span>
                                     <?php endif; ?>
-                                    <span><?= incEsc($row['host'] ?: $row['target']) ?></span>
+                                    <?php
+                                        $rawHostIp = trim((string) preg_replace('#/\d+$#', '', (string) ($row['host'] ?: $row['target'])));
+                                        $hasValidIp = $rawHostIp !== '' && filter_var($rawHostIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
+                                    ?>
+                                    <?php if ($hasValidIp): ?>
+                                        <a href="http://<?= incEsc($rawHostIp) ?>" target="_blank" rel="noopener noreferrer"
+                                           title="Remote lokal langsung ke http://<?= incEsc($rawHostIp) ?>"
+                                           style="color:inherit;text-decoration:none;border-bottom:1px dashed currentColor;">
+                                            <?= incEsc($rawHostIp) ?> ↗
+                                        </a>
+                                        <a href="<?= incEsc(BASE_URL . '/socks/' . rawurlencode($rawHostIp) . '/80/') ?>" target="_blank" rel="noopener noreferrer"
+                                           title="Remote via SOCKS5 Proxy MikroTik (<?= incEsc($rawHostIp) ?>)"
+                                           style="color:#38bdf8;text-decoration:none;margin-left:3px;">🔌</a>
+                                    <?php else: ?>
+                                        <span><?= incEsc($row['host'] ?: $row['target']) ?></span>
+                                    <?php endif; ?>
                                     <?php if ($row['phone'] !== ''): ?>
                                         <span>· <?= incEsc($row['phone']) ?></span>
                                     <?php endif; ?>
