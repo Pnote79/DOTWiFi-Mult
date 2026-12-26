@@ -3,13 +3,12 @@
  * ==========================================================================
  * socks_proxy.php — Remote Web Client (PPPoE & Static/AP) via MikroTik SOCKS5
  * Path            : simple/app/admin/mikrotik/socks_proxy.php
- * Route           : /simple/rpc/socks-proxy
+ * Route (bersih)  : /simple/socks/{ip}/{port}/{path...}
+ * Route (API)     : /simple/rpc/socks-proxy?action=status|enable
  *
- * Fitur:
- *  - ?action=status          -> JSON status SOCKS5 di MikroTik aktif
- *  - POST action=enable      -> Aktifkan SOCKS5 v5 di MikroTik + batasi access list
- *  - ?ip=X.X.X.X&port=80&path=/ -> Reverse-proxy HTTP/HTTPS ke ONT/AP client
- *                                  melalui SOCKS5 proxy MikroTik.
+ * Menggunakan path-based URL agar router/ONT (ZTE F670L, Huawei, Tenda,
+ * TP-Link, Totolink, dll.) dapat menjalankan link relatif, AJAX, XHR,
+ * CSS, gambar, dan query string secara natural tanpa rusak/404.
  * ==========================================================================
  */
 
@@ -66,17 +65,16 @@ function socksRouterCfg(): array
  */
 function socksGetConfig(bool $queryRouter = true): array
 {
-    $rc   = socksRouterCfg();
-    $host = $rc['host'];
-    $port = 1080;
-    $user = '';
-    $pass = '';
-    $enabled = false;
-    $version = '5';
+    $rc         = socksRouterCfg();
+    $host       = $rc['host'];
+    $port       = 1080;
+    $user       = '';
+    $pass       = '';
+    $enabled    = false;
+    $version    = '5';
     $authMethod = 'none';
-    $source = 'default';
+    $source     = 'default';
 
-    // Override opsional dari tabel app_settings
     try {
         $rows = db()->query(
             "SELECT \"key\", value FROM app_settings WHERE \"key\" IN ('socks_host','socks_port','socks_user','socks_pass')"
@@ -89,7 +87,7 @@ function socksGetConfig(bool $queryRouter = true): array
                     continue;
                 }
                 if ($k === 'socks_host') {
-                    $host = $v;
+                    $host   = $v;
                     $source = 'app_settings';
                 } elseif ($k === 'socks_port' && (int) $v > 0 && (int) $v <= 65535) {
                     $port = (int) $v;
@@ -101,20 +99,19 @@ function socksGetConfig(bool $queryRouter = true): array
             }
         }
     } catch (Throwable) {
-        // abaikan jika tabel belum ada
     }
 
     if ($queryRouter && $rc['host'] !== '' && $rc['user'] !== '' && $rc['pass'] !== '') {
-        $api = new RouterosAPI();
-        $api->debug = false;
-        $api->port = $rc['port'];
-        $api->timeout = 3;
+        $api           = new RouterosAPI();
+        $api->debug    = false;
+        $api->port     = $rc['port'];
+        $api->timeout  = 3;
         $api->attempts = 1;
         if ($api->connect($rc['host'], $rc['user'], $rc['pass'])) {
             try {
                 $res = $api->comm('/ip/socks/print');
                 if (is_array($res) && !empty($res[0])) {
-                    $s = $res[0];
+                    $s          = $res[0];
                     $enabled    = strtolower((string) ($s['enabled'] ?? 'false')) === 'true';
                     $version    = (string) ($s['version'] ?? '4');
                     $authMethod = (string) ($s['auth-method'] ?? 'none');
@@ -125,7 +122,6 @@ function socksGetConfig(bool $queryRouter = true): array
                     $source = 'mikrotik';
                 }
             } catch (Throwable) {
-                // abaikan
             } finally {
                 $api->disconnect();
             }
@@ -144,9 +140,6 @@ function socksGetConfig(bool $queryRouter = true): array
     ];
 }
 
-/**
- * Tampilkan halaman error HTML yang rapi.
- */
 function socksRenderError(int $code, string $title, string $detail, string $targetIp = ''): never
 {
     http_response_code($code);
@@ -173,7 +166,7 @@ function socksRenderError(int $code, string $title, string $detail, string $targ
 /* ---------- ENDPOINT JSON: STATUS & ENABLE ---------- */
 $action = strtolower(trim((string) ($_GET['action'] ?? $_POST['action'] ?? '')));
 
-if ($action === 'status') {
+if ($action === 'status' && !defined('SOCKS_PROXY_IP')) {
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store, no-cache, must-revalidate');
     $cfg = socksGetConfig(true);
@@ -189,7 +182,7 @@ if ($action === 'status') {
     exit;
 }
 
-if ($action === 'enable' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($action === 'enable' && $_SERVER['REQUEST_METHOD'] === 'POST' && !defined('SOCKS_PROXY_IP')) {
     header('Content-Type: application/json; charset=utf-8');
     $rc = socksRouterCfg();
     if ($rc['host'] === '' || $rc['user'] === '' || $rc['pass'] === '') {
@@ -202,10 +195,10 @@ if ($action === 'enable' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $port = 1080;
     }
 
-    $api = new RouterosAPI();
-    $api->debug = false;
-    $api->port = $rc['port'];
-    $api->timeout = 5;
+    $api           = new RouterosAPI();
+    $api->debug    = false;
+    $api->port     = $rc['port'];
+    $api->timeout  = 5;
     $api->attempts = 1;
     if (!$api->connect($rc['host'], $rc['user'], $rc['pass'])) {
         http_response_code(502);
@@ -220,9 +213,8 @@ if ($action === 'enable' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             'version' => '5',
         ]);
 
-        // Pastikan access list dibatasi ke subnet internal saja (aman dari penyalahgunaan luar)
         $existingAccess = $api->comm('/ip/socks/access/print');
-        $hasAllow = false;
+        $hasAllow       = false;
         if (is_array($existingAccess)) {
             foreach ($existingAccess as $a) {
                 if (($a['comment'] ?? '') === 'DOITWIFI-SOCKS5') {
@@ -262,45 +254,41 @@ if ($action === 'enable' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-/* ---------- REVERSE PROXY HTTP/HTTPS VIA MIKROTIK SOCKS5 ---------- */
-$targetIp = trim((string) ($_GET['ip'] ?? ''));
-if ($targetIp === '' && !empty($_SESSION['socks_target']['ip'])) {
-    $targetIp = (string) $_SESSION['socks_target']['ip'];
-}
-if ($targetIp === '' || filter_var($targetIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
-    socksRenderError(400, 'IP Client Tidak Valid', 'Parameter IP client PPPoE/Static tidak valid atau kosong.');
-}
+/* ---------- PARSE TARGET (PATH-BASED UTAMA, QUERY ?ip= REDIRECT KE PATH-BASED) ---------- */
+$baseUrl = defined('BASE_URL') ? rtrim((string) BASE_URL, '/') : '/simple';
 
-$targetPort = (int) ($_GET['port'] ?? ($_SESSION['socks_target']['port'] ?? 80));
-if ($targetPort <= 0 || $targetPort > 65535) {
-    $targetPort = 80;
-}
-
-$scheme = strtolower(trim((string) ($_GET['scheme'] ?? ($_SESSION['socks_target']['scheme'] ?? ($targetPort === 443 ? 'https' : 'http')))));
-if (!in_array($scheme, ['http', 'https'], true)) {
-    $scheme = 'http';
+if (!defined('SOCKS_PROXY_IP')) {
+    $qIp = trim((string) ($_GET['ip'] ?? ''));
+    if ($qIp === '' || filter_var($qIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+        socksRenderError(400, 'IP Client Tidak Valid', 'Parameter IP client PPPoE/Static tidak valid atau kosong.');
+    }
+    $qPort = (int) ($_GET['port'] ?? 80);
+    if ($qPort <= 0 || $qPort > 65535) {
+        $qPort = 80;
+    }
+    $qPath = ltrim((string) ($_GET['path'] ?? ''), '/');
+    header('Location: ' . $baseUrl . '/socks/' . $qIp . '/' . $qPort . '/' . $qPath);
+    exit;
 }
 
-// Simpan target aktif di session agar navigasi/API lanjutan tetap mengenal target IP
-$_SESSION['socks_target'] = [
-    'ip'     => $targetIp,
-    'port'   => $targetPort,
-    'scheme' => $scheme,
-];
+$targetIp   = SOCKS_PROXY_IP;
+$targetPort = (SOCKS_PROXY_PORT > 0 && SOCKS_PROXY_PORT <= 65535) ? SOCKS_PROXY_PORT : 80;
+$scheme     = ($targetPort === 443) ? 'https' : 'http';
+$path       = SOCKS_PROXY_PATH !== '' ? SOCKS_PROXY_PATH : '/';
 
-$path = (string) ($_GET['path'] ?? '/');
-if ($path === '' || $path[0] !== '/') {
-    $path = '/' . ltrim($path, '/');
+if (filter_var($targetIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+    socksRenderError(400, 'IP Client Tidak Valid', 'IP client PPPoE/Static tidak valid.');
 }
 
-// Teruskan query string tambahan (selain parameter kontrol proxy) ke perangkat client
-$extraQuery = $_GET;
-unset($extraQuery['ip'], $extraQuery['port'], $extraQuery['scheme'], $extraQuery['path'], $extraQuery['r'], $extraQuery['action']);
-if ($extraQuery !== [] && !str_contains($path, '?')) {
-    $path .= '?' . http_build_query($extraQuery);
+// Ambil query string asli langsung dari REQUEST_URI (pertahankan urutan & karakter khusus ZTE/Tenda)
+$rawQuery = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_QUERY) ?? '');
+if ($rawQuery !== '') {
+    $path .= '?' . $rawQuery;
 }
 
-// Ambil konfigurasi SOCKS5 dari MikroTik aktif
+$mountPrefix = $baseUrl . '/socks/' . $targetIp . '/' . $targetPort;
+
+// Konfigurasi SOCKS5 MikroTik aktif
 $socksCfg  = socksGetConfig(false);
 $socksHost = $socksCfg['host'];
 $socksPort = $socksCfg['port'];
@@ -308,7 +296,6 @@ $socksPort = $socksCfg['port'];
 if ($socksHost === '') {
     socksRenderError(500, 'Host Router Tidak Ditemukan', 'Konfigurasi router MikroTik aktif belum diatur.', $targetIp);
 }
-
 if (!function_exists('curl_init')) {
     socksRenderError(500, 'Ekstensi cURL Tidak Aktif', 'PHP memerlukan ekstensi cURL untuk menjalankan Remote SOCKS5 Proxy.', $targetIp);
 }
@@ -316,20 +303,31 @@ if (!function_exists('curl_init')) {
 $portPart  = (($scheme === 'http' && $targetPort === 80) || ($scheme === 'https' && $targetPort === 443))
     ? ''
     : (':' . $targetPort);
-$targetUrl = $scheme . '://' . $targetIp . $portPart . $path;
+$targetOrigin = $scheme . '://' . $targetIp . $portPart;
+$targetUrl    = $targetOrigin . $path;
 
-$ch = curl_init($targetUrl);
+$ch     = curl_init($targetUrl);
 $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 
 $reqHeaders = [
     'Host: ' . $targetIp . $portPart,
     'Connection: close',
+    'Referer: ' . $targetOrigin . '/',
+    'Origin: ' . $targetOrigin,
 ];
-if (!empty($_SERVER['HTTP_CONTENT_TYPE'])) {
+if (!empty($_SERVER['CONTENT_TYPE'])) {
+    $reqHeaders[] = 'Content-Type: ' . $_SERVER['CONTENT_TYPE'];
+} elseif (!empty($_SERVER['HTTP_CONTENT_TYPE'])) {
     $reqHeaders[] = 'Content-Type: ' . $_SERVER['HTTP_CONTENT_TYPE'];
 }
 if (!empty($_SERVER['HTTP_ACCEPT'])) {
     $reqHeaders[] = 'Accept: ' . $_SERVER['HTTP_ACCEPT'];
+}
+if (!empty($_SERVER['HTTP_X_REQUESTED_WITH'])) {
+    $reqHeaders[] = 'X-Requested-With: ' . $_SERVER['HTTP_X_REQUESTED_WITH'];
+}
+if (!empty($_SERVER['HTTP_AUTHORIZATION'])) {
+    $reqHeaders[] = 'Authorization: ' . $_SERVER['HTTP_AUTHORIZATION'];
 }
 
 $curlOpts = [
@@ -350,16 +348,7 @@ if ($socksCfg['user'] !== '' || $socksCfg['pass'] !== '') {
     $curlOpts[CURLOPT_PROXYUSERPWD] = $socksCfg['user'] . ':' . $socksCfg['pass'];
 }
 
-if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
-    $body = file_get_contents('php://input');
-    if ($body !== false && $body !== '') {
-        $curlOpts[CURLOPT_POSTFIELDS] = $body;
-    } elseif (!empty($_POST)) {
-        $curlOpts[CURLOPT_POSTFIELDS] = http_build_query($_POST);
-    }
-}
-
-// Teruskan Cookie login browser ke perangkat client (skip PHPSESSID milik panel)
+// Teruskan cookie login router (abaikan PHPSESSID milik panel)
 if (!empty($_SERVER['HTTP_COOKIE'])) {
     $fwdCookies = [];
     foreach (explode(';', (string) $_SERVER['HTTP_COOKIE']) as $pair) {
@@ -374,12 +363,14 @@ if (!empty($_SERVER['HTTP_COOKIE'])) {
     }
 }
 
-// Teruskan Referer & Authorization (Basic Auth ONT/Router) bila ada
-if (!empty($_SERVER['HTTP_AUTHORIZATION'])) {
-    $reqHeaders[] = 'Authorization: ' . $_SERVER['HTTP_AUTHORIZATION'];
+if (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
+    $body = file_get_contents('php://input');
+    if ($body !== false && $body !== '') {
+        $curlOpts[CURLOPT_POSTFIELDS] = $body;
+    } elseif (!empty($_POST)) {
+        $curlOpts[CURLOPT_POSTFIELDS] = http_build_query($_POST);
+    }
 }
-$reqHeaders[] = 'Referer: ' . $scheme . '://' . $targetIp . $portPart . '/';
-$curlOpts[CURLOPT_HTTPHEADER] = $reqHeaders;
 
 curl_setopt_array($ch, $curlOpts);
 $rawResp = curl_exec($ch);
@@ -390,61 +381,40 @@ if ($rawResp === false) {
     socksRenderError(
         502,
         'Gagal Terhubung via SOCKS5 Proxy',
-        "Tidak dapat mengakses {$targetUrl} melalui SOCKS5 MikroTik ({$socksHost}:{$socksPort}). Detail: {$err}. Pastikan SOCKS5 v5 sudah aktif di menu IP -> Socks MikroTik.",
+        "Tidak dapat mengakses {$targetUrl} melalui SOCKS5 MikroTik ({$socksHost}:{$socksPort}). Detail: {$err}.",
         $targetIp
     );
 }
 
-$httpCode   = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-$headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+$httpCode    = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$headerSize  = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
 $contentType = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
 curl_close($ch);
 
 $rawHeaders = substr((string) $rawResp, 0, $headerSize);
 $respBody   = substr((string) $rawResp, $headerSize);
 
-$proxyBase = (defined('URL_API_SOCKS_PROXY') ? URL_API_SOCKS_PROXY : (BASE_URL . '/rpc/socks-proxy'));
-
-$buildProxyUrl = static function (string $relOrAbs) use ($proxyBase, $targetIp, $targetPort, $scheme, $path): string {
-    $u = trim($relOrAbs);
-    if ($u === '' || str_starts_with($u, '#') || str_starts_with($u, 'javascript:') || str_starts_with($u, 'data:') || str_starts_with($u, 'mailto:')) {
-        return $relOrAbs;
+/**
+ * Rewrite HANYA URL absolut ke root (`/foo`) atau ke origin target (`http://TARGET_IP/...`).
+ * URL relatif (`css/app.css`, `goform/getStatus`, `getpage.gch?pid=...`) DIBIARKAN utuh
+ * karena browser otomatis me-resolve relatif terhadap `/simple/socks/{ip}/{port}/`.
+ */
+$rewriteUrl = static function (string $u) use ($mountPrefix, $targetIp, $baseUrl): string {
+    $t = trim($u);
+    if ($t === '' || str_starts_with($t, $mountPrefix) || str_starts_with($t, $baseUrl . '/socks/')) {
+        return $u;
     }
-    if (str_starts_with($u, 'http://') || str_starts_with($u, 'https://')) {
-        $p = parse_url($u);
-        if (!$p || ($p['host'] ?? '') !== $targetIp) {
-            return $relOrAbs;
-        }
-        $newScheme = $p['scheme'] ?? $scheme;
-        $newPort   = (int) ($p['port'] ?? ($newScheme === 'https' ? 443 : 80));
-        $newPath   = ($p['path'] ?? '/') . (isset($p['query']) ? ('?' . $p['query']) : '');
-        return $proxyBase . '?' . http_build_query([
-            'ip'     => $targetIp,
-            'port'   => $newPort,
-            'scheme' => $newScheme,
-            'path'   => $newPath,
-        ]);
+    if (preg_match('#^https?://' . preg_quote($targetIp, '#') . '(?::\d+)?(/.*)?$#i', $t, $m)) {
+        return $mountPrefix . ($m[1] ?? '/');
     }
-    if (str_starts_with($u, '//')) {
-        return $relOrAbs;
+    if (str_starts_with($t, '/') && !str_starts_with($t, '//')) {
+        return $mountPrefix . $t;
     }
-    if (str_starts_with($u, '/')) {
-        $newPath = $u;
-    } else {
-        $dir = rtrim(str_replace('\\', '/', dirname(explode('?', $path, 2)[0])), '/');
-        $newPath = ($dir !== '' ? $dir : '') . '/' . $u;
-    }
-    return $proxyBase . '?' . http_build_query([
-        'ip'     => $targetIp,
-        'port'   => $targetPort,
-        'scheme' => $scheme,
-        'path'   => $newPath,
-    ]);
+    return $u;
 };
 
 http_response_code($httpCode > 0 ? $httpCode : 200);
 
-// Teruskan header aman + rewrite Location redirect
 foreach (preg_split('/\r?\n/', $rawHeaders) ?: [] as $line) {
     $line = trim($line);
     if ($line === '' || !str_contains($line, ':')) {
@@ -456,12 +426,15 @@ foreach (preg_split('/\r?\n/', $rawHeaders) ?: [] as $line) {
         continue;
     }
     if ($hkl === 'location') {
-        header('Location: ' . $buildProxyUrl($hv));
+        header('Location: ' . $rewriteUrl($hv));
         continue;
     }
     if ($hkl === 'set-cookie') {
         $cookieVal = preg_replace('/;\s*domain=[^;]*/i', '', $hv) ?? $hv;
-        $cookieVal = preg_replace('/;\s*path=[^;]*/i', '; path=/', $cookieVal) ?? $cookieVal;
+        $cookieVal = preg_replace('/;\s*path=[^;]*/i', '; path=' . $mountPrefix . '/', $cookieVal) ?? $cookieVal;
+        if (stripos($cookieVal, '; path=') === false) {
+            $cookieVal .= '; path=' . $mountPrefix . '/';
+        }
         $cookieVal = preg_replace('/;\s*secure\b/i', '', $cookieVal) ?? $cookieVal;
         header($hk . ': ' . $cookieVal, false);
         continue;
@@ -471,82 +444,57 @@ foreach (preg_split('/\r?\n/', $rawHeaders) ?: [] as $line) {
     }
 }
 
-// Rewrite URL pada CSS agar gambar/font background tetap lewat SOCKS5 proxy
+// Rewrite CSS url('/...') -> url('/simple/socks/{ip}/{port}/...')
 if (stripos($contentType, 'text/css') !== false) {
-    $respBody = (string) preg_replace_callback(
-        '/url\(\s*([\'"]?)([^\'")]+)\1\s*\)/i',
-        static fn(array $m): string => 'url(' . $m[1] . $buildProxyUrl($m[2]) . $m[1] . ')',
+    $respBody = (string) preg_replace(
+        '/url\(\s*([\'"]?)\/(?!\/)/i',
+        'url($1' . $mountPrefix . '/',
         $respBody
     );
 }
 
-// Rewrite URL pada HTML + injeksi interceptor fetch/XHR/form/link agar navigasi setelah login tidak 404
+// Rewrite HTML (hanya root-absolute path `/...` dan injeksi interceptor ringan untuk fetch/XHR)
 if (stripos($contentType, 'text/html') !== false) {
-    // 1. Rewrite quoted attributes: href, src, action, data-url
+    // 1. Quoted root-absolute HTML attributes (hindari merusak relative path & JS concat)
     $respBody = (string) preg_replace_callback(
-        '/\b(href|src|action|data-url)=([\'"])([^\'"]+)\2/i',
-        static fn(array $m): string => $m[1] . '=' . $m[2] . $buildProxyUrl($m[3]) . $m[2],
+        '/\b(href|src|action)=([\'"])(\/(?!\/)[^\'"]*)\2/i',
+        static fn(array $m): string => $m[1] . '=' . $m[2] . $rewriteUrl($m[3]) . $m[2],
         $respBody
     );
-    // 2. Rewrite unquoted attributes: href=/foo, src=/bar, action=/login.cgi
-    $respBody = (string) preg_replace_callback(
-        '/\b(href|src|action)=([^\s"\'=<>`]+)/i',
-        static function (array $m) use ($buildProxyUrl): string {
-            if (str_contains($m[2], '/socks-proxy?')) {
-                return $m[0];
-            }
-            return $m[1] . '="' . $buildProxyUrl($m[2]) . '"';
-        },
+    // 2. Origin-absolute URLs http://TARGET_IP/...
+    $respBody = (string) preg_replace(
+        '#https?://' . preg_quote($targetIp, '#') . '(?::' . $targetPort . ')?/#i',
+        $mountPrefix . '/',
         $respBody
     );
-    // 3. Rewrite <meta http-equiv="refresh" content="0;url=/...">
+    // 3. <meta http-equiv="refresh" content="0;url=/...">
     $respBody = (string) preg_replace_callback(
-        '/(content=[\'"]\s*\d+\s*;\s*url=)([^\'"]+)([\'"])/i',
-        static fn(array $m): string => $m[1] . $buildProxyUrl($m[2]) . $m[3],
-        $respBody
-    );
-    // 4. Rewrite CSS inline url(...)
-    $respBody = (string) preg_replace_callback(
-        '/url\(\s*([\'"]?)([^\'")]+)\1\s*\)/i',
-        static fn(array $m): string => 'url(' . $m[1] . $buildProxyUrl($m[2]) . $m[1] . ')',
+        '/(content=[\'"]\s*\d+\s*;\s*url=)(\/(?!\/)[^\'"]+)([\'"])/i',
+        static fn(array $m): string => $m[1] . $rewriteUrl($m[2]) . $m[3],
         $respBody
     );
 
-    // 5. Injeksikan interceptor JS ringan untuk fetch(), XHR, dan submit form dinamis
-    $proxyCfgJson = json_encode([
-        'base'   => $proxyBase,
-        'ip'     => $targetIp,
-        'port'   => $targetPort,
-        'scheme' => $scheme,
-        'curPath'=> explode('?', $path, 2)[0],
-    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-
-    $injectScript = '<script>(function(){'
-        . 'var C=' . $proxyCfgJson . ';'
-        . 'function wrap(u){'
+    // 4. Interceptor JS ringan HANYA untuk root-absolute path (`/...`) pada fetch() dan XHR
+    $prefixJs = json_encode($mountPrefix, JSON_UNESCAPED_SLASHES);
+    $ipJs     = json_encode($targetIp, JSON_UNESCAPED_SLASHES);
+    $inject   = '<script>(function(){'
+        . 'var P=' . $prefixJs . ',IP=' . $ipJs . ';'
+        . 'function rw(u){'
         .   'if(!u||typeof u!=="string")return u;'
-        .   'u=u.trim();'
-        .   'if(/^(#|javascript:|data:|mailto:|blob:)/i.test(u)||u.indexOf(C.base+"?")===0)return u;'
-        .   'if(/^https?:\/\//i.test(u)){'
-        .     'try{var p=new URL(u);if(p.hostname!==C.ip&&p.origin!==location.origin)return u;'
-        .     'var sc=p.protocol.replace(":","")||C.scheme;'
-        .     'var pt=p.port||(sc==="https"?443:80);'
-        .     'return C.base+"?ip="+encodeURIComponent(C.ip)+"&port="+encodeURIComponent(pt)+"&scheme="+encodeURIComponent(sc)+"&path="+encodeURIComponent(p.pathname+p.search);'
-        .     '}catch(e){return u;}'
-        .   '}'
-        .   'var np=u.charAt(0)==="/"?u:(C.curPath.replace(/\/[^\/]*$/,"/")+u);'
-        .   'return C.base+"?ip="+encodeURIComponent(C.ip)+"&port="+encodeURIComponent(C.port)+"&scheme="+encodeURIComponent(C.scheme)+"&path="+encodeURIComponent(np);'
+        .   'var s=u.trim();'
+        .   'if(s.indexOf(P)===0)return u;'
+        .   'if(s.charAt(0)==="/"&&s.charAt(1)!=="/")return P+s;'
+        .   'try{if(/^https?:\/\//i.test(s)){var p=new URL(s);if(p.hostname===IP)return P+p.pathname+p.search+p.hash;}}catch(e){}'
+        .   'return u;'
         . '}'
-        . 'if(window.fetch){var _f=window.fetch;window.fetch=function(i,o){if(typeof i==="string")i=wrap(i);else if(i&&i.url)i=new Request(wrap(i.url),i);return _f.call(this,i,o);};}'
-        . 'var _o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);a[1]=wrap(u);return _o.apply(this,a);};'
-        . 'document.addEventListener("submit",function(e){var f=e.target;if(f&&f.tagName==="FORM"){var act=f.getAttribute("action")||C.curPath;if(act.indexOf(C.base+"?")!==0){f.setAttribute("action",wrap(act));}}},true);'
-        . 'document.addEventListener("click",function(e){var el=e.target;while(el&&el.tagName!=="A")el=el.parentElement;if(el&&el.getAttribute("href")){var h=el.getAttribute("href");var w=wrap(h);if(w!==h)el.setAttribute("href",w);}},true);'
+        . 'if(window.fetch){var _f=window.fetch;window.fetch=function(i,o){if(typeof i==="string")i=rw(i);else if(i&&i.url)i=new Request(rw(i.url),i);return _f.call(this,i,o);};}'
+        . 'var _o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);a[1]=rw(u);return _o.apply(this,a);};'
         . '})();</script>';
 
     if (stripos($respBody, '<head') !== false) {
-        $respBody = (string) preg_replace('/(<head\b[^>]*>)/i', '$1' . $injectScript, $respBody, 1);
+        $respBody = (string) preg_replace('/(<head\b[^>]*>)/i', '$1' . $inject, $respBody, 1);
     } else {
-        $respBody = $injectScript . $respBody;
+        $respBody = $inject . $respBody;
     }
 }
 

@@ -77,6 +77,20 @@ if ($route === '') {
     $route = 'login';
 }
 
+/* ---------- PATH-BASED SOCKS5 REMOTE PROXY (/simple/socks/{ip}/{port}/{path...}) ---------- */
+if (preg_match('#^socks/(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,5}))?(?:/(.*))?$#', $route, $sm)) {
+    $role = (string) ($_SESSION['role'] ?? '');
+    if ($role !== 'admin') {
+        header('Location: ' . URL_LOGIN);
+        exit;
+    }
+    define('SOCKS_PROXY_IP', $sm[1]);
+    define('SOCKS_PROXY_PORT', (isset($sm[2]) && $sm[2] !== '') ? (int) $sm[2] : 80);
+    define('SOCKS_PROXY_PATH', '/' . ($sm[3] ?? ''));
+    require __DIR__ . '/app/admin/mikrotik/socks_proxy.php';
+    exit;
+}
+
 /* ---------- COCOKKAN DENGAN WHITELIST ROUTE ---------- */
 $routes = panelRoutes();
 if (!isset($routes[$route])) {
