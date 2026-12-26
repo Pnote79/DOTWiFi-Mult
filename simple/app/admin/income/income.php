@@ -497,16 +497,19 @@ include __DIR__ . '/../../../partials/layout.php';
                                         📄 <?= $row['paid'] ? 'Kwitansi' : 'Invoice' ?>
                                     </a>
 
-                                    <button type="button" class="btn-wa-mini"
-                                            onclick="sendWaInvoicePdf(this)"
-                                            data-pdf-url="<?= incEsc($inv['pdf_dl_url']) ?>"
-                                            data-pdf-name="<?= incEsc($inv['pdf_name']) ?>"
-                                            data-wa="<?= incEsc($inv['wa_digits']) ?>"
-                                            data-msg="<?= incEsc($inv['wa_msg']) ?>"
-                                            data-client="<?= incEsc($row['name']) ?>"
-                                            title="Kirim Invoice PDF via WhatsApp">
-                                        💬 WA
-                                    </button>
+                                    <?php if ($inv['wa_digits'] !== ''): ?>
+                                        <a class="btn-wa-mini"
+                                           href="https://wa.me/<?= incEsc($inv['wa_digits']) ?>?text=<?= rawurlencode($inv['wa_msg']) ?>"
+                                           target="_blank" rel="noopener noreferrer"
+                                           style="text-decoration:none;display:inline-flex;align-items:center;"
+                                           title="<?= $row['paid'] ? 'Kirim Kwitansi Lunas ke WA ' . incEsc($inv['wa_digits']) : 'Kirim Invoice Tagihan ke WA ' . incEsc($inv['wa_digits']) ?>">
+                                            💬 <?= $row['paid'] ? 'WA Kwitansi' : 'WA Invoice' ?>
+                                        </a>
+                                    <?php else: ?>
+                                        <span class="btn-wa-mini" style="opacity:.45;cursor:not-allowed;" title="Nomor WA pelanggan belum diisi">
+                                            💬 WA
+                                        </span>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>
