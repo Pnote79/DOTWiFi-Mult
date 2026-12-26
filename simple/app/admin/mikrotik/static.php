@@ -395,7 +395,7 @@ include __DIR__ . '/../../../partials/layout.php';
                             </td>
                             <td>
                                 <div class="ip-group">
-                                    <a class="ip-chip" href="http://<?= mtEsc($row['host']) ?>" target="_blank" rel="noopener noreferrer" title="Buka Web UI perangkat">
+                                    <a class="ip-chip" href="<?= mtEsc(URL_API_SOCKS_PROXY . '?ip=' . urlencode($row['host'])) ?>" target="_blank" rel="noopener noreferrer" title="Remote perangkat via SOCKS5 Proxy MikroTik">
                                         <?= mtEsc($row['host']) ?> ↗
                                     </a>
                                     <button type="button" class="btn-copy" onclick="copyText('<?= mtEsc($row['host']) ?>', this)" title="Salin IP">📋</button>

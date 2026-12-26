@@ -361,7 +361,7 @@ include __DIR__ . '/../../../partials/layout.php';
                             <td><span class="prof-tag"><?= mtEsc($row['profile']) ?></span></td>
                             <td>
                                 <?php if ($hasLiveIp): ?>
-                                    <a class="ip-chip" href="http://<?= mtEsc($row['ip']) ?>" target="_blank" rel="noopener noreferrer" title="Buka IP perangkat">
+                                    <a class="ip-chip" href="<?= mtEsc(URL_API_SOCKS_PROXY . '?ip=' . urlencode($row['ip'])) ?>" target="_blank" rel="noopener noreferrer" title="Remote perangkat via SOCKS5 Proxy MikroTik">
                                         <?= mtEsc($row['ip']) ?> ↗
                                     </a>
                                 <?php else: ?>

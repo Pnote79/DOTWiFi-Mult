@@ -96,6 +96,7 @@ if (!function_exists('panelRoutes')) {
             'rpc/seller-chat'     => ['file' => 'api/seller_chat.php',     'auth' => 'admin', 'json' => true],
             'rpc/queue-traffic'   => ['file' => 'app/admin/income/queue_traffic.php', 'auth' => 'admin', 'json' => true],
             'rpc/device-detail'   => ['file' => 'app/admin/mikrotik/device_detail.php', 'auth' => 'admin', 'json' => true],
+            'rpc/socks-proxy'     => ['file' => 'app/admin/mikrotik/socks_proxy.php',   'auth' => 'admin'],
             'download-apk'        => ['file' => 'api/download_apk.php',    'auth' => 'public'],
         ];
     }
@@ -118,6 +119,7 @@ if (!defined('URL_API_USER_LOGIN'))  define('URL_API_USER_LOGIN',  BASE_URL . '/
 if (!defined('URL_API_SELLER_CHAT'))   define('URL_API_SELLER_CHAT',   BASE_URL . '/rpc/seller-chat');
 if (!defined('URL_API_QUEUE_TRAFFIC')) define('URL_API_QUEUE_TRAFFIC', BASE_URL . '/rpc/queue-traffic');
 if (!defined('URL_API_DEVICE_DETAIL')) define('URL_API_DEVICE_DETAIL', BASE_URL . '/rpc/device-detail');
+if (!defined('URL_API_SOCKS_PROXY'))   define('URL_API_SOCKS_PROXY',   BASE_URL . '/rpc/socks-proxy');
 if (!defined('URL_DOWNLOAD_APK'))    define('URL_DOWNLOAD_APK',    BASE_URL . '/download-apk');
 if (!defined('URL_SETTINGS'))      define('URL_SETTINGS',      BASE_URL . '/admin/settings');
 if (!defined('URL_ROUTERS'))       define('URL_ROUTERS',       BASE_URL . '/admin/routers');

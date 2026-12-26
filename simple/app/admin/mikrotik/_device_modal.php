@@ -3,6 +3,7 @@
  * Shared popup modal for PPPoE & Static device details (PPPoE user/pass, WiFi, ONT RX Power, Router Creds)
  */
 $ddEndpoint = defined('URL_API_DEVICE_DETAIL') ? URL_API_DEVICE_DETAIL : (BASE_URL . '/rpc/device-detail');
+$ddSocksUrl = defined('URL_API_SOCKS_PROXY')   ? URL_API_SOCKS_PROXY   : (BASE_URL . '/rpc/socks-proxy');
 ?>
 <style>
 .dd-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(3px);z-index:9999;display:none;align-items:center;justify-content:center;padding:16px}
@@ -151,7 +152,8 @@ $ddEndpoint = defined('URL_API_DEVICE_DETAIL') ? URL_API_DEVICE_DETAIL : (BASE_U
 
 <script>
 (function () {
-    const DD_URL = <?= json_encode($ddEndpoint, JSON_UNESCAPED_SLASHES) ?>;
+    const DD_URL    = <?= json_encode($ddEndpoint, JSON_UNESCAPED_SLASHES) ?>;
+    const SOCKS_URL = <?= json_encode($ddSocksUrl, JSON_UNESCAPED_SLASHES) ?>;
     let ddCur = null;
 
     window.ddTogglePwd = function (id) {
@@ -200,8 +202,13 @@ $ddEndpoint = defined('URL_API_DEVICE_DETAIL') ? URL_API_DEVICE_DETAIL : (BASE_U
             document.getElementById('ddSub').textContent = d.name + (d.ip ? ' · ' + d.ip : '');
             document.getElementById('ddIp').value = d.ip || '-';
             const openBtn = document.getElementById('ddOpenRouter');
-            if (d.ip && d.ip !== '-') { openBtn.href = 'http://' + d.ip; openBtn.style.display = 'inline-block'; }
-            else { openBtn.style.display = 'none'; }
+            if (d.ip && d.ip !== '-') {
+                openBtn.href = SOCKS_URL + '?ip=' + encodeURIComponent(d.ip);
+                openBtn.title = 'Remote Web Router via SOCKS5 Proxy MikroTik';
+                openBtn.style.display = 'inline-block';
+            } else {
+                openBtn.style.display = 'none';
+            }
 
             const isPppoe = d.type === 'pppoe';
             document.getElementById('ddPppoeSec').style.display = isPppoe ? 'block' : 'none';
