@@ -519,9 +519,9 @@ require_once __DIR__ . '/../../../partials/layout.php';
                     [
                         'key'    => 'other',
                         'icon'   => '💰',
-                        'title'  => 'Top Up Seller & Lainnya',
-                        'desc'   => 'Berlaku untuk top up saldo seller dan jenis transaksi lainnya.',
-                        'sample' => 50000,
+                        'title'  => 'Top Up Seller (QRIS) & Lainnya',
+                        'desc'   => 'Berlaku untuk top up saldo seller via QRIS otomatis dan transaksi lainnya. Top up manual admin tetap nominal pas.',
+                        'sample' => 25000,
                     ],
                 ];
                 ?>
