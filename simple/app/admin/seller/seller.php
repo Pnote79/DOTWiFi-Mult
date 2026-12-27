@@ -848,7 +848,7 @@ window.ADMIN_SELLER_CHAT_CFG = {
                     </div>
                     <div class="col-7 form-group">
                         <label for="tp-amount">Nominal (Rp) *</label>
-                        <input id="tp-amount" name="amount" type="number" min="1" step="1000" class="form-control" required oninput="updateTopupPreview()">
+                        <input id="tp-amount" name="amount" type="number" min="1" step="1" class="form-control" required oninput="updateTopupPreview()">
                     </div>
                 </div>
 
