@@ -966,10 +966,22 @@ $pdfDlUrl   = $scriptPath . '?' . $baseQuery . '&mode=pdf&dl=1';
 $fullPdfUrl = $scheme . '://' . $hostHeader . $pdfViewUrl;
 $studioUrl  = $scriptPath . '?settings=1';
 
+if (!function_exists('billingIpSuffix')) {
+    $bsFile = __DIR__ . '/../../../../db/billing_settings.php';
+    if (is_file($bsFile)) {
+        require_once $bsFile;
+    }
+}
+$clientId = function_exists('billingIpSuffix') ? billingIpSuffix($clientHost) : '';
+if ($clientId === '' && !empty($inv['client_id'])) {
+    $clientId = trim((string) $inv['client_id']);
+}
+
 $waDigits = invCleanPhone($clientPhone);
 $waMsg    = "*{$docTitle} - {$brandName}*\n"
     . "No: {$invNo}\n"
     . "Pelanggan: {$clientName}\n"
+    . ($clientId !== '' ? "ID: {$clientId}\n" : '')
     . "Periode: {$period}\n"
     . ($isPaid ? "Jatuh Tempo Baru: {$dueDate}\n" : "Jatuh Tempo: {$dueDate}\n")
     . "Nominal: " . invFmtRp($amount) . "\n"
@@ -977,6 +989,8 @@ $waMsg    = "*{$docTitle} - {$brandName}*\n"
     . ($sellerLoket !== '' ? "Loket: {$sellerLoket}\n" : '')
     . ($showDns ? "Login Hotspot: {$mtDnsUrl}\n" : '')
     . "\n" . ($footResolved !== '' ? $footResolved : ($isPaid ? 'Terima kasih atas pembayaran Anda.' : 'Mohon selesaikan pembayaran sebelum jatuh tempo.'))
+    . "\n\nCek Tagihan https://info.kwhotspot.online/Tagihan"
+    . ($clientId !== '' ? " Dengan ID={$clientId}" : '')
     . "\n\nUnduh PDF:\n{$fullPdfUrl}";
 
 $activeAccent = $isPaid ? $theme['paid_color'] : $theme['unpaid_color'];

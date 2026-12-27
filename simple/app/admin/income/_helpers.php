@@ -475,12 +475,25 @@ function buildRowInvoiceMeta(array $row): array
     $safeFile = preg_replace('/[^A-Za-z0-9\-_]+/', '_', ($isPaid ? ($prefix . '-') : ($prefix . '-')) . ($row['name'] ?? 'Pelanggan') . '-' . date('Ym')) ?? 'Invoice';
     $pdfName  = trim($safeFile, '_') . '.pdf';
 
+    if (!function_exists('billingIpSuffix')) {
+        $bsFile = __DIR__ . '/../../../../db/billing_settings.php';
+        if (is_file($bsFile)) {
+            require_once $bsFile;
+        }
+    }
+    $clientHostForId = (string) (($row['host'] ?? '') ?: ($row['target'] ?? ''));
+    $clientId        = function_exists('billingIpSuffix') ? billingIpSuffix($clientHostForId) : '';
+    if ($clientId === '' && !empty($row['client_id'])) {
+        $clientId = trim((string) $row['client_id']);
+    }
+
     $docTitle  = $isPaid ? ($tpl['inv_title_paid'] ?: 'KWITANSI PEMBAYARAN') : ($tpl['inv_title_unpaid'] ?: 'INVOICE TAGIHAN');
     $statusLbl = $isPaid ? ($tpl['inv_tag_paid'] ?: 'LUNAS') : ($tpl['inv_tag_unpaid'] ?: 'BELUM BAYAR');
 
     $waMsg = "*{$docTitle} - {$brand}*\n"
         . "No: {$invNo}\n"
         . "Pelanggan: " . ($row['name'] ?? '-') . "\n"
+        . ($clientId !== '' ? "ID: {$clientId}\n" : '')
         . "Periode: {$period}\n"
         . (!empty($row['date']) ? "Jatuh Tempo: {$row['date']}\n" : '')
         . "Nominal: Rp " . number_format((int) ($row['amount'] ?? 0), 0, ',', '.') . "\n"
@@ -488,6 +501,8 @@ function buildRowInvoiceMeta(array $row): array
         . ($isPaid
             ? 'Terima kasih atas pembayaran Anda. Layanan internet aktif.'
             : 'Mohon selesaikan pembayaran sebelum jatuh tempo agar layanan tetap aktif.')
+        . "\n\nCek Tagihan https://info.kwhotspot.online/Tagihan"
+        . ($clientId !== '' ? " Dengan ID={$clientId}" : '')
         . "\n\nUnduh PDF:\n{$fullPdfUrl}";
 
     return [
