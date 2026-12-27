@@ -292,6 +292,7 @@ include __DIR__ . '/../../../partials/layout.php';
     <h1>📋 Tagihan & Pelanggan Bulanan</h1>
     <div class="inc-nav-pills">
         <a href="<?= incEsc(URL_INCOME_DASHBOARD) ?>" class="inc-pill">📊 Ringkasan Income</a>
+        <a href="<?= incEsc(URL_INCOME_DASHBOARD . '?tab=pengeluaran') ?>" class="inc-pill">💸 Pengeluaran</a>
         <a href="<?= incEsc(URL_INCOME_LIST) ?>" class="inc-pill active">📋 Tagihan Bulanan</a>
         <a href="<?= incEsc(URL_INVOICE . '?settings=1') ?>" class="inc-pill">🎨 Tema Invoice &amp; Voucher</a>
         <button type="button" class="inc-pill" onclick="openBillingSettingsModal()">⚙️ Pengaturan Tagihan</button>
