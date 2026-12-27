@@ -756,7 +756,7 @@ if ($action === 'topup_qris') {
         }
 
         $orderId = 'TOP-' . date('YmdHis') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
-        $qr      = $gw->createQris($orderId, $amount, 'Top Up ' . $uname, $ttl);
+        $qr      = $gw->createQris($orderId, $amount, 'Top Up ' . $uname, $ttl, 'topup');
 
         orderCreate([
             'order_id'    => $orderId,

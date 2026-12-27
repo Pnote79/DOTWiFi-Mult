@@ -110,6 +110,19 @@ define('PAY_GATEWAY',       setting('pay_gateway', 'midtrans'));
 define('QRIS_AUTO_ENABLED', setting('qris_auto_enabled', '1') === '1');
 define('PAY_QR_TTL',        (int) setting('pay_qr_ttl', 900));
 
+/* ---------- Nilai Unik / Kode Unik Pembayaran ---------- */
+define('PAY_UNIQUE_ENABLED',      setting('pay_unique_enabled', '1') === '1');
+define('PAY_UNIQUE_MIN_AMOUNT',   max(100, (int) setting('pay_unique_min_amount', 1000)));
+define('PAY_UNIQUE_VOUCHER_MODE', (string) setting('pay_unique_voucher_mode', 'sub'));
+define('PAY_UNIQUE_VOUCHER_MIN',  max(1, (int) setting('pay_unique_voucher_min', 1)));
+define('PAY_UNIQUE_VOUCHER_MAX',  max(1, (int) setting('pay_unique_voucher_max', 299)));
+define('PAY_UNIQUE_INVOICE_MODE', (string) setting('pay_unique_invoice_mode', 'add'));
+define('PAY_UNIQUE_INVOICE_MIN',  max(1, (int) setting('pay_unique_invoice_min', 1)));
+define('PAY_UNIQUE_INVOICE_MAX',  max(1, (int) setting('pay_unique_invoice_max', 999)));
+define('PAY_UNIQUE_OTHER_MODE',   (string) setting('pay_unique_other_mode', 'add'));
+define('PAY_UNIQUE_OTHER_MIN',    max(1, (int) setting('pay_unique_other_min', 1)));
+define('PAY_UNIQUE_OTHER_MAX',    max(1, (int) setting('pay_unique_other_max', 999)));
+
 /* ---------- Midtrans ---------- */
 define('MIDTRANS_IS_PROD',    setting('midtrans_is_prod', '1') === '1');
 define('MIDTRANS_BASE_URL',   setting('midtrans_base_url', 'https://api.midtrans.com'));

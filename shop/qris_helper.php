@@ -6,19 +6,137 @@ if (!defined('UNIQUE_AMOUNT_THRESHOLD')) {
 }
 
 /**
- * Nominal QRIS unik.
- *   - Tagihan < 30.000  : dikurangi acak 1–499  (mis. 15.000 → 14.6xx)
- *   - Tagihan >= 30.000 : ditambah acak 1–999   (mis. 50.000 → 50.5xx)
- * Nominal bawah dijaga agar tidak kurang dari 1.000.
+ * Nilai default pengaturan kode unik pembayaran.
  */
-function uniqueQrisAmount(int $base): int
+function payUniqueSettingsDefaults(): array
 {
-    if ($base < UNIQUE_AMOUNT_THRESHOLD) {
-        $result = $base - random_int(1, 299);
-        return max(1000, $result);
+    return [
+        'pay_unique_enabled'      => '1',
+        'pay_unique_min_amount'   => '1000',
+        'pay_unique_voucher_mode' => 'sub',
+        'pay_unique_voucher_min'  => '1',
+        'pay_unique_voucher_max'  => '299',
+        'pay_unique_invoice_mode' => 'add',
+        'pay_unique_invoice_min'  => '1',
+        'pay_unique_invoice_max'  => '999',
+        'pay_unique_other_mode'   => 'add',
+        'pay_unique_other_min'    => '1',
+        'pay_unique_other_max'    => '999',
+    ];
+}
+
+/**
+ * Normalisasi jenis transaksi ke kategori aturan kode unik:
+ *   - 'voucher' : pembelian voucher hotspot (buy)
+ *   - 'invoice' : pembayaran tagihan member (invoice)
+ *   - 'other'   : top up seller & transaksi lainnya
+ */
+function payUniqueNormalizeKind(string $kind): string
+{
+    $k = strtolower(trim($kind));
+    if (in_array($k, ['buy', 'voucher', 'hotspot'], true)) {
+        return 'voucher';
+    }
+    if (in_array($k, ['invoice', 'tagihan', 'member', 'bill'], true)) {
+        return 'invoice';
+    }
+    return 'other';
+}
+
+/**
+ * Ambil pengaturan kode unik dari konstanta config / app_settings.
+ */
+function payUniqueLoadSettings(): array
+{
+    $defaults = payUniqueSettingsDefaults();
+    $mapConst = [
+        'pay_unique_enabled'      => defined('PAY_UNIQUE_ENABLED') ? (PAY_UNIQUE_ENABLED ? '1' : '0') : null,
+        'pay_unique_min_amount'   => defined('PAY_UNIQUE_MIN_AMOUNT') ? (string) PAY_UNIQUE_MIN_AMOUNT : null,
+        'pay_unique_voucher_mode' => defined('PAY_UNIQUE_VOUCHER_MODE') ? (string) PAY_UNIQUE_VOUCHER_MODE : null,
+        'pay_unique_voucher_min'  => defined('PAY_UNIQUE_VOUCHER_MIN') ? (string) PAY_UNIQUE_VOUCHER_MIN : null,
+        'pay_unique_voucher_max'  => defined('PAY_UNIQUE_VOUCHER_MAX') ? (string) PAY_UNIQUE_VOUCHER_MAX : null,
+        'pay_unique_invoice_mode' => defined('PAY_UNIQUE_INVOICE_MODE') ? (string) PAY_UNIQUE_INVOICE_MODE : null,
+        'pay_unique_invoice_min'  => defined('PAY_UNIQUE_INVOICE_MIN') ? (string) PAY_UNIQUE_INVOICE_MIN : null,
+        'pay_unique_invoice_max'  => defined('PAY_UNIQUE_INVOICE_MAX') ? (string) PAY_UNIQUE_INVOICE_MAX : null,
+        'pay_unique_other_mode'   => defined('PAY_UNIQUE_OTHER_MODE') ? (string) PAY_UNIQUE_OTHER_MODE : null,
+        'pay_unique_other_min'    => defined('PAY_UNIQUE_OTHER_MIN') ? (string) PAY_UNIQUE_OTHER_MIN : null,
+        'pay_unique_other_max'    => defined('PAY_UNIQUE_OTHER_MAX') ? (string) PAY_UNIQUE_OTHER_MAX : null,
+    ];
+
+    $out = $defaults;
+    foreach ($defaults as $key => $def) {
+        if ($mapConst[$key] !== null) {
+            $out[$key] = $mapConst[$key];
+        } elseif (function_exists('setting')) {
+            $out[$key] = (string) setting($key, $def);
+        }
     }
 
-    return $base + random_int(1, 999);
+    return $out;
+}
+
+/**
+ * Ambil aturan kode unik aktif untuk jenis transaksi tertentu.
+ *
+ * @return array{enabled:bool, mode:string, min:int, max:int, floor:int, kind:string}
+ */
+function payUniqueRuleForKind(string $kind = 'other', ?array $cfg = null): array
+{
+    $s    = $cfg ?? payUniqueLoadSettings();
+    $cat  = payUniqueNormalizeKind($kind);
+    $mode = strtolower(trim((string) ($s["pay_unique_{$cat}_mode"] ?? 'add')));
+    if (!in_array($mode, ['add', 'sub', 'none'], true)) {
+        $mode = 'add';
+    }
+
+    $min = max(1, (int) ($s["pay_unique_{$cat}_min"] ?? 1));
+    $max = max(1, (int) ($s["pay_unique_{$cat}_max"] ?? 999));
+    if ($min > $max) {
+        [$min, $max] = [$max, $min];
+    }
+
+    $floor   = max(100, (int) ($s['pay_unique_min_amount'] ?? 1000));
+    $enabled = ((string) ($s['pay_unique_enabled'] ?? '1') === '1') && ($mode !== 'none');
+
+    return [
+        'enabled' => $enabled,
+        'mode'    => $mode,
+        'min'     => $min,
+        'max'     => $max,
+        'floor'   => $floor,
+        'kind'    => $cat,
+    ];
+}
+
+/**
+ * Nominal QRIS unik sesuai pengaturan di Payment Gateway.
+ * Default bila belum diubah admin:
+ *   - Voucher (buy)     : dikurangi acak 1–299 (min nominal akhir Rp 1.000)
+ *   - Tagihan (invoice) : ditambah acak 1–999
+ *   - Lainnya (topup)   : ditambah acak 1–999
+ */
+function uniqueQrisAmount(int $base, string $kind = 'other', ?array $cfg = null): int
+{
+    $rule = payUniqueRuleForKind($kind, $cfg);
+
+    if (!$rule['enabled'] || $rule['mode'] === 'none') {
+        return $base;
+    }
+
+    if ($rule['mode'] === 'sub') {
+        $maxDelta = max(0, $base - $rule['floor']);
+        if ($maxDelta < 1) {
+            return max($rule['floor'], $base);
+        }
+        $low  = min($rule['min'], $maxDelta);
+        $high = min($rule['max'], $maxDelta);
+        if ($low > $high) {
+            $low = $high;
+        }
+        return max($rule['floor'], $base - random_int($low, $high));
+    }
+
+    return $base + random_int($rule['min'], $rule['max']);
 }
 
 /**

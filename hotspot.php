@@ -97,8 +97,8 @@ if ($action === 'buy') {
         $orderId = 'BUY-' . $wa . '-' . bin2hex(random_bytes(5));
         $ttl     = (int) (defined('PAY_QR_TTL') ? PAY_QR_TTL : 900);
 
-        // Kirim nominal dasar; gateway menghitung nominal unik sekali agar cocok dengan webhook.
-        $qr          = $gw->createQris($orderId, $total, $nama, $ttl);
+        // Kirim nominal dasar; gateway menghitung nominal unik sekali sesuai kategori voucher.
+        $qr          = $gw->createQris($orderId, $total, $nama, $ttl, 'voucher');
         $chargeTotal = (int) ($qr['amount'] ?? 0);
         if ($chargeTotal <= 0) {
             throw new RuntimeException('Nominal QRIS tidak valid.');

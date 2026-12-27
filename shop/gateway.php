@@ -30,18 +30,22 @@ final class PayhookStaticGateway
     }
 
     /**
-     * Hitung nominal unik 1x, dengan cek DB biar tidak bentrok order pending lain.
-     * Pakai aturan dari qris_helper.php:
-     * - base <= 1000       : + 1-400
-     * - base < 30000       : - 1-400, minimal 1000
-     * - base >= 30000      : + 1-999
-     * Lalu cek orderPendingAmountExists(), kalau bentrok ulangi.
+     * Hitung nominal unik 1x berdasarkan jenis transaksi ('voucher' | 'invoice' | 'other'),
+     * dengan cek DB agar tidak bentrok dengan order pending lain.
+     * Mengikuti pengaturan nilai unik di menu Payment Gateway.
      */
-    public function generateUniqueTotal(int $baseAmount): int
+    public function generateUniqueTotal(int $baseAmount, string $kind = 'other'): int
     {
+        $rule = function_exists('payUniqueRuleForKind')
+            ? payUniqueRuleForKind($kind)
+            : ['enabled' => true, 'mode' => 'add', 'min' => 1, 'max' => 999, 'floor' => 1000, 'kind' => $kind];
+
+        if (empty($rule['enabled']) || ($rule['mode'] ?? 'none') === 'none') {
+            return $baseAmount;
+        }
+
         for ($attempt = 0; $attempt < 2000; $attempt++) {
-            // uniqueQrisAmount() dari qris_helper.php
-            $total = uniqueQrisAmount($baseAmount);
+            $total = uniqueQrisAmount($baseAmount, $kind);
 
             if (!orderPendingAmountExists($total)) {
                 return $total;
@@ -53,11 +57,32 @@ final class PayhookStaticGateway
         );
     }
 
+    /**
+     * Deteksi kategori transaksi dari prefix order_id bila caller tidak mengirim $kind.
+     */
+    private function resolveKind(string $orderId, string $kind): string
+    {
+        $k = strtolower(trim($kind));
+        if ($k !== '' && $k !== 'auto') {
+            return $k;
+        }
+
+        $oid = strtoupper(trim($orderId));
+        if (str_starts_with($oid, 'BUY-')) {
+            return 'voucher';
+        }
+        if (str_starts_with($oid, 'KWH-')) {
+            return 'invoice';
+        }
+        return 'other';
+    }
+
     public function createQris(
         string $orderId,
         int $baseAmount,
         string $name,
-        int $ttl = 900
+        int $ttl = 900,
+        string $kind = 'auto'
     ): array {
         if ($this->qrisStaticString === '') {
             throw new RuntimeException('QRIS statis belum dikonfigurasi.');
@@ -67,24 +92,36 @@ final class PayhookStaticGateway
             throw new RuntimeException('Nominal dasar pembayaran tidak valid.');
         }
 
+        $resolvedKind = $this->resolveKind($orderId, $kind);
+        $rule         = function_exists('payUniqueRuleForKind')
+            ? payUniqueRuleForKind($resolvedKind)
+            : ['enabled' => true, 'mode' => 'add', 'kind' => $resolvedKind];
+
         // Sesuai logic.php baru: gateway yang hitung unik, 1x saja di sini.
-        $total = $this->generateUniqueTotal($baseAmount);
+        $total = $this->generateUniqueTotal($baseAmount, $resolvedKind);
 
         // Statis -> dinamis dengan nominal unik, dari qris_helper.php
         $dynamicQris = makeDynamicQris($this->qrisStaticString, $total);
 
         $qrImage = 'https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=10&data=' . urlencode($dynamicQris);
 
+        $delta = $total - $baseAmount;
+        $instr = $delta === 0
+            ? 'Scan QRIS ini dan bayar tepat Rp ' . number_format($total, 0, ',', '.') . '.'
+            : 'Scan QRIS ini dan bayar tepat Rp ' . number_format($total, 0, ',', '.') . ' agar terdeteksi otomatis.';
+
         return [
-            'order_id' => $orderId,
-            'merchant' => $this->merchantName,
-            'base_amount' => $baseAmount,
-            'amount' => $total,
-            'qr_string' => $dynamicQris,
-            'qr_image' => $qrImage,
-            'expired_at' => date('c', time() + max(60, $ttl)),
-            'instructions' =>
-                'Scan QRIS ini dan bayar tepat Rp ' . number_format($total, 0, ',', '.') . ' agar terdeteksi otomatis.',
+            'order_id'     => $orderId,
+            'merchant'     => $this->merchantName,
+            'base_amount'  => $baseAmount,
+            'amount'       => $total,
+            'unique_delta' => $delta,
+            'unique_mode'  => (string) ($rule['mode'] ?? 'add'),
+            'kind'         => $resolvedKind,
+            'qr_string'    => $dynamicQris,
+            'qr_image'     => $qrImage,
+            'expired_at'   => date('c', time() + max(60, $ttl)),
+            'instructions' => $instr,
         ];
     }
 

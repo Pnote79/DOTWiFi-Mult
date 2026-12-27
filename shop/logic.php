@@ -686,8 +686,8 @@ function handlePay(): void
         $ttl = (int) (defined('PAY_QR_TTL') ? PAY_QR_TTL : 900);
         $name = cleanQueueName((string) ($queue['name'] ?? ''));
 
-        // Kirim nominal dasar. Gateway menghitung nominal unik satu kali.
-        $qr = $gateway->createQris($orderId, $total, $name, $ttl);
+        // Kirim nominal dasar. Gateway menghitung nominal unik satu kali sesuai kategori tagihan.
+        $qr = $gateway->createQris($orderId, $total, $name, $ttl, 'invoice');
         $chargeTotal = (int) ($qr['amount'] ?? 0);
 
         if ($chargeTotal <= 0) {
@@ -790,8 +790,8 @@ function handleBuy(): void
         $orderId = 'BUY-' . $wa . '-' . bin2hex(random_bytes(5));
         $ttl = (int) (defined('PAY_QR_TTL') ? PAY_QR_TTL : 900);
 
-        // Kirim nominal dasar. Gateway menghitung nominal unik satu kali.
-        $qr = $gateway->createQris($orderId, $total, $name, $ttl);
+        // Kirim nominal dasar. Gateway menghitung nominal unik satu kali sesuai kategori voucher.
+        $qr = $gateway->createQris($orderId, $total, $name, $ttl, 'voucher');
         $chargeTotal = (int) ($qr['amount'] ?? 0);
 
         if ($chargeTotal <= 0) {

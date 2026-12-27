@@ -775,13 +775,24 @@ function instBuildDatabases(array $form): array
 
         // 1c. Pengaturan default app_settings
         $defaultSettings = [
-            'due_day'           => '5',
-            'pay_gateway'       => 'qris_static',
-            'qris_auto_enabled' => '1',
-            'pay_qr_ttl'        => '900',
-            'telegram_enabled'  => '0',
-            'acs_url'           => $acsUrl,
-            'installed_at'      => date('Y-m-d H:i:s'),
+            'due_day'                 => '5',
+            'pay_gateway'             => 'qris_static',
+            'qris_auto_enabled'       => '1',
+            'pay_qr_ttl'              => '900',
+            'pay_unique_enabled'      => '1',
+            'pay_unique_min_amount'   => '1000',
+            'pay_unique_voucher_mode' => 'sub',
+            'pay_unique_voucher_min'  => '1',
+            'pay_unique_voucher_max'  => '299',
+            'pay_unique_invoice_mode' => 'add',
+            'pay_unique_invoice_min'  => '1',
+            'pay_unique_invoice_max'  => '999',
+            'pay_unique_other_mode'   => 'add',
+            'pay_unique_other_min'    => '1',
+            'pay_unique_other_max'    => '999',
+            'telegram_enabled'        => '0',
+            'acs_url'                 => $acsUrl,
+            'installed_at'            => date('Y-m-d H:i:s'),
         ];
         $stSet = $appPdo->prepare(
             'INSERT INTO app_settings ("key", "value", updated_at)
