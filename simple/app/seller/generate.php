@@ -928,17 +928,35 @@ if ($pkg === null) {
 }
 
 $unitSell   = (int) $pkg['amount'];
-$unitCost   = $unitSell;
-$unitProfit = 0;
+$unitCost   = (int) $pkg['cost'];
+$unitProfit = (int) $pkg['profit'];
 
-if ($unitSell <= 0) {
-    sellerJsonOut(['ok' => false, 'message' => 'Harga jual paket belum dikonfigurasi dengan benar.'], 400);
+if ($unitSell <= 0 || $unitCost <= 0) {
+    sellerJsonOut(['ok' => false, 'message' => 'Harga paket belum dikonfigurasi dengan benar.'], 400);
 }
+
+$totalCostNeeded = $unitCost * $qty;
 
 $userId = (int) $seller['id'];
 $stBal  = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
 $stBal->execute([':id' => $userId]);
 $curBal = (int) $stBal->fetchColumn();
+
+if ($curBal < $totalCostNeeded) {
+    sellerJsonOut([
+        'ok'      => false,
+        'code'    => 'insufficient_balance',
+        'message' => sprintf(
+            'Saldo tidak cukup! Saldo Anda Rp %s, dibutuhkan Rp %s untuk %d voucher %s.',
+            number_format($curBal, 0, ',', '.'),
+            number_format($totalCostNeeded, 0, ',', '.'),
+            $qty,
+            $pkg['name']
+        ),
+        'balance' => $curBal,
+        'needed'  => $totalCostNeeded,
+    ], 400);
+}
 
 /** Generate kode voucher acak yang mudah dibaca (tanpa O/0/I/1). */
 function sellerRandomCode(int $length, string $prefix = ''): string
@@ -1022,13 +1040,21 @@ if ($createdCount === 0) {
     ], 502);
 }
 
-/* Catat riwayat voucher langsung berdasarkan harga jual tanpa memotong saldo */
+/* Potong saldo seller secara atomik sesuai jumlah voucher yang berhasil dibuat */
 $actualOmset  = $unitSell * $createdCount;
-$actualCost   = $actualOmset;
-$actualProfit = 0;
+$actualCost   = $unitCost * $createdCount;
+$actualProfit = $unitProfit * $createdCount;
 
 try {
     $pdo->exec('BEGIN IMMEDIATE');
+
+    $stFresh = $pdo->prepare('SELECT balance FROM users WHERE id = :id LIMIT 1');
+    $stFresh->execute([':id' => $userId]);
+    $balBefore = (int) $stFresh->fetchColumn();
+    $balAfter  = max(0, $balBefore - $actualCost);
+
+    $pdo->prepare('UPDATE users SET balance = :bal WHERE id = :id')
+        ->execute([':bal' => $balAfter, ':id' => $userId]);
 
     $stLog = $pdo->prepare(
         "INSERT INTO seller_voucher_logs
@@ -1039,8 +1065,13 @@ try {
              :sell, :cost, :profit, :bbef, :baft, :lbytes, :val, :cat)"
     );
 
-    $nowStr = date('Y-m-d H:i:s');
+    $nowStr    = date('Y-m-d H:i:s');
+    $runningBal = $balBefore;
     foreach ($generatedCodes as $vc) {
+        $stepBefore = $runningBal;
+        $stepAfter  = max(0, $runningBal - $unitCost);
+        $runningBal = $stepAfter;
+
         $stLog->execute([
             ':uid'    => $userId,
             ':sname'  => $sellerName,
@@ -1049,10 +1080,10 @@ try {
             ':pcode'  => $pkg['profile'],
             ':vcode'  => $vc,
             ':sell'   => $unitSell,
-            ':cost'   => $unitSell,
-            ':profit' => 0,
-            ':bbef'   => $curBal,
-            ':baft'   => $curBal,
+            ':cost'   => $unitCost,
+            ':profit' => $unitProfit,
+            ':bbef'   => $stepBefore,
+            ':baft'   => $stepAfter,
             ':lbytes' => $limitBytesVal,
             ':val'    => $pkg['validity'],
             ':cat'    => $nowStr,
@@ -1063,7 +1094,12 @@ try {
 
     sellerJsonOut([
         'ok'             => true,
-        'message'        => sprintf('%d voucher %s berhasil dibuat!', $createdCount, $pkg['name']),
+        'message'        => sprintf(
+            '%d voucher %s berhasil dibuat! Saldo terpotong Rp %s.',
+            $createdCount,
+            $pkg['name'],
+            number_format($actualCost, 0, ',', '.')
+        ),
         'warning'        => $routerError !== null ? ('Sebagian voucher gagal: ' . $routerError) : null,
         'codes'          => $generatedCodes,
         'count'          => $createdCount,
@@ -1071,8 +1107,8 @@ try {
         'total_sell'     => $actualOmset,
         'total_cost'     => $actualCost,
         'total_profit'   => $actualProfit,
-        'balance_before' => $curBal,
-        'balance_after'  => $curBal,
+        'balance_before' => $balBefore,
+        'balance_after'  => $balAfter,
         'brand'          => sellerBrandName(),
         'dns'            => sellerHotspotDns(),
         'created_at'     => $nowStr,
