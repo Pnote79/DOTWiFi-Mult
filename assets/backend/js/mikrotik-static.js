@@ -108,5 +108,103 @@
         });
     });
 
+    // =========================================================================
+    // CRUD Static / AP (Tambah / Edit / Hapus) + Sinkron Simple Queue / Tagihan
+    // =========================================================================
+    const cfg = window.MK_STATIC_CFG || {};
+    const nextSeq = parseInt(cfg.nextSeq || '1', 10) || 1;
+
+    window.toggleStaticSyncFields = function () {
+        const mode = document.getElementById('st-sync-mode')?.value || 'none';
+        const wrap = document.getElementById('st-sync-fields');
+        if (wrap) wrap.style.display = mode === 'none' ? 'none' : '';
+        document.querySelectorAll('.st-bill-only').forEach(el => {
+            el.style.display = mode === 'billing' ? '' : 'none';
+        });
+        window.updateStaticQueuePreview();
+    };
+
+    window.updateStaticQueuePreview = function () {
+        const prev = document.getElementById('st-q-preview');
+        if (!prev) return;
+        const mode = document.getElementById('st-sync-mode')?.value || 'none';
+        const rawName = (document.getElementById('st-name')?.value || '').trim();
+        const ip = (document.getElementById('st-host')?.value || '').trim();
+        const clean = rawName.replace(/^\d+\s*\.\s*/, '') || 'NAMA';
+        const action = document.getElementById('st-action')?.value || 'add_static';
+        const label = action === 'edit_static' ? '(ikuti urutan lama / ' + nextSeq + ')' : String(nextSeq);
+        if (mode === 'none') {
+            prev.innerHTML = 'Tidak membuat atau mengubah Simple Queue.';
+        } else {
+            prev.innerHTML = `Preview Simple Queue: <b>${label}.${clean.replace(/</g, '&lt;')}</b> → Target: <b>${ip ? ip + '/32' : '-'}</b>`;
+        }
+    };
+
+    window.openStaticModal = function (mode, btn) {
+        const isEdit = mode === 'edit' && btn;
+        const modalEl = document.getElementById('staticCrudModal');
+        if (!modalEl) return;
+
+        document.getElementById('st-action').value = isEdit ? 'edit_static' : 'add_static';
+        document.getElementById('staticModalTitle').textContent = isEdit
+            ? '✏️ Edit Static / AP & Sinkron Simple Queue'
+            : '➕ Tambah Client Static / AP Baru';
+
+        document.getElementById('st-id').value = isEdit ? (btn.dataset.id || '') : '';
+        document.getElementById('st-name').value = isEdit ? (btn.dataset.name || '') : '';
+        document.getElementById('st-old-name').value = isEdit ? (btn.dataset.name || '') : '';
+        document.getElementById('st-host').value = isEdit ? (btn.dataset.host || '') : '';
+        document.getElementById('st-old-host').value = isEdit ? (btn.dataset.host || '') : '';
+        document.getElementById('st-interval').value = isEdit ? (btn.dataset.interval || '30s') : '30s';
+        document.getElementById('st-comment').value = isEdit ? (btn.dataset.comment || '') : '';
+        document.getElementById('st-sync-mode').value = isEdit ? 'none' : 'billing';
+
+        window.toggleStaticSyncFields();
+        if (typeof $ !== 'undefined' && typeof $.fn.modal === 'function') {
+            $(modalEl).modal('show');
+        } else {
+            modalEl.style.display = 'block';
+            modalEl.classList.add('show');
+        }
+    };
+
+    document.querySelectorAll('.act-form-del').forEach(form => {
+        form.addEventListener('submit', e => {
+            if (form.dataset.ok === '1') return;
+            e.preventDefault();
+            const title = form.dataset.title || 'Hapus Host Static?';
+            const text = form.dataset.text || 'Yakin hapus host ini?';
+            const host = form.dataset.host || '';
+            const delInput = form.querySelector('input[name="delete_simple"]');
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    title,
+                    html: `${text.replace(/</g, '&lt;')}<br><br>`
+                        + `<label style="font-size:.86rem;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">`
+                        + `<input type="checkbox" id="swalDelSimpleStatic" checked> `
+                        + `Ikut hapus di Simple Queue / Tagihan Bulanan${host ? ' (' + host + ')' : ''}`
+                        + `</label>`,
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonColor: '#e11d48',
+                    confirmButtonText: 'Ya, Hapus',
+                    cancelButtonText: 'Batal',
+                    preConfirm: () => document.getElementById('swalDelSimpleStatic')?.checked ? '1' : '0'
+                }).then(r => {
+                    if (r.isConfirmed) {
+                        if (delInput) delInput.value = r.value || '0';
+                        form.dataset.ok = '1';
+                        form.submit();
+                    }
+                });
+            } else {
+                const also = confirm(text + '\n\nKlik OK untuk ikut menghapus dari Simple Queue / Tagihan Bulanan.');
+                if (delInput) delInput.value = also ? '1' : '0';
+                form.dataset.ok = '1';
+                form.submit();
+            }
+        });
+    });
+
     applyFilters();
 })();
