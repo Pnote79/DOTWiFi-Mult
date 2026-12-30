@@ -286,6 +286,8 @@ if ($acsUrl !== '' && function_exists('curl_init')) {
                         $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '1', 'Username']),
                         $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '2', 'Username']),
                         $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '2', 'WANPPPConnection', '1', 'Username']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '3', 'WANPPPConnection', '1', 'Username']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '4', 'WANPPPConnection', '1', 'Username']),
                     ];
                     foreach ($users as $cu) {
                         if ($cu !== '' && strtolower($cu) === $uLower) {
