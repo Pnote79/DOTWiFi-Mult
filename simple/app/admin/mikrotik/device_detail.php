@@ -162,86 +162,242 @@ if ($type === 'pppoe' && $name !== '') {
     }
 }
 
-/* ---------- CEK DATA ONT VIA GENIEACS (JIKA TERKONFIGURASI) ---------- */
+/* ---------- CEK DATA ONT VIA GENIEACS / TR-069 (JIKA TERKONFIGURASI) ---------- */
 $isOnt   = false;
 $acsOk   = false;
 $acsMsg  = 'GenieACS belum dikonfigurasi.';
 $ontData = [
-    'model'    => '',
-    'serial'   => '',
-    'vendor'   => '',
-    'rx_power' => '',
-    'tx_power' => '',
-    'temp'     => '',
-    'ssid'     => $savedSsid,
-    'wifi_pass'=> $savedWPass,
-    'uptime'   => '',
+    'model'     => '',
+    'serial'    => '',
+    'vendor'    => '',
+    'rx_power'  => '',
+    'tx_power'  => '',
+    'temp'      => '',
+    'ssid'      => $savedSsid,
+    'wifi_pass' => $savedWPass,
+    'uptime'    => '',
 ];
 
-$acsUrl = '';
-try {
-    $qAcs = $pdo->query("SELECT value FROM app_settings WHERE \"key\" IN ('acs_url','genieacs_url') AND value != '' LIMIT 1");
-    if ($qAcs) {
-        $acsUrl = rtrim(trim((string) $qAcs->fetchColumn()), '/');
+$acsUrl  = '';
+$acsAuth = [];
+$acsCfgFile = __DIR__ . '/../../../../db/acs_servers.php';
+if (is_file($acsCfgFile)) {
+    require_once $acsCfgFile;
+    try {
+        $activeSrv = function_exists('acsServersGetActive') ? acsServersGetActive() : null;
+        if (is_array($activeSrv) && strtolower((string) ($activeSrv['server_type'] ?? 'genieacs')) === 'genieacs') {
+            $acsUrl  = rtrim(trim((string) ($activeSrv['url'] ?? '')), '/');
+            $acsAuth = $activeSrv;
+        } elseif (function_exists('acsServersList')) {
+            foreach (acsServersList() as $srv) {
+                if (strtolower((string) ($srv['server_type'] ?? 'genieacs')) === 'genieacs' && trim((string) ($srv['url'] ?? '')) !== '') {
+                    $acsUrl  = rtrim(trim((string) $srv['url']), '/');
+                    $acsAuth = $srv;
+                    break;
+                }
+            }
+        }
+    } catch (Throwable) {
+        // fallback ke app_settings
     }
-} catch (Throwable) {
-    $acsUrl = '';
+}
+if ($acsUrl === '') {
+    try {
+        $qAcs = $pdo->query("SELECT value FROM app_settings WHERE \"key\" IN ('acs_url','genieacs_url') AND value != '' LIMIT 1");
+        if ($qAcs) {
+            $acsUrl = rtrim(trim((string) $qAcs->fetchColumn()), '/');
+        }
+    } catch (Throwable) {
+        $acsUrl = '';
+    }
 }
 
 if ($acsUrl !== '' && function_exists('curl_init')) {
-    $queryArr = [];
-    if ($pppoeUser !== '') {
-        $queryArr[] = ['VirtualParameters.pppoeUsername' => $pppoeUser];
-        $queryArr[] = ['VirtualParameters.pppoeUsername2' => $pppoeUser];
+    if (!preg_match('#^https?://#i', $acsUrl)) {
+        $acsUrl = 'http://' . $acsUrl;
     }
-    if ($ip !== '' && $ip !== '-') {
-        $queryArr[] = ['VirtualParameters.pppoeIP' => $ip];
-    }
-    if (!empty($queryArr)) {
-        $qJson = json_encode(['$or' => $queryArr], JSON_UNESCAPED_SLASHES);
-        $ch    = curl_init($acsUrl . '/devices/?query=' . rawurlencode((string) $qJson));
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 4,
-            CURLOPT_CONNECTTIMEOUT => 2,
-            CURLOPT_SSL_VERIFYPEER => false,
-        ]);
-        $resp = curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+    $devicesUrl = preg_match('#/devices$#i', $acsUrl) ? $acsUrl : ($acsUrl . '/devices');
 
-        if ($resp !== false && $code >= 200 && $code < 300) {
-            $arr = json_decode((string) $resp, true);
-            if (is_array($arr) && !empty($arr[0])) {
-                $dev   = $arr[0];
-                $isOnt = true;
-                $acsOk = true;
-                $acsMsg = 'Data ONT diambil dari GenieACS.';
-                $vp = $dev['VirtualParameters'] ?? [];
-                $getVp = static function (array $src, string $k): string {
-                    if (!isset($src[$k])) return '';
-                    return is_array($src[$k]) ? (string) ($src[$k]['_value'] ?? '') : (string) $src[$k];
-                };
-                $ontData['model']    = (string) ($dev['_deviceId']['_ProductClass'] ?? '');
-                $ontData['serial']   = (string) ($dev['_deviceId']['_SerialNumber'] ?? '');
-                $ontData['vendor']   = (string) ($dev['_deviceId']['_Manufacturer'] ?? '');
-                $ontData['rx_power'] = $getVp($vp, 'RXPower') ?: $getVp($vp, 'rxPower');
-                $ontData['tx_power'] = $getVp($vp, 'TXPower') ?: $getVp($vp, 'txPower');
-                $ontData['temp']     = $getVp($vp, 'gettemp') ?: $getVp($vp, 'temperature');
-                $ontData['uptime']   = $getVp($vp, 'getdeviceuptime') ?: $getVp($vp, 'uptime');
-                $acsSsid = $getVp($vp, 'SSID') ?: $getVp($vp, 'ssid');
-                $acsPass = $getVp($vp, 'WIFIPass') ?: $getVp($vp, 'wifiPassword');
-                if ($acsSsid !== '') $ontData['ssid'] = $acsSsid;
-                if ($acsPass !== '') $ontData['wifi_pass'] = $acsPass;
-                if ($routerName === '' && $ontData['model'] !== '') {
-                    $routerName = trim($ontData['vendor'] . ' ' . $ontData['model']);
+    $headers = ['Accept: application/json'];
+    $tok = trim((string) ($acsAuth['api_token'] ?? ''));
+    $usr = trim((string) ($acsAuth['username'] ?? ''));
+    $pwd = (string) ($acsAuth['password'] ?? '');
+    if ($tok !== '') {
+        $headers[] = 'Authorization: Bearer ' . $tok;
+    } elseif ($usr !== '') {
+        $headers[] = 'Authorization: Basic ' . base64_encode($usr . ':' . $pwd);
+    }
+
+    $ch = curl_init($devicesUrl);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 5,
+        CURLOPT_CONNECTTIMEOUT => 3,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYHOST => 0,
+        CURLOPT_HTTPHEADER     => $headers,
+    ]);
+    $resp = curl_exec($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    $getNested = static function (array $src, array $path): string {
+        $cur = $src;
+        foreach ($path as $seg) {
+            if (!is_array($cur) || !array_key_exists($seg, $cur)) {
+                return '';
+            }
+            $cur = $cur[$seg];
+        }
+        if (is_array($cur)) {
+            return trim((string) ($cur['_value'] ?? ''));
+        }
+        return trim((string) $cur);
+    };
+
+    $firstNonEmpty = static function (array $dev, array $paths, array $skip = []) use ($getNested): string {
+        $skipL = array_map('strtolower', $skip);
+        foreach ($paths as $p) {
+            $v = $getNested($dev, $p);
+            if ($v !== '' && !in_array(strtolower($v), $skipL, true)) {
+                return $v;
+            }
+        }
+        return '';
+    };
+
+    if ($resp !== false && $code >= 200 && $code < 300) {
+        $arr = json_decode((string) $resp, true);
+        $dev = null;
+        if (is_array($arr)) {
+            $uLower = strtolower(trim($pppoeUser));
+            $ipTrim = trim($ip);
+            $cUpper = strtoupper($comment . ' ' . $name);
+
+            foreach ($arr as $cand) {
+                if (!is_array($cand)) {
+                    continue;
                 }
-            } else {
-                $acsMsg = 'ONT tidak ditemukan di GenieACS untuk perangkat ini.';
+                // 1) Cocokkan username PPPoE
+                if ($uLower !== '') {
+                    $users = [
+                        $getNested($cand, ['VirtualParameters', 'pppoeUsername']),
+                        $getNested($cand, ['VirtualParameters', 'pppoeUsername2']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '1', 'Username']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '2', 'Username']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '2', 'WANPPPConnection', '1', 'Username']),
+                    ];
+                    foreach ($users as $cu) {
+                        if ($cu !== '' && strtolower($cu) === $uLower) {
+                            $dev = $cand;
+                            break 2;
+                        }
+                    }
+                }
+                // 2) Cocokkan IP aktif / remote IP
+                if ($ipTrim !== '' && $ipTrim !== '-' && $ipTrim !== '0.0.0.0') {
+                    $ips = [
+                        $getNested($cand, ['VirtualParameters', 'get_active_ip']),
+                        $getNested($cand, ['VirtualParameters', 'pppoeIP']),
+                        trim((string) ($cand['_remoteIp'] ?? '')),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '1', 'ExternalIPAddress']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '2', 'ExternalIPAddress']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANIPConnection', '1', 'ExternalIPAddress']),
+                        $getNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANIPConnection', '2', 'ExternalIPAddress']),
+                    ];
+                    foreach ($ips as $ci) {
+                        if ($ci !== '' && $ci !== '0.0.0.0' && $ci === $ipTrim) {
+                            $dev = $cand;
+                            break 2;
+                        }
+                    }
+                }
+                // 3) Cocokkan serial number di comment / nama
+                $sn = strtoupper($getNested($cand, ['_deviceId', '_SerialNumber']));
+                if ($sn !== '' && strlen($sn) >= 6 && str_contains($cUpper, $sn)) {
+                    $dev = $cand;
+                    break;
+                }
+            }
+        }
+
+        if (is_array($dev)) {
+            $isOnt  = true;
+            $acsOk  = true;
+            $acsMsg = 'Data ONT diambil dari ACS / TR-069.';
+
+            $ontData['model']  = $getNested($dev, ['_deviceId', '_ProductClass']);
+            $ontData['serial'] = $getNested($dev, ['_deviceId', '_SerialNumber']);
+            $ontData['vendor'] = $getNested($dev, ['_deviceId', '_Manufacturer']);
+
+            $rawRx = $firstNonEmpty($dev, [
+                ['VirtualParameters', 'rx_power'],
+                ['VirtualParameters', 'RXPower'],
+                ['VirtualParameters', 'rxPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_WANPONInterfaceConfig', 'RXPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_CT-COM_GponInterfaceConfig', 'RXPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_CT-COM_EponInterfaceConfig', 'RXPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_GponInterfaceConfig', 'RXPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_GponInterafceConfig', 'RXPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_OpticalInfo', 'RxPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_FH_GponInterfaceConfig', 'RXPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_HW_GponInterfaceConfig', 'RXPower'],
+            ], ['0', '-']);
+            if ($rawRx !== '' && !str_contains(strtolower($rawRx), 'dbm')) {
+                $rawRx .= ' dBm';
+            }
+            $ontData['rx_power'] = $rawRx;
+
+            $ontData['tx_power'] = $firstNonEmpty($dev, [
+                ['VirtualParameters', 'TXPower'],
+                ['VirtualParameters', 'txPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_WANPONInterfaceConfig', 'TXPower'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_CT-COM_GponInterfaceConfig', 'TXPower'],
+            ], ['0', '-']);
+
+            $ontData['temp'] = $firstNonEmpty($dev, [
+                ['VirtualParameters', 'temp'],
+                ['VirtualParameters', 'gettemp'],
+                ['VirtualParameters', 'temperature'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_WANPONInterfaceConfig', 'TransceiverTemperature'],
+                ['InternetGatewayDevice', 'WANDevice', '1', 'X_CT-COM_GponInterfaceConfig', 'TransceiverTemperature'],
+            ], ['0', '-']);
+
+            $ontData['uptime'] = $firstNonEmpty($dev, [
+                ['VirtualParameters', 'getdeviceuptime'],
+                ['VirtualParameters', 'uptime'],
+            ]);
+
+            $acsSsid = $firstNonEmpty($dev, [
+                ['VirtualParameters', 'ssid'],
+                ['VirtualParameters', 'SSID'],
+                ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '1', 'SSID'],
+                ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '5', 'SSID'],
+                ['Device', 'WiFi', 'SSID', '1', 'SSID'],
+            ]);
+            $acsPass = $firstNonEmpty($dev, [
+                ['VirtualParameters', 'wifi_pass'],
+                ['VirtualParameters', 'WIFIPass'],
+                ['VirtualParameters', 'wifiPassword'],
+                ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '1', 'PreSharedKey', '1', 'KeyPassphrase'],
+                ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '1', 'KeyPassphrase'],
+                ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '5', 'PreSharedKey', '1', 'KeyPassphrase'],
+                ['Device', 'WiFi', 'AccessPoint', '1', 'Security', 'KeyPassphrase'],
+            ]);
+            if ($acsSsid !== '') {
+                $ontData['ssid'] = $acsSsid;
+            }
+            if ($acsPass !== '') {
+                $ontData['wifi_pass'] = $acsPass;
+            }
+            if ($routerName === '' && $ontData['model'] !== '') {
+                $routerName = trim($ontData['vendor'] . ' ' . $ontData['model']);
             }
         } else {
-            $acsMsg = 'Tidak dapat terhubung ke GenieACS (HTTP ' . $code . ').';
+            $acsMsg = 'ONT tidak ditemukan di ACS untuk IP/username ini.';
         }
+    } else {
+        $acsMsg = 'Tidak dapat terhubung ke ACS (HTTP ' . $code . ').';
     }
 }
 
