@@ -249,16 +249,19 @@ if (!function_exists('pelangganIsProxyIp')) {
 
 if (!function_exists('pelangganClientIpCandidates')) {
     /**
-     * Kumpulkan kandidat IPv4 dari parameter eksplisit & header HTTP.
-     * Urutan prioritas: IP lokal/privat non-proxy dulu, baru IP publik.
+     * Kumpulkan kandidat IPv4 dari header HTTP/koneksi langsung (WAN/IP router klien)
+     * serta parameter eksplisit ?ip= (WebRTC IP HP).
+     * Urutan prioritas:
+     *   1. IP lokal/privat non-proxy dari koneksi HTTP (IP WAN router di jaringan ISP)
+     *   2. IP publik dari koneksi HTTP (IP WAN publik router)
+     *   3. IP hint dari ?ip= / WebRTC (fallback untuk klien hotspot di balik NAT)
      * IP proxy/container Docker (127.x, 172.17.x, 172.18.x) dipisahkan agar tidak menimpa IP klien asli.
      *
-     * @return array{local:string[],public:string[],ordered:string[]}
+     * @return array{local:string[],public:string[],http:string[],ordered:string[]}
      */
     function pelangganClientIpCandidates(string $preferredIp = ''): array
     {
-        $rawSources = [
-            $preferredIp,
+        $httpSources = [
             $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
             $_SERVER['HTTP_X_REAL_IP'] ?? '',
             $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
@@ -266,14 +269,16 @@ if (!function_exists('pelangganClientIpCandidates')) {
             $_SERVER['REMOTE_ADDR'] ?? '',
         ];
 
-        $local  = [];
-        $public = [];
-        $other  = [];
-        $proxy  = [];
-        $seen   = [];
+        $httpLocal  = [];
+        $httpPublic = [];
+        $hintLocal  = [];
+        $hintPublic = [];
+        $other      = [];
+        $proxy      = [];
+        $seen       = [];
 
-        foreach ($rawSources as $raw) {
-            foreach (explode(',', (string) $raw) as $part) {
+        $classify = static function (string $raw, bool $isHint) use (&$httpLocal, &$httpPublic, &$hintLocal, &$hintPublic, &$other, &$proxy, &$seen): void {
+            foreach (explode(',', $raw) as $part) {
                 $ip = trim($part);
                 if ($ip === '' || isset($seen[$ip])) {
                     continue;
@@ -285,23 +290,46 @@ if (!function_exists('pelangganClientIpCandidates')) {
                 if (pelangganIsProxyIp($ip)) {
                     $proxy[] = $ip;
                 } elseif (pelangganIsPrivateIpv4($ip)) {
-                    $local[] = $ip;
+                    if ($isHint) {
+                        $hintLocal[] = $ip;
+                    } else {
+                        $httpLocal[] = $ip;
+                    }
                 } elseif (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
-                    $public[] = $ip;
+                    if ($isHint) {
+                        $hintPublic[] = $ip;
+                    } else {
+                        $httpPublic[] = $ip;
+                    }
                 } else {
                     $other[] = $ip;
                 }
             }
+        };
+
+        // Prioritas utama: IP koneksi HTTP / header proxy (IP WAN router klien, bukan IP LAN HP dari WebRTC)
+        foreach ($httpSources as $raw) {
+            $classify((string) $raw, false);
         }
 
-        // Jangan masukkan IP proxy/container jika ada IP klien asli (lokal atau publik)
-        $ordered = array_values(array_merge($local, $public, $other));
+        // Hint WebRTC (?ip=) hanya sebagai fallback setelah IP koneksi HTTP
+        if ($preferredIp !== '') {
+            $classify($preferredIp, true);
+        }
+
+        $httpAll = array_values(array_merge($httpLocal, $httpPublic));
+        $local   = array_values(array_merge($httpLocal, $hintLocal));
+        $public  = array_values(array_merge($httpPublic, $hintPublic));
+
+        // Jangan masukkan IP proxy/container jika ada IP klien asli
+        $ordered = array_values(array_merge($httpLocal, $httpPublic, $hintLocal, $hintPublic, $other));
         if ($ordered === [] && $proxy !== []) {
             $ordered = $proxy;
         }
         return [
             'local'   => $local,
             'public'  => $public,
+            'http'    => $httpAll,
             'ordered' => $ordered,
         ];
     }
