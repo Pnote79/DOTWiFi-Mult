@@ -44,6 +44,9 @@ ServerSignature Off
     # Route bersih /tagihan (huruf kecil) -> Tagihan/index.php (kompatibel Linux case-sensitive)
     RewriteRule ^tagihan/?$ Tagihan/index.php [L,QSA]
 
+    # Route bersih /pelanggan (huruf kecil) -> Pelanggan/index.php (kompatibel Linux case-sensitive)
+    RewriteRule ^pelanggan/?$ Pelanggan/index.php [L,QSA]
+
     # Blokir akses langsung ke folder sensitif root
     RewriteRule ^(?:storage|config|db|views)/ - [R=404,L]
 

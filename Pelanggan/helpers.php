@@ -1,0 +1,740 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Pelanggan/helpers.php — Helper MikroTik & Database untuk Portal Pelanggan.
+ */
+
+date_default_timezone_set('Asia/Jakarta');
+
+if (!function_exists('pelangganIsUnusedComment')) {
+    /**
+     * Cek apakah comment voucher menandakan BELUM AKTIF (diawali "vc").
+     * Contoh belum aktif: "vc", "vc-123", "vc-qr | 0812... | ...", "VC ..."
+     */
+    function pelangganIsUnusedComment(string $comment): bool
+    {
+        $c = trim($comment);
+        if ($c === '') {
+            return false;
+        }
+        // Jika comment mengandung format tanggal yang valid tanpa awalan vc -> aktif
+        if (preg_match('/^vc(\b|[-_\s|])/i', $c) === 1) {
+            return true;
+        }
+        if (strtolower($c) === 'vc') {
+            return true;
+        }
+        return false;
+    }
+}
+
+if (!function_exists('pelangganParseDateTimestamp')) {
+    /**
+     * Parse berbagai format tanggal MikroTik comment menjadi Unix timestamp (atau null).
+     * Mendukung:
+     *  - Y-m-d H:i:s / Y-m-d H:i / Y-m-d
+     *  - mmm/dd/yyyy hh:mm:ss (format RouterOS, mis. dec/31/2026 23:59:59)
+     *  - dd-mm-yyyy H:i / dd/mm/yyyy
+     *  - Teks comment yang mengandung tanggal di dalamnya (mis. "paket | 2026-12-31 23:59")
+     */
+    function pelangganParseDateTimestamp(string $comment): ?int
+    {
+        $c = trim($comment);
+        if ($c === '' || pelangganIsUnusedComment($c)) {
+            return null;
+        }
+
+        // Format RouterOS: dec/31/2026 23:59:59 atau dec/31/2026
+        if (preg_match('/\b([a-z]{3})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?/i', $c, $m)) {
+            $normalized = $m[2] . ' ' . $m[1] . ' ' . $m[3] . (!empty($m[4]) ? ' ' . $m[4] : ' 23:59:59');
+            $ts = strtotime($normalized);
+            if ($ts !== false) {
+                return $ts;
+            }
+        }
+
+        // Format ISO: 2026-12-31 23:59(:59) atau 2026-12-31
+        if (preg_match('/\b(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?/', $c, $m)) {
+            $normalized = $m[1] . ' ' . (!empty($m[2]) ? $m[2] : '23:59:59');
+            $ts = strtotime($normalized);
+            if ($ts !== false) {
+                return $ts;
+            }
+        }
+
+        // Format ID: 31-12-2026 23:59 atau 31/12/2026
+        if (preg_match('/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?/', $c, $m)) {
+            $normalized = sprintf('%04d-%02d-%02d %s', (int) $m[3], (int) $m[2], (int) $m[1], !empty($m[4]) ? $m[4] : '23:59:59');
+            $ts = strtotime($normalized);
+            if ($ts !== false) {
+                return $ts;
+            }
+        }
+
+        $ts = strtotime($c);
+        return ($ts !== false && $ts > 946684800) ? $ts : null; // > tahun 2000
+    }
+}
+
+if (!function_exists('pelangganFormatRemaining')) {
+    function pelangganFormatRemaining(int $expiryTs): string
+    {
+        $diff = $expiryTs - time();
+        if ($diff <= 0) {
+            return 'Sudah habis';
+        }
+        $days  = intdiv($diff, 86400);
+        $hours = intdiv($diff % 86400, 3600);
+        $mins  = intdiv($diff % 3600, 60);
+
+        $parts = [];
+        if ($days > 0) {
+            $parts[] = $days . ' hari';
+        }
+        if ($hours > 0) {
+            $parts[] = $hours . ' jam';
+        }
+        if ($days === 0 && $mins > 0) {
+            $parts[] = $mins . ' menit';
+        }
+        return $parts !== [] ? implode(' ', $parts) : 'Kurang dari 1 menit';
+    }
+}
+
+if (!function_exists('pelangganFormatDuration')) {
+    function pelangganFormatDuration(int $seconds): string
+    {
+        if ($seconds <= 0) {
+            return '-';
+        }
+        $days  = intdiv($seconds, 86400);
+        $hours = intdiv($seconds % 86400, 3600);
+        $mins  = intdiv($seconds % 3600, 60);
+
+        $parts = [];
+        if ($days > 0) {
+            $parts[] = $days . ' hari';
+        }
+        if ($hours > 0) {
+            $parts[] = $hours . ' jam';
+        }
+        if ($days === 0 && $hours === 0 && $mins > 0) {
+            $parts[] = $mins . ' menit';
+        }
+        return $parts !== [] ? implode(' ', $parts) : ($seconds . ' detik');
+    }
+}
+
+if (!function_exists('pelangganValidityToSeconds')) {
+    /**
+     * Konversi string validity paket (mis. "30d", "1d", "6h", "3 jam", "1 bulan", "2w") ke detik.
+     */
+    function pelangganValidityToSeconds(string $validity): int
+    {
+        $v = strtolower(trim($validity));
+        if ($v === '') {
+            return 86400; // default 1 hari
+        }
+
+        $total = 0;
+
+        if (preg_match_all('/(\d+)\s*(bulan|month|months|mo)\b/', $v, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $total += (int) $m[1] * 30 * 86400;
+            }
+        }
+        if (preg_match_all('/(\d+)\s*(minggu|week|weeks|w)\b/', $v, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $total += (int) $m[1] * 7 * 86400;
+            }
+        }
+        if (preg_match_all('/(\d+)\s*(hari|day|days|d)\b/', $v, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $total += (int) $m[1] * 86400;
+            }
+        }
+        if (preg_match_all('/(\d+)\s*(jam|hour|hours|j|h)\b/', $v, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $total += (int) $m[1] * 3600;
+            }
+        }
+        if (preg_match_all('/(\d+)\s*(menit|minute|minutes|min|mnt)\b/', $v, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $total += (int) $m[1] * 60;
+            }
+        }
+
+        // Format "1m" tanpa kata "bulan"/"month" dianggap 30 hari jika > 0 dan belum terhitung,
+        // atau bila format HH:MM:SS
+        if ($total === 0 && preg_match('/^(\d+):(\d{2})(?::(\d{2}))?$/', $v, $m)) {
+            $total = ((int) $m[1] * 3600) + ((int) $m[2] * 60) + (int) ($m[3] ?? 0);
+        }
+        if ($total === 0 && preg_match('/^(\d+)m$/', $v, $m)) {
+            $total = (int) $m[1] * 60;
+        }
+        if ($total === 0 && preg_match('/^\d+$/', $v)) {
+            // Angka polos: anggap hari
+            $total = (int) $v * 86400;
+        }
+
+        return $total > 0 ? $total : 86400;
+    }
+}
+
+if (!function_exists('pelangganClientIp')) {
+    function pelangganClientIp(): string
+    {
+        $candidates = [
+            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
+            $_SERVER['HTTP_X_REAL_IP'] ?? '',
+            $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
+            $_SERVER['REMOTE_ADDR'] ?? '',
+        ];
+        foreach ($candidates as $raw) {
+            $ip = trim(explode(',', (string) $raw, 2)[0]);
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                return $ip;
+            }
+        }
+        return trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    }
+}
+
+if (!function_exists('pelangganDetectClientNetwork')) {
+    /**
+     * Deteksi IP, MAC, Lokasi/Host, dan info perangkat HP dari MikroTik berdasarkan IP pengunjung.
+     * @return array{ip:string,mac:string,server:string,arp_comment:string,interface:string}
+     */
+    function pelangganDetectClientNetwork(string $ip = ''): array
+    {
+        $ip = trim($ip !== '' ? $ip : pelangganClientIp());
+        $result = [
+            'ip'          => $ip,
+            'mac'         => '',
+            'server'      => '',
+            'arp_comment' => '',
+            'interface'   => '',
+        ];
+
+        if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            return $result;
+        }
+
+        try {
+            $hosts = api('/ip/hotspot/host/print', ['?address=' . $ip]);
+            if (!empty($hosts[0])) {
+                $result['mac']    = strtoupper(trim((string) ($hosts[0]['mac-address'] ?? '')));
+                $result['server'] = trim((string) ($hosts[0]['server'] ?? ''));
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        try {
+            $arps = api('/ip/arp/print', ['?address=' . $ip]);
+            if (!empty($arps[0])) {
+                if ($result['mac'] === '') {
+                    $result['mac'] = strtoupper(trim((string) ($arps[0]['mac-address'] ?? '')));
+                }
+                $result['arp_comment'] = trim((string) ($arps[0]['comment'] ?? ''));
+                $result['interface']   = trim((string) ($arps[0]['interface'] ?? ''));
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        return $result;
+    }
+}
+
+if (!function_exists('pelangganFindHotspotUser')) {
+    function pelangganFindHotspotUser(string $code): ?array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+        $rows = api('/ip/hotspot/user/print', ['?name=' . $code]);
+        foreach ($rows as $row) {
+            if (trim((string) ($row['name'] ?? '')) === $code) {
+                return $row;
+            }
+        }
+        return null;
+    }
+}
+
+if (!function_exists('pelangganFindIpBindingByComment')) {
+    function pelangganFindIpBindingByComment(string $code): ?array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+        $rows = api('/ip/hotspot/ip-binding/print', ['?comment=' . $code]);
+        foreach ($rows as $row) {
+            if (trim((string) ($row['comment'] ?? '')) === $code) {
+                return $row;
+            }
+        }
+        return null;
+    }
+}
+
+if (!function_exists('pelangganFindDbProfile')) {
+    function pelangganFindDbProfile(string $profileName): ?array
+    {
+        $needle = strtolower(trim($profileName));
+        if ($needle === '' || !function_exists('getPaketFromDb')) {
+            return null;
+        }
+        foreach (getPaketFromDb() as $p) {
+            if (strtolower(trim((string) ($p['profile'] ?? ''))) === $needle) {
+                return $p;
+            }
+            if (strtolower(trim((string) ($p['name'] ?? ''))) === $needle) {
+                return $p;
+            }
+        }
+        return null;
+    }
+}
+
+if (!function_exists('pelangganBuildProfileData')) {
+    /**
+     * Ambil info lengkap paket dari /ip/hotspot/user/profile dan DB profiles.
+     */
+    function pelangganBuildProfileData(string $profileName): array
+    {
+        $mtProfile = null;
+        if ($profileName !== '') {
+            try {
+                $rows = api('/ip/hotspot/user/profile/print', ['?name=' . $profileName]);
+                foreach ($rows as $r) {
+                    if (trim((string) ($r['name'] ?? '')) === $profileName) {
+                        $mtProfile = $r;
+                        break;
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        $dbPkg = pelangganFindDbProfile($profileName);
+
+        return [
+            'name'         => $profileName !== '' ? $profileName : '-',
+            'display_name' => trim((string) ($dbPkg['name'] ?? $profileName ?: '-')),
+            'validity'     => trim((string) ($dbPkg['validity'] ?? '')),
+            'amount'       => (int) ($dbPkg['amount'] ?? 0),
+            'rate_limit'   => trim((string) ($mtProfile['rate-limit'] ?? '')),
+            'shared_users' => trim((string) ($mtProfile['shared-users'] ?? '')),
+        ];
+    }
+}
+
+if (!function_exists('pelangganBuildDashboard')) {
+    /**
+     * Susun data lengkap dashboard pelanggan dari MikroTik RouterOS.
+     * Sumber data sesuai spesifikasi:
+     *   - status     : aktif (comment tanpa "vc" atau sudah tanggal) / belum aktif (comment diawali "vc")
+     *   - masa aktif : comment /ip/hotspot/user
+     *   - paket      : /ip/hotspot/user/profile (+ tabel profiles DB)
+     *   - ip/lokasi  : /ip/hotspot/host
+     *   - hp         : /ip/arp
+     */
+    function pelangganBuildDashboard(string $code): ?array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+
+        $user    = pelangganFindHotspotUser($code);
+        $binding = null;
+        if ($user === null) {
+            $binding = pelangganFindIpBindingByComment($code);
+            if ($binding === null) {
+                return null;
+            }
+        }
+
+        // Ambil sesi aktif (/ip/hotspot/active)
+        $active = null;
+        try {
+            $actRows = api('/ip/hotspot/active/print', ['?user=' . $code]);
+            foreach ($actRows as $r) {
+                if (trim((string) ($r['user'] ?? '')) === $code) {
+                    $active = $r;
+                    break;
+                }
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        // Ambil host (/ip/hotspot/host) — prioritas: comment=$code, lalu mac, lalu ip
+        $host = null;
+        try {
+            $hostByCmt = api('/ip/hotspot/host/print', ['?comment=' . $code]);
+            foreach ($hostByCmt as $r) {
+                if (trim((string) ($r['comment'] ?? '')) === $code) {
+                    $host = $r;
+                    break;
+                }
+            }
+            if ($host === null) {
+                $lookupMac = strtoupper(trim((string) (
+                    $active['mac-address']
+                    ?? $user['mac-address']
+                    ?? $binding['mac-address']
+                    ?? ''
+                )));
+                if ($lookupMac !== '' && $lookupMac !== '00:00:00:00:00:00') {
+                    $hostByMac = api('/ip/hotspot/host/print', ['?mac-address=' . $lookupMac]);
+                    if (!empty($hostByMac[0])) {
+                        $host = $hostByMac[0];
+                    }
+                }
+            }
+            if ($host === null) {
+                $lookupIp = trim((string) (
+                    $active['address']
+                    ?? $binding['address']
+                    ?? ''
+                ));
+                if ($lookupIp !== '') {
+                    $hostByIp = api('/ip/hotspot/host/print', ['?address=' . $lookupIp]);
+                    if (!empty($hostByIp[0])) {
+                        $host = $hostByIp[0];
+                    }
+                }
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        $ip  = trim((string) ($host['address'] ?? $active['address'] ?? $binding['address'] ?? ''));
+        $mac = strtoupper(trim((string) (
+            $host['mac-address']
+            ?? $active['mac-address']
+            ?? $user['mac-address']
+            ?? $binding['mac-address']
+            ?? ''
+        )));
+        if ($mac === '00:00:00:00:00:00') {
+            $mac = '';
+        }
+
+        // Ambil HP / perangkat dari /ip/arp
+        $arp = null;
+        try {
+            if ($ip !== '') {
+                $arpRows = api('/ip/arp/print', ['?address=' . $ip]);
+                if (!empty($arpRows[0])) {
+                    $arp = $arpRows[0];
+                }
+            }
+            if ($arp === null && $mac !== '') {
+                $arpRows = api('/ip/arp/print', ['?mac-address=' . $mac]);
+                if (!empty($arpRows[0])) {
+                    $arp = $arpRows[0];
+                }
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        if ($arp !== null) {
+            if ($ip === '') {
+                $ip = trim((string) ($arp['address'] ?? ''));
+            }
+            if ($mac === '') {
+                $mac = strtoupper(trim((string) ($arp['mac-address'] ?? '')));
+            }
+        }
+
+        // Comment & Status
+        $isBindingOnly = ($user === null && $binding !== null);
+        $comment       = trim((string) ($user['comment'] ?? $binding['comment'] ?? ''));
+        $isDisabled    = $user !== null && (($user['disabled'] ?? 'false') === 'true');
+        $expiryTs      = pelangganParseDateTimestamp($comment);
+        $isUnused      = $user !== null && $expiryTs === null && pelangganIsUnusedComment($comment);
+
+        if ($isBindingOnly) {
+            $statusKey   = 'binding';
+            $statusLabel = 'Aktif (Binding)';
+            $isActive    = true;
+        } elseif ($isDisabled) {
+            $statusKey   = 'nonaktif';
+            $statusLabel = 'Nonaktif';
+            $isActive    = false;
+        } elseif ($isUnused) {
+            $statusKey   = 'belum_aktif';
+            $statusLabel = 'Belum Aktif';
+            $isActive    = false;
+        } elseif ($expiryTs !== null && $expiryTs < time()) {
+            $statusKey   = 'expired';
+            $statusLabel = 'Masa Aktif Habis';
+            $isActive    = false;
+        } else {
+            // Comment tanpa "vc" atau sudah tanggal => Aktif
+            $statusKey   = 'aktif';
+            $statusLabel = 'Aktif';
+            $isActive    = true;
+        }
+
+        // Masa aktif display
+        if ($isUnused) {
+            $masaAktifDisplay = 'Belum dimulai (siap dipakai)';
+            $remainingLabel   = '-';
+        } elseif ($expiryTs !== null) {
+            $masaAktifDisplay = date('d M Y, H:i', $expiryTs) . ' WIB';
+            $remainingLabel   = pelangganFormatRemaining($expiryTs);
+        } elseif ($isBindingOnly) {
+            $masaAktifDisplay = 'Terhubung via IP-Binding';
+            $remainingLabel   = '-';
+        } else {
+            $masaAktifDisplay = $comment !== '' ? $comment : 'Mengikuti profil';
+            $remainingLabel   = '-';
+        }
+
+        // Paket dari /ip/hotspot/user/profile
+        $profileName = trim((string) ($user['profile'] ?? $active['profile'] ?? ''));
+        $paket       = pelangganBuildProfileData($profileName);
+
+        // IP / Lokasi dari /ip/hotspot/host
+        $lokasiServer = trim((string) ($host['server'] ?? $active['server'] ?? $user['server'] ?? ''));
+        $ipLokasiText = $ip !== ''
+            ? ($lokasiServer !== '' && $lokasiServer !== 'all' ? "{$ip} · {$lokasiServer}" : $ip)
+            : ($lokasiServer !== '' ? $lokasiServer : 'Belum terdeteksi');
+
+        // HP / Perangkat dari /ip/arp
+        $arpComment   = trim((string) ($arp['comment'] ?? ''));
+        $arpInterface = trim((string) ($arp['interface'] ?? ''));
+        $hpDisplay    = $arpComment !== ''
+            ? $arpComment
+            : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : 'Belum terdeteksi'));
+
+        $uptime = trim((string) ($active['uptime'] ?? $user['uptime'] ?? ''));
+
+        return [
+            'code'              => $code,
+            'source'            => $isBindingOnly ? 'ip-binding' : 'hotspot-user',
+            'status_key'        => $statusKey,
+            'status_label'      => $statusLabel,
+            'is_active'         => $isActive,
+            'is_unused'         => $isUnused,
+            'is_online'         => $active !== null,
+            'is_disabled'       => $isDisabled,
+            'comment'           => $comment,
+            'expiry_ts'         => $expiryTs,
+            'masa_aktif'        => $masaAktifDisplay,
+            'remaining'         => $remainingLabel,
+            'paket'             => $paket,
+            'ip'                => $ip !== '' ? $ip : '-',
+            'lokasi'            => $lokasiServer !== '' ? $lokasiServer : '-',
+            'ip_lokasi'         => $ipLokasiText,
+            'mac'               => $mac !== '' ? $mac : '-',
+            'hp'                => $hpDisplay,
+            'arp_comment'       => $arpComment,
+            'arp_interface'     => $arpInterface,
+            'uptime'            => $uptime !== '' ? $uptime : '-',
+        ];
+    }
+}
+
+if (!function_exists('pelangganExtendUserComment')) {
+    /**
+     * Tambahkan durasi ($extendSeconds) ke comment /ip/hotspot/user.
+     * Jika comment sudah berupa tanggal di masa depan, ditambahkan dari tanggal tersebut.
+     * Jika comment kosong / vc / sudah lewat, ditambahkan dari waktu sekarang (WIB).
+     *
+     * @return array{code:string,old_comment:string,new_comment:string,expiry_ts:int,added_label:string}
+     */
+    function pelangganExtendUserComment(string $code, int $extendSeconds): array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            throw new InvalidArgumentException('Kode voucher kosong.');
+        }
+        if ($extendSeconds < 60) {
+            throw new InvalidArgumentException('Durasi perpanjangan tidak valid.');
+        }
+
+        $user = pelangganFindHotspotUser($code);
+        if ($user === null) {
+            // Jika pelanggan login via IP-binding, buatkan user hotspot dengan comment masa aktif
+            $newTs  = time() + $extendSeconds;
+            $newDue = date('Y-m-d H:i', $newTs);
+            $prof   = (defined('HOTSPOT_PROFILE') && trim((string) HOTSPOT_PROFILE) !== '')
+                ? trim((string) HOTSPOT_PROFILE)
+                : 'default';
+
+            api('/ip/hotspot/user/add', [
+                '=name=' . $code,
+                '=password=' . $code,
+                '=profile=' . $prof,
+                '=comment=' . $newDue,
+            ]);
+
+            return [
+                'code'        => $code,
+                'old_comment' => '',
+                'new_comment' => $newDue,
+                'expiry_ts'   => $newTs,
+                'added_label' => pelangganFormatDuration($extendSeconds),
+            ];
+        }
+
+        $oldComment = trim((string) ($user['comment'] ?? ''));
+        $oldTs      = pelangganParseDateTimestamp($oldComment);
+        $baseTs     = ($oldTs !== null && $oldTs > time()) ? $oldTs : time();
+        $newTs      = $baseTs + $extendSeconds;
+        $newDue     = date('Y-m-d H:i', $newTs);
+
+        $setArgs = [
+            '=.id=' . (string) $user['.id'],
+            '=comment=' . $newDue,
+        ];
+        // Aktifkan kembali jika sebelumnya disabled
+        if (($user['disabled'] ?? 'false') === 'true') {
+            $setArgs[] = '=disabled=no';
+        }
+
+        api('/ip/hotspot/user/set', $setArgs);
+
+        return [
+            'code'        => $code,
+            'old_comment' => $oldComment,
+            'new_comment' => $newDue,
+            'expiry_ts'   => $newTs,
+            'added_label' => pelangganFormatDuration($extendSeconds),
+        ];
+    }
+}
+
+if (!function_exists('pelangganRedeemSellerVoucher')) {
+    /**
+     * Gunakan voucher dari seller (belum aktif / comment diawali "vc") untuk menambah masa aktif
+     * user pelanggan yang sedang login. Voucher seller lalu dinonaktifkan & ditandai "redeemed->..."
+     * agar tidak bisa dipakai ulang.
+     */
+    function pelangganRedeemSellerVoucher(string $targetCode, string $sellerCode): array
+    {
+        $targetCode = trim($targetCode);
+        $sellerCode = trim($sellerCode);
+
+        if ($targetCode === '' || $sellerCode === '') {
+            throw new InvalidArgumentException('Kode voucher tidak boleh kosong.');
+        }
+        if (strcasecmp($targetCode, $sellerCode) === 0) {
+            throw new RuntimeException('Kode voucher perpanjangan tidak boleh sama dengan kode yang sedang digunakan.');
+        }
+
+        $sellerUser = pelangganFindHotspotUser($sellerCode);
+        if ($sellerUser === null) {
+            throw new RuntimeException('Kode voucher seller tidak ditemukan di router.');
+        }
+        if (($sellerUser['disabled'] ?? 'false') === 'true') {
+            throw new RuntimeException('Voucher seller ini sudah tidak aktif / sudah digunakan.');
+        }
+
+        $sellerComment = trim((string) ($sellerUser['comment'] ?? ''));
+        if (!pelangganIsUnusedComment($sellerComment)) {
+            throw new RuntimeException('Voucher seller ini sudah terpakai atau bukan voucher baru.');
+        }
+
+        $profileName = trim((string) ($sellerUser['profile'] ?? ''));
+        $dbPkg       = pelangganFindDbProfile($profileName);
+        $validity    = trim((string) ($dbPkg['validity'] ?? ''));
+        if ($validity === '') {
+            // Fallback coba ekstrak durasi dari nama profil (mis. "30D", "1H", "24JAM", "7HARI")
+            $validity = $profileName;
+        }
+        $addSeconds = pelangganValidityToSeconds($validity);
+
+        // Tambah masa aktif ke user pelanggan
+        $extend = pelangganExtendUserComment($targetCode, $addSeconds);
+
+        // Tandai voucher seller sudah dipakai agar tidak bisa diredeem dua kali
+        api('/ip/hotspot/user/set', [
+            '=.id=' . (string) $sellerUser['.id'],
+            '=disabled=yes',
+            '=comment=redeemed->' . $targetCode . ' | ' . date('Y-m-d H:i'),
+        ]);
+
+        return [
+            'seller_code'   => $sellerCode,
+            'profile'       => $profileName !== '' ? $profileName : '-',
+            'package_name'  => trim((string) ($dbPkg['name'] ?? $profileName ?: '-')),
+            'added_seconds' => $addSeconds,
+            'added_label'   => $extend['added_label'],
+            'new_comment'   => $extend['new_comment'],
+            'expiry_ts'     => $extend['expiry_ts'],
+        ];
+    }
+}
+
+if (!function_exists('pelangganCreateBindingLogin')) {
+    /**
+     * Daftarkan IP-Binding otomatis dengan comment = kode voucher ketika user belum ada di /ip/hotspot/user.
+     */
+    function pelangganCreateBindingLogin(string $code, string $ip = '', string $mac = ''): array
+    {
+        $code = trim($code);
+        if ($code === '' || strlen($code) < 2 || strlen($code) > 48) {
+            throw new InvalidArgumentException('Kode voucher harus 2–48 karakter.');
+        }
+        if (!preg_match('/^[A-Za-z0-9._-]+$/', $code)) {
+            throw new InvalidArgumentException('Kode voucher hanya boleh huruf, angka, titik, strip, atau garis bawah.');
+        }
+
+        // Cek apakah sudah pernah di-binding dengan comment tersebut
+        $existing = pelangganFindIpBindingByComment($code);
+        if ($existing !== null) {
+            return [
+                'created' => false,
+                'binding' => $existing,
+                'ip'      => trim((string) ($existing['address'] ?? $ip)),
+                'mac'     => strtoupper(trim((string) ($existing['mac-address'] ?? $mac))),
+            ];
+        }
+
+        $detected = pelangganDetectClientNetwork($ip);
+        $useIp    = trim($ip !== '' ? $ip : $detected['ip']);
+        $useMac   = strtoupper(trim($mac !== '' ? $mac : $detected['mac']));
+
+        if ($useIp !== '' && filter_var($useIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            throw new InvalidArgumentException('Format IP Address tidak valid.');
+        }
+        if ($useMac !== '' && !preg_match('/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/', $useMac)) {
+            throw new InvalidArgumentException('Format MAC Address tidak valid (contoh: AA:BB:CC:DD:EE:FF).');
+        }
+        if ($useIp === '' && $useMac === '') {
+            throw new RuntimeException('IP atau MAC perangkat tidak terdeteksi. Silakan isi MAC/IP perangkat Anda.');
+        }
+
+        $args = [
+            '=type=bypassed',
+            '=comment=' . $code,
+        ];
+        if ($useMac !== '') {
+            $args[] = '=mac-address=' . $useMac;
+        }
+        if ($useIp !== '') {
+            $args[] = '=address=' . $useIp;
+        }
+
+        api('/ip/hotspot/ip-binding/add', $args);
+
+        return [
+            'created' => true,
+            'ip'      => $useIp,
+            'mac'     => $useMac,
+            'comment' => $code,
+        ];
+    }
+}

@@ -259,9 +259,72 @@ function settleBuy(array $order): string
         return settleBuyHotspot($order);
     }
 
+    if ($jenis === 'extend') {
+        return settleExtendHotspot($order);
+    }
+
     throw new RuntimeException(
         'Jenis pembelian tidak valid: ' . $jenis
     );
+}
+
+function settleExtendHotspot(array $order): string
+{
+    $code    = trim((string) ($order['client_id'] ?? ''));
+    $paketId = (int) ($order['paket_id'] ?? 0);
+
+    if ($code === '') {
+        throw new RuntimeException('Kode voucher pelanggan tidak valid.');
+    }
+
+    if ($paketId <= 0) {
+        throw new RuntimeException('Paket perpanjangan tidak valid.');
+    }
+
+    $paket = getPaketById($paketId);
+    if ($paket === null) {
+        throw new RuntimeException('Paket tidak ditemukan di database.');
+    }
+
+    $extendSeconds = function_exists('paketDurationSeconds')
+        ? paketDurationSeconds($paket)
+        : 86400;
+
+    $helperFile = __DIR__ . '/../Pelanggan/helpers.php';
+    if (is_file($helperFile)) {
+        require_once $helperFile;
+        $extendSeconds = pelangganValidityToSeconds((string) ($paket['validity'] ?? ''));
+        withRouterLock(static function () use ($code, $extendSeconds): void {
+            pelangganExtendUserComment($code, $extendSeconds);
+        });
+        return $code;
+    }
+
+    withRouterLock(static function () use ($code, $extendSeconds): void {
+        $rows = api('/ip/hotspot/user/print', ['?name=' . $code]);
+        $user = null;
+        foreach ($rows as $row) {
+            if (trim((string) ($row['name'] ?? '')) === $code) {
+                $user = $row;
+                break;
+            }
+        }
+        if ($user === null) {
+            throw new RuntimeException('User hotspot tidak ditemukan: ' . $code);
+        }
+        $comment  = trim((string) ($user['comment'] ?? ''));
+        $isUnused = preg_match('/^vc(\b|[-_\s|])/i', $comment) === 1;
+        $oldTs    = !$isUnused ? strtotime($comment) : false;
+        $baseTs   = ($oldTs !== false && $oldTs > time()) ? $oldTs : time();
+        $newDue   = date('Y-m-d H:i', $baseTs + max(60, $extendSeconds));
+
+        api('/ip/hotspot/user/set', [
+            '=.id=' . (string) $user['.id'],
+            '=comment=' . $newDue,
+        ]);
+    });
+
+    return $code;
 }
 
 function settleBuyHotspot(array $order): string
