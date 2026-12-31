@@ -349,6 +349,14 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       </div>
     </div>
 
+    <div class="card" style="margin-top:12px;padding:16px">
+      <a class="btn btn-apk" style="margin-top:0" href="<?= htmlspecialchars($apkUrl, ENT_QUOTES, 'UTF-8') ?>" download="KWHotspot-Pelanggan.apk">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download Aplikasi Android (APK)
+      </a>
+      <p class="apk-note">Pasang di HP untuk cek voucher &amp; perpanjang lebih cepat</p>
+    </div>
+
     <?php if ($waAdmin !== ''): ?>
     <div class="foot">Butuh bantuan? <a href="https://wa.me/<?= preg_replace('/\D+/', '', $waAdmin) ?>" target="_blank" rel="noopener" style="color:var(--primary);font-weight:700;text-decoration:none">Hubungi Admin WA</a></div>
     <?php else: ?>
