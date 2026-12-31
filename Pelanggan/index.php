@@ -502,6 +502,52 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     }
   }
 
+  // Deteksi IP lokal (RFC1918) via WebRTC walaupun portal dibuka secara online
+  function isPrivateIpv4(ip){
+    const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(String(ip || ''));
+    if(!m) return false;
+    const a = Number(m[1]), b = Number(m[2]);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+
+  let cachedLocalIp = '';
+  function detectLocalIp(){
+    if(cachedLocalIp) return Promise.resolve(cachedLocalIp);
+    const RTCPC = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
+    if(!RTCPC) return Promise.resolve('');
+    return new Promise((resolve) => {
+      let done = false;
+      let pc = null;
+      const finish = (ip) => {
+        if(done) return;
+        done = true;
+        if(ip) cachedLocalIp = ip;
+        try { if(pc) pc.close(); } catch (_) {}
+        resolve(ip || '');
+      };
+      const timer = setTimeout(() => finish(''), 800);
+      try{
+        pc = new RTCPC({iceServers: []});
+        pc.createDataChannel('');
+        pc.onicecandidate = (ev) => {
+          if(!ev || !ev.candidate || !ev.candidate.candidate) return;
+          const matches = ev.candidate.candidate.match(/(?:\d{1,3}\.){3}\d{1,3}/g) || [];
+          const priv = matches.find(isPrivateIpv4);
+          if(priv){
+            clearTimeout(timer);
+            finish(priv);
+          }
+        };
+        pc.createOffer()
+          .then((offer) => pc.setLocalDescription(offer))
+          .catch(() => { clearTimeout(timer); finish(''); });
+      } catch (_) {
+        clearTimeout(timer);
+        finish('');
+      }
+    });
+  }
+
   // LOGIN
   $('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -513,9 +559,14 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     const btn = $('loginBtn');
     btn.disabled = true; btn.textContent = 'Memeriksa...';
     try{
-      const {data} = await req('login', {method:'POST', body: JSON.stringify({code})});
+      const localIp = await detectLocalIp();
+      const payload = localIp ? {code, ip: localIp, auto_bind: true} : {code, auto_bind: true};
+      const {data} = await req('login', {method:'POST', body: JSON.stringify(payload)});
       if(data.ok && data.pelanggan){
         renderDash(data.pelanggan);
+        if(data.message && data.mode === 'auto-binding'){
+          showAlert($('dashAlert'), data.message, 'ok');
+        }
         return;
       }
       if(data.need_binding){
@@ -703,7 +754,9 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     }
     if(!silent) showAlert($('loginAlert'), '');
     try{
-      const {data} = await req('auto_login', {method:'GET'});
+      const localIp = await detectLocalIp();
+      const extraQ = localIp ? `&ip=${encodeURIComponent(localIp)}` : '';
+      const {data} = await req('auto_login', {method:'GET'}, extraQ);
       if(data.ok && data.pelanggan){
         if(data.code) $('voucherCode').value = data.code;
         renderDash(data.pelanggan);
@@ -712,7 +765,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       }
       if(!silent){
         const det = data.detected || {};
-        const info = [det.ip ? `IP: ${det.ip}` : '', det.mac ? `MAC: ${det.mac}` : ''].filter(Boolean).join(' · ');
+        const ipLabel = det.local_ip
+          ? `IP Lokal: ${det.local_ip}` + (det.public_ip ? ` · Publik: ${det.public_ip}` : '')
+          : (det.ip ? `IP: ${det.ip}` : '');
+        const info = [ipLabel, det.mac ? `MAC: ${det.mac}` : ''].filter(Boolean).join(' · ');
         const msg = (data.message || 'Belum ada voucher yang ter-binding.') + (info ? ` (${info})` : '');
         showAlert($('loginAlert'), msg, 'info');
       }

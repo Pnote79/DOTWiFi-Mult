@@ -210,33 +210,46 @@ try {
                 pelangganJson(['ok' => false, 'message' => 'Format kode voucher tidak valid.'], 400);
             }
 
-            $data = withRouterLock(static fn() => pelangganBuildDashboard($code));
+            $hintIp   = trim((string) ($body['ip'] ?? ''));
+            $hintMac  = strtoupper(trim((string) ($body['mac'] ?? '')));
+            $autoBind = !array_key_exists('auto_bind', $body) || !empty($body['auto_bind']);
 
-            if ($data !== null) {
+            $result = withRouterLock(static function () use ($code, $hintIp, $hintMac, $autoBind): array {
+                $detected = pelangganDetectClientNetwork($hintIp);
+                $useIp    = trim((string) ($detected['ip'] ?? ''));
+                $useMac   = strtoupper(trim($hintMac !== '' ? $hintMac : (string) ($detected['mac'] ?? '')));
+                $data     = pelangganBuildDashboard($code);
+                $bind     = null;
+
+                if ($autoBind && ($useIp !== '' || $useMac !== '')) {
+                    try {
+                        $bind = pelangganCreateBindingLogin($code, $useIp, $useMac);
+                        if (!empty($bind['created']) || $data === null) {
+                            $data = pelangganBuildDashboard($code);
+                        }
+                    } catch (Throwable) {
+                        // Jika binding gagal (mis. validasi IP/MAC) tapi user ada di router, tetap izinkan login
+                    }
+                }
+
+                return [
+                    'detected' => $detected,
+                    'data'     => $data,
+                    'bind'     => $bind,
+                ];
+            });
+
+            if ($result['data'] !== null) {
                 $_SESSION['pelanggan_code'] = $code;
+                $createdBind = !empty($result['bind']['created']);
                 pelangganJson([
                     'ok'        => true,
-                    'mode'      => $data['source'],
-                    'message'   => 'Login berhasil.',
-                    'pelanggan' => $data,
-                ]);
-            }
-
-            // Kode belum ada di /ip/hotspot/user maupun /ip/hotspot/ip-binding
-            // Deteksi IP/MAC perangkat dari router untuk auto-binding
-            $detected = withRouterLock(static fn() => pelangganDetectClientNetwork());
-            $autoBind = !empty($body['auto_bind']);
-
-            if ($autoBind && ($detected['ip'] !== '' || $detected['mac'] !== '')) {
-                $bind = withRouterLock(static fn() => pelangganCreateBindingLogin($code, $detected['ip'], $detected['mac']));
-                $_SESSION['pelanggan_code'] = $code;
-                $fresh = withRouterLock(static fn() => pelangganBuildDashboard($code));
-                pelangganJson([
-                    'ok'        => true,
-                    'mode'      => 'auto-binding',
-                    'message'   => 'Kode belum terdaftar, perangkat berhasil di-binding otomatis dan langsung login.',
-                    'binding'   => $bind,
-                    'pelanggan' => $fresh,
+                    'mode'      => $createdBind ? 'auto-binding' : (string) ($result['data']['source'] ?? 'hotspot-user'),
+                    'message'   => $createdBind
+                        ? 'Login berhasil! Perangkat otomatis di-binding dengan comment ' . $code . '.'
+                        : 'Login berhasil.',
+                    'binding'   => $result['bind'],
+                    'pelanggan' => $result['data'],
                 ]);
             }
 
@@ -244,8 +257,8 @@ try {
                 'ok'           => false,
                 'need_binding' => true,
                 'code'         => $code,
-                'detected'     => $detected,
-                'message'      => 'Kode voucher belum ditemukan di router. Anda bisa langsung login dengan auto-binding perangkat ini.',
+                'detected'     => $result['detected'],
+                'message'      => 'Kode voucher belum ditemukan di router dan IP/MAC belum terdeteksi. Silakan isi IP/MAC untuk auto-binding.',
             ]);
             break;
 

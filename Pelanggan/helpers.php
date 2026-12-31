@@ -199,20 +199,98 @@ if (!function_exists('pelangganValidityToSeconds')) {
     }
 }
 
-if (!function_exists('pelangganClientIp')) {
-    function pelangganClientIp(): string
+if (!function_exists('pelangganIsPrivateIpv4')) {
+    /**
+     * Cek apakah IPv4 termasuk IP lokal/privat (RFC 1918: 10.x, 172.16-31.x, 192.168.x).
+     */
+    function pelangganIsPrivateIpv4(string $ip): bool
     {
-        $candidates = [
-            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
-            $_SERVER['HTTP_X_REAL_IP'] ?? '',
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            return false;
+        }
+        $long = ip2long($ip);
+        if ($long === false) {
+            return false;
+        }
+        $u = sprintf('%u', $long);
+        $num = (float) $u;
+        // 10.0.0.0 - 10.255.255.255
+        if ($num >= 167772160 && $num <= 184549375) {
+            return true;
+        }
+        // 172.16.0.0 - 172.31.255.255
+        if ($num >= 2886729728 && $num <= 2887778303) {
+            return true;
+        }
+        // 192.168.0.0 - 192.168.255.255
+        if ($num >= 3232235520 && $num <= 3232301055) {
+            return true;
+        }
+        return false;
+    }
+}
+
+if (!function_exists('pelangganClientIpCandidates')) {
+    /**
+     * Kumpulkan kandidat IPv4 dari parameter eksplisit & header HTTP.
+     * Urutan prioritas: IP lokal/privat dulu, baru IP publik.
+     *
+     * @return array{local:string[],public:string[],ordered:string[]}
+     */
+    function pelangganClientIpCandidates(string $preferredIp = ''): array
+    {
+        $rawSources = [
+            $preferredIp,
             $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
+            $_SERVER['HTTP_X_REAL_IP'] ?? '',
+            $_SERVER['HTTP_CLIENT_IP'] ?? '',
+            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
             $_SERVER['REMOTE_ADDR'] ?? '',
         ];
-        foreach ($candidates as $raw) {
-            $ip = trim(explode(',', (string) $raw, 2)[0]);
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-                return $ip;
+
+        $local  = [];
+        $public = [];
+        $other  = [];
+        $seen   = [];
+
+        foreach ($rawSources as $raw) {
+            foreach (explode(',', (string) $raw) as $part) {
+                $ip = trim($part);
+                if ($ip === '' || isset($seen[$ip])) {
+                    continue;
+                }
+                if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                    continue;
+                }
+                $seen[$ip] = true;
+                if (pelangganIsPrivateIpv4($ip)) {
+                    $local[] = $ip;
+                } elseif (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
+                    $public[] = $ip;
+                } else {
+                    $other[] = $ip;
+                }
             }
+        }
+
+        $ordered = array_values(array_merge($local, $public, $other));
+        return [
+            'local'   => $local,
+            'public'  => $public,
+            'ordered' => $ordered,
+        ];
+    }
+}
+
+if (!function_exists('pelangganClientIp')) {
+    /**
+     * Ambil IP klien dengan prioritas: IP lokal/privat dulu, lalu IP publik.
+     */
+    function pelangganClientIp(string $preferredIp = ''): string
+    {
+        $cands = pelangganClientIpCandidates($preferredIp);
+        if (!empty($cands['ordered'])) {
+            return $cands['ordered'][0];
         }
         return trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
     }
@@ -220,59 +298,82 @@ if (!function_exists('pelangganClientIp')) {
 
 if (!function_exists('pelangganDetectClientNetwork')) {
     /**
-     * Deteksi IP, MAC, Lokasi/Host, dan info perangkat HP dari MikroTik berdasarkan IP pengunjung.
-     * @return array{ip:string,mac:string,server:string,arp_comment:string,interface:string}
+     * Deteksi IP, MAC, Lokasi/Host, dan info perangkat HP dari MikroTik.
+     * Memprioritaskan IP lokal/privat terlebih dahulu, baru IP publik (walaupun dibuka online).
+     * @return array{ip:string,ip_type:string,local_ip:string,public_ip:string,mac:string,server:string,arp_comment:string,interface:string}
      */
     function pelangganDetectClientNetwork(string $ip = ''): array
     {
-        $ip = trim($ip !== '' ? $ip : pelangganClientIp());
+        $cands    = pelangganClientIpCandidates($ip);
+        $localIp  = $cands['local'][0] ?? '';
+        $publicIp = $cands['public'][0] ?? '';
+        $primary  = $cands['ordered'][0] ?? trim($ip !== '' ? $ip : pelangganClientIp());
+
         $result = [
-            'ip'          => $ip,
+            'ip'          => $primary,
+            'ip_type'     => $primary !== '' ? (pelangganIsPrivateIpv4($primary) ? 'local' : 'public') : '',
+            'local_ip'    => $localIp,
+            'public_ip'   => $publicIp,
             'mac'         => '',
             'server'      => '',
             'arp_comment' => '',
             'interface'   => '',
         ];
 
-        if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+        $orderedIps = $cands['ordered'];
+        if ($orderedIps === []) {
             return $result;
         }
 
-        try {
-            $hosts = api('/ip/hotspot/host/print', ['?address=' . $ip]);
-            if (!empty($hosts[0])) {
-                $result['mac']    = strtoupper(trim((string) ($hosts[0]['mac-address'] ?? '')));
-                $result['server'] = trim((string) ($hosts[0]['server'] ?? ''));
-            }
-        } catch (Throwable) {
-            // abaikan
-        }
+        // Cari kecocokan di router berurutan: IP lokal dulu, baru IP publik
+        foreach ($orderedIps as $candIp) {
+            $matchedThisIp = false;
 
-        try {
-            $arps = api('/ip/arp/print', ['?address=' . $ip]);
-            if (!empty($arps[0])) {
-                if ($result['mac'] === '') {
-                    $result['mac'] = strtoupper(trim((string) ($arps[0]['mac-address'] ?? '')));
-                }
-                $result['arp_comment'] = trim((string) ($arps[0]['comment'] ?? ''));
-                $result['interface']   = trim((string) ($arps[0]['interface'] ?? ''));
-            }
-        } catch (Throwable) {
-            // abaikan
-        }
-
-        // Cek /ip/hotspot/active sebagai tambahan deteksi MAC & IP
-        if ($result['mac'] === '') {
             try {
-                $actives = api('/ip/hotspot/active/print', ['?address=' . $ip]);
-                if (!empty($actives[0])) {
-                    $result['mac'] = strtoupper(trim((string) ($actives[0]['mac-address'] ?? '')));
-                    if ($result['server'] === '') {
-                        $result['server'] = trim((string) ($actives[0]['server'] ?? ''));
-                    }
+                $hosts = api('/ip/hotspot/host/print', ['?address=' . $candIp]);
+                if (!empty($hosts[0])) {
+                    $result['mac']    = strtoupper(trim((string) ($hosts[0]['mac-address'] ?? '')));
+                    $result['server'] = trim((string) ($hosts[0]['server'] ?? ''));
+                    $matchedThisIp    = true;
                 }
             } catch (Throwable) {
                 // abaikan
+            }
+
+            try {
+                $arps = api('/ip/arp/print', ['?address=' . $candIp]);
+                if (!empty($arps[0])) {
+                    if ($result['mac'] === '') {
+                        $result['mac'] = strtoupper(trim((string) ($arps[0]['mac-address'] ?? '')));
+                    }
+                    $result['arp_comment'] = trim((string) ($arps[0]['comment'] ?? ''));
+                    $result['interface']   = trim((string) ($arps[0]['interface'] ?? ''));
+                    $matchedThisIp         = true;
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+
+            // Cek /ip/hotspot/active sebagai tambahan deteksi MAC & server
+            if ($result['mac'] === '') {
+                try {
+                    $actives = api('/ip/hotspot/active/print', ['?address=' . $candIp]);
+                    if (!empty($actives[0])) {
+                        $result['mac'] = strtoupper(trim((string) ($actives[0]['mac-address'] ?? '')));
+                        if ($result['server'] === '') {
+                            $result['server'] = trim((string) ($actives[0]['server'] ?? ''));
+                        }
+                        $matchedThisIp = true;
+                    }
+                } catch (Throwable) {
+                    // abaikan
+                }
+            }
+
+            if ($matchedThisIp) {
+                $result['ip']      = $candIp;
+                $result['ip_type'] = pelangganIsPrivateIpv4($candIp) ? 'local' : 'public';
+                break;
             }
         }
 
@@ -283,14 +384,16 @@ if (!function_exists('pelangganDetectClientNetwork')) {
 if (!function_exists('pelangganFindBoundCodeByClient')) {
     /**
      * Cari kode voucher otomatis dari IP atau MAC perangkat yang sudah terdaftar
-     * di /ip/hotspot/ip-binding (prioritas MAC lalu IP) atau sesi aktif /ip/hotspot/active.
+     * di /ip/hotspot/ip-binding (prioritas MAC lalu IP lokal -> IP publik)
+     * atau sesi aktif /ip/hotspot/active.
      *
      * @return array{found:bool,code:string,source:string,matched:string,detected:array,binding:?array}
      */
     function pelangganFindBoundCodeByClient(string $ip = '', string $mac = ''): array
     {
+        $cands    = pelangganClientIpCandidates($ip);
         $detected = pelangganDetectClientNetwork($ip);
-        $useIp    = trim($ip !== '' ? $ip : ($detected['ip'] ?? ''));
+        $useIp    = trim((string) ($detected['ip'] ?? ''));
         $useMac   = strtoupper(trim($mac !== '' ? $mac : ($detected['mac'] ?? '')));
         if ($useMac === '00:00:00:00:00:00') {
             $useMac = '';
@@ -298,6 +401,12 @@ if (!function_exists('pelangganFindBoundCodeByClient')) {
 
         $detected['ip']  = $useIp;
         $detected['mac'] = $useMac;
+
+        // Urutan IP pencarian: IP lokal dulu, lalu IP publik
+        $searchIps = $cands['ordered'];
+        if ($useIp !== '' && !in_array($useIp, $searchIps, true)) {
+            array_unshift($searchIps, $useIp);
+        }
 
         $isValidCode = static function (string $val): bool {
             $v = trim($val);
@@ -330,22 +439,25 @@ if (!function_exists('pelangganFindBoundCodeByClient')) {
             }
         }
 
-        // 2. Cek /ip/hotspot/ip-binding berdasarkan IP (address lalu to-address)
-        if ($useIp !== '' && filter_var($useIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+        // 2. Cek /ip/hotspot/ip-binding berdasarkan IP (lokal dulu, baru publik)
+        foreach ($searchIps as $candIp) {
+            $ipTag = pelangganIsPrivateIpv4($candIp) ? 'ip-lokal' : 'ip-publik';
             foreach (['address', 'to-address'] as $field) {
                 try {
-                    $rows = api('/ip/hotspot/ip-binding/print', ['?' . $field . '=' . $useIp]);
+                    $rows = api('/ip/hotspot/ip-binding/print', ['?' . $field . '=' . $candIp]);
                     foreach ($rows as $row) {
                         if (($row['disabled'] ?? 'false') === 'true') {
                             continue;
                         }
                         $cmt = trim((string) ($row['comment'] ?? ''));
                         if ($isValidCode($cmt)) {
+                            $detected['ip']      = $candIp;
+                            $detected['ip_type'] = pelangganIsPrivateIpv4($candIp) ? 'local' : 'public';
                             return [
                                 'found'    => true,
                                 'code'     => $cmt,
                                 'source'   => 'ip-binding',
-                                'matched'  => 'ip',
+                                'matched'  => $ipTag,
                                 'detected' => $detected,
                                 'binding'  => $row,
                             ];
@@ -357,7 +469,7 @@ if (!function_exists('pelangganFindBoundCodeByClient')) {
             }
         }
 
-        // 3. Fallback: cek sesi login aktif di /ip/hotspot/active berdasarkan MAC atau IP
+        // 3. Fallback: cek sesi login aktif di /ip/hotspot/active berdasarkan MAC atau IP (lokal dulu, baru publik)
         if ($useMac !== '') {
             try {
                 $rows = api('/ip/hotspot/active/print', ['?mac-address=' . $useMac]);
@@ -379,17 +491,20 @@ if (!function_exists('pelangganFindBoundCodeByClient')) {
             }
         }
 
-        if ($useIp !== '' && filter_var($useIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+        foreach ($searchIps as $candIp) {
+            $ipTag = pelangganIsPrivateIpv4($candIp) ? 'ip-lokal' : 'ip-publik';
             try {
-                $rows = api('/ip/hotspot/active/print', ['?address=' . $useIp]);
+                $rows = api('/ip/hotspot/active/print', ['?address=' . $candIp]);
                 foreach ($rows as $row) {
                     $u = trim((string) ($row['user'] ?? ''));
                     if ($isValidCode($u)) {
+                        $detected['ip']      = $candIp;
+                        $detected['ip_type'] = pelangganIsPrivateIpv4($candIp) ? 'local' : 'public';
                         return [
                             'found'    => true,
                             'code'     => $u,
                             'source'   => 'hotspot-active',
-                            'matched'  => 'ip',
+                            'matched'  => $ipTag,
                             'detected' => $detected,
                             'binding'  => null,
                         ];
