@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "online.kwhotspot.pelanggan.app-release-5:/values_values.arsc.flat",
+            "map": [
+                {
+                    "source": "C:\\Users\\ASUS\\Desktop\\assets\\DOiTWIFi - PHP\\android-pelanggan\\app\\src\\main\\res\\values\\strings.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "56",
+                        "endOffsets": "107"
+                    }
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,2 @@
+online.kwhotspot.pelanggan.MainActivity
+online.kwhotspot.pelanggan.MainActivity: MainActivity()

@@ -244,18 +244,24 @@ try {
                 $_SESSION['pelanggan_code'] = $code;
                 $createdBind = !empty($result['bind']['created']);
                 $activated   = !empty($result['bind']['activation']['activated']);
+                $queued      = !empty($result['bind']['queue']['created']);
                 $newDue      = (string) ($result['bind']['activation']['new_comment'] ?? '');
-                $msg         = 'Login berhasil.';
-                if ($createdBind && $activated && $newDue !== '') {
-                    $msg = 'Login berhasil! Perangkat otomatis di-binding (comment: ' . $code . ') & masa aktif diset ke ' . $newDue . '.';
-                } elseif ($createdBind) {
-                    $msg = 'Login berhasil! Perangkat otomatis di-binding dengan comment ' . $code . '.';
-                } elseif ($activated && $newDue !== '') {
-                    $msg = 'Login berhasil! Masa aktif diaktifkan sesuai profil hingga ' . $newDue . '.';
+                $parts       = [];
+                if ($createdBind) {
+                    $parts[] = 'binding MAC (server=all, comment: ' . $code . ')';
                 }
+                if ($activated && $newDue !== '') {
+                    $parts[] = 'masa aktif diset hingga ' . $newDue;
+                }
+                if ($queued) {
+                    $parts[] = 'ditambahkan ke Simple Queue (parent: 4.HOTSPOT)';
+                }
+                $msg = $parts !== []
+                    ? 'Login berhasil! Otomatis: ' . implode(', ', $parts) . '.'
+                    : 'Login berhasil.';
                 pelangganJson([
                     'ok'        => true,
-                    'mode'      => ($createdBind || $activated) ? 'auto-binding' : (string) ($result['data']['source'] ?? 'hotspot-user'),
+                    'mode'      => ($createdBind || $activated || $queued) ? 'auto-binding' : (string) ($result['data']['source'] ?? 'hotspot-user'),
                     'message'   => $msg,
                     'binding'   => $result['bind'],
                     'pelanggan' => $result['data'],

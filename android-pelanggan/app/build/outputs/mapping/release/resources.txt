@@ -1,0 +1,29 @@
+android.content.res.Resources#getIdentifier present: false
+Web content present: true
+Referenced Strings:
+tel
+Cookie
+tel:081328969125
+081328969125
+http
+https://info.kwhotspot.online/Pelanggan
+whatsapp
+android.intent.action.VIEW
+http://192.168.45.252/Pelanggan
+GET
+wa.me
+download
+api.whatsapp.com
+android.intent.action.DIAL
+mailto
+@drawable/ic_launcher_vector : reachable=false
+@mipmap/ic_launcher : reachable=true
+    @drawable/ic_launcher_vector
+@string/app_name : reachable=true
+
+The root reachable resources are:
+ mipmap:ic_launcher:2130837504
+ string:app_name:2130903040
+Unused resources are: 
+
+Resource shrinking did not work (grew from 2809 to 2881); using original instead

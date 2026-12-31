@@ -52,6 +52,7 @@ if (!empty($_GET['r'])) {
 $scriptName   = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/Pelanggan/index.php'));
 $pelangganDir = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
 $apiBase      = $pelangganDir . '/api.php';
+$apkUrl       = $pelangganDir . '/download_apk.php';
 $initialLoggedIn = !empty($_SESSION['pelanggan_code']);
 $initialCode = htmlspecialchars((string) ($_SESSION['pelanggan_code'] ?? ''), ENT_QUOTES, 'UTF-8');
 $waAdmin = htmlspecialchars(defined('ROUTER_WA_ADMIN') ? (string) ROUTER_WA_ADMIN : '', ENT_QUOTES, 'UTF-8');
@@ -125,6 +126,9 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .btn-soft{background:var(--surface-2);color:var(--text);border:1px solid var(--border)}
 .btn-soft:hover:not(:disabled){background:#e2e8f0}
 .btn-ok{background:var(--ok);color:#fff}
+.btn-apk{margin-top:10px;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;text-decoration:none;border:1px solid rgba(56,189,248,.35);box-shadow:0 8px 18px -10px rgba(15,23,42,.55)}
+.btn-apk:hover{filter:brightness(1.08)}
+.apk-note{margin:8px 0 0;font-size:11.5px;color:var(--muted);text-align:center}
 
 /* Alerts */
 .alert{padding:11px 13px;border-radius:12px;font-size:13px;font-weight:500;margin-bottom:14px;border:1px solid transparent}
@@ -232,6 +236,12 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       </form>
 
       <button id="autoLoginBtn" class="btn btn-soft" type="button" style="margin-top:8px">Deteksi Otomatis (IP / MAC Binding)</button>
+
+      <a class="btn btn-apk" href="<?= htmlspecialchars($apkUrl, ENT_QUOTES, 'UTF-8') ?>" download="KWHotspot-Pelanggan.apk">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download Aplikasi Android (APK)
+      </a>
+      <p class="apk-note">Akses lebih cepat dari HP · Otomatis lokal &amp; online</p>
 
       <!-- Auto-Binding Box jika kode belum ada di /ip/hotspot/user -->
       <div id="bindBox" class="bind-box hidden">

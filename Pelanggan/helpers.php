@@ -1094,10 +1094,102 @@ if (!function_exists('pelangganActivateUserCommentByProfile')) {
     }
 }
 
+if (!function_exists('pelangganEnsureSimpleQueue')) {
+    /**
+     * Tambahkan entri ke /queue/simple dengan parent "4.HOTSPOT" sesuai profil user hotspot.
+     *
+     * @return array{created:bool,name?:string,target?:string,parent?:string,max_limit?:string,comment?:string,reason?:string}
+     */
+    function pelangganEnsureSimpleQueue(string $code, string $ip, ?array $activation = null, string $parent = '4.HOTSPOT'): array
+    {
+        $code = trim($code);
+        $ip   = trim($ip);
+
+        if ($code === '') {
+            return ['created' => false, 'reason' => 'empty_code'];
+        }
+        if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            return ['created' => false, 'reason' => 'invalid_ip'];
+        }
+
+        $target = $ip . '/32';
+
+        // Cek apakah sudah ada queue dengan nama kode voucher atau target IP tersebut
+        try {
+            $byName = api('/queue/simple/print', ['?name=' . $code]);
+            if (!empty($byName[0])) {
+                return [
+                    'created' => false,
+                    'reason'  => 'already_exists',
+                    'name'    => trim((string) ($byName[0]['name'] ?? $code)),
+                    'target'  => trim((string) ($byName[0]['target'] ?? $target)),
+                    'parent'  => trim((string) ($byName[0]['parent'] ?? $parent)),
+                ];
+            }
+            $byTarget = api('/queue/simple/print', ['?target=' . $target]);
+            if (!empty($byTarget[0])) {
+                return [
+                    'created' => false,
+                    'reason'  => 'target_exists',
+                    'name'    => trim((string) ($byTarget[0]['name'] ?? '')),
+                    'target'  => trim((string) ($byTarget[0]['target'] ?? $target)),
+                    'parent'  => trim((string) ($byTarget[0]['parent'] ?? $parent)),
+                ];
+            }
+        } catch (Throwable) {
+            // lanjut coba add
+        }
+
+        // Ambil comment masa aktif & max-limit dari user/profile hotspot jika tersedia
+        $user         = pelangganFindHotspotUser($code);
+        $queueComment = trim((string) ($activation['new_comment'] ?? ($user['comment'] ?? '')));
+        if ($queueComment === '') {
+            $queueComment = $code;
+        }
+
+        $maxLimit    = '';
+        $profileName = trim((string) ($activation['profile'] ?? ($user['profile'] ?? '')));
+        if ($profileName !== '') {
+            try {
+                $profRows = api('/ip/hotspot/user/profile/print', ['?name=' . $profileName]);
+                if (!empty($profRows[0]['rate-limit'])) {
+                    $rawRate  = trim((string) $profRows[0]['rate-limit']);
+                    $maxLimit = trim(explode(' ', $rawRate, 2)[0]);
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        $args = [
+            '=name=' . $code,
+            '=target=' . $target,
+            '=parent=' . $parent,
+            '=comment=' . $queueComment,
+        ];
+        if ($maxLimit !== '') {
+            $args[] = '=max-limit=' . $maxLimit;
+        }
+
+        api('/queue/simple/add', $args);
+
+        return [
+            'created'   => true,
+            'name'      => $code,
+            'target'    => $target,
+            'parent'    => $parent,
+            'max_limit' => $maxLimit,
+            'comment'   => $queueComment,
+        ];
+    }
+}
+
 if (!function_exists('pelangganCreateBindingLogin')) {
     /**
-     * Daftarkan IP-Binding otomatis dengan comment = kode voucher ketika user belum ada di /ip/hotspot/user.
-     * Setelah binding berhasil, otomatis mengaktifkan comment masa aktif /ip/hotspot/user sesuai profile.
+     * Daftarkan IP-Binding otomatis (cukup MAC, server=all, type=bypassed, comment=kode voucher).
+     * Setelah binding berhasil:
+     *   1. Aktifkan comment masa aktif /ip/hotspot/user sesuai profile.
+     *   2. Tambahkan otomatis ke /queue/simple dengan parent "4.HOTSPOT".
      */
     function pelangganCreateBindingLogin(string $code, string $ip = '', string $mac = ''): array
     {
@@ -1109,6 +1201,10 @@ if (!function_exists('pelangganCreateBindingLogin')) {
             throw new InvalidArgumentException('Kode voucher hanya boleh huruf, angka, titik, strip, atau garis bawah.');
         }
 
+        $detected = pelangganDetectClientNetwork($ip);
+        $useIp    = trim($ip !== '' ? $ip : $detected['ip']);
+        $useMac   = strtoupper(trim($mac !== '' ? $mac : $detected['mac']));
+
         // Cek apakah sudah pernah di-binding dengan comment tersebut
         $existing = pelangganFindIpBindingByComment($code);
         if ($existing !== null) {
@@ -1118,18 +1214,24 @@ if (!function_exists('pelangganCreateBindingLogin')) {
             } catch (Throwable) {
                 // abaikan
             }
+            $queue = null;
+            if ($useIp !== '') {
+                try {
+                    $queue = pelangganEnsureSimpleQueue($code, $useIp, $activation, '4.HOTSPOT');
+                } catch (Throwable) {
+                    // abaikan
+                }
+            }
             return [
                 'created'    => false,
                 'binding'    => $existing,
-                'ip'         => trim((string) ($existing['address'] ?? $ip)),
-                'mac'        => strtoupper(trim((string) ($existing['mac-address'] ?? $mac))),
+                'ip'         => $useIp !== '' ? $useIp : trim((string) ($existing['address'] ?? '')),
+                'mac'        => strtoupper(trim((string) ($existing['mac-address'] ?? $useMac))),
+                'server'     => trim((string) ($existing['server'] ?? 'all')),
                 'activation' => $activation,
+                'queue'      => $queue,
             ];
         }
-
-        $detected = pelangganDetectClientNetwork($ip);
-        $useIp    = trim($ip !== '' ? $ip : $detected['ip']);
-        $useMac   = strtoupper(trim($mac !== '' ? $mac : $detected['mac']));
 
         if ($useIp !== '' && filter_var($useIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
             throw new InvalidArgumentException('Format IP Address tidak valid.');
@@ -1141,14 +1243,15 @@ if (!function_exists('pelangganCreateBindingLogin')) {
             throw new RuntimeException('IP atau MAC perangkat tidak terdeteksi. Silakan isi MAC/IP perangkat Anda.');
         }
 
+        // Binding cukup MAC dengan server=all (fallback address hanya jika MAC kosong)
         $args = [
             '=type=bypassed',
+            '=server=all',
             '=comment=' . $code,
         ];
         if ($useMac !== '') {
             $args[] = '=mac-address=' . $useMac;
-        }
-        if ($useIp !== '') {
+        } elseif ($useIp !== '') {
             $args[] = '=address=' . $useIp;
         }
 
@@ -1161,12 +1264,23 @@ if (!function_exists('pelangganCreateBindingLogin')) {
             // abaikan
         }
 
+        $queue = null;
+        if ($useIp !== '') {
+            try {
+                $queue = pelangganEnsureSimpleQueue($code, $useIp, $activation, '4.HOTSPOT');
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
         return [
             'created'    => true,
             'ip'         => $useIp,
             'mac'        => $useMac,
+            'server'     => 'all',
             'comment'    => $code,
             'activation' => $activation,
+            'queue'      => $queue,
         ];
     }
 }

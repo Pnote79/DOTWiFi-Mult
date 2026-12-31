@@ -1,0 +1,135 @@
+# compiler: R8
+# compiler_version: 8.5.35
+# min_api: 24
+# common_typos_disable
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+# pg_map_id: 59cfc6f
+# pg_map_hash: SHA-256 59cfc6fe0e257ff8b73a37264b94c72525184e907d4c79a70a09e89d5b4b1f12
+online.kwhotspot.pelanggan.MainActivity -> online.kwhotspot.pelanggan.MainActivity:
+# {"id":"sourceFile","fileName":"MainActivity.java"}
+    android.webkit.WebView webView -> a
+    android.widget.LinearLayout loadingView -> b
+    android.widget.TextView loadingStatus -> c
+    android.widget.TextView loadingSub -> d
+    android.widget.ScrollView errorView -> e
+    android.widget.TextView errorTitle -> f
+    android.widget.TextView errorDetail -> g
+    android.widget.TextView errorHint -> h
+    java.util.concurrent.ExecutorService executor -> i
+    android.os.Handler mainHandler -> j
+    int currentServerIndex -> k
+    boolean pageLoadedOnce -> l
+    long lastBackPressMs -> m
+    android.webkit.ValueCallback filePathCallback -> n
+    java.lang.String[] SERVER_URLS -> o
+    java.lang.String[] SERVER_LABELS -> p
+    int[] SERVER_TIMEOUTS -> q
+    1:1:int dp(int):0:0 -> a
+    1:1:android.widget.Button makeButton(java.lang.String,java.lang.String,java.lang.Runnable):0:0 -> b
+    1:1:android.graphics.drawable.GradientDrawable roundRect(java.lang.String,int,java.lang.String,int):0:0 -> c
+    1:1:void showAllFailedWarning():0:0 -> d
+    1:1:void startSequentialConnect(int):0 -> d
+    2:2:void startSequentialConnect(int):0:0 -> d
+    1:1:void setupWebView():0:0 -> onCreate
+    1:1:void onCreate(android.os.Bundle):0 -> onCreate
+    2:2:void onCreate(android.os.Bundle):0:0 -> onCreate
+    3:3:android.widget.LinearLayout buildLoadingOverlay():0:0 -> onCreate
+    3:3:void onCreate(android.os.Bundle):0 -> onCreate
+    4:4:void onCreate(android.os.Bundle):0:0 -> onCreate
+    5:5:android.widget.ScrollView buildErrorOverlay():0:0 -> onCreate
+    5:5:void onCreate(android.os.Bundle):0 -> onCreate
+    6:6:void onCreate(android.os.Bundle):0:0 -> onCreate
+online.kwhotspot.pelanggan.MainActivity$$ExternalSyntheticApiModelOutline0 -> a.a:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline0.m(android.view.WindowManager$LayoutParams):0:0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+online.kwhotspot.pelanggan.MainActivity$$ExternalSyntheticApiModelOutline1 -> a.b:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticApiModelOutline1.m(android.webkit.WebView):0:0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+online.kwhotspot.pelanggan.MainActivity$$ExternalSyntheticLambda2 -> a.c:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.pelanggan.MainActivity online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$2$1d1f1e9d3a9aa484986342586ecf6158c6f9c967ff654ad1e8b74d7721503297$0.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$2$1d1f1e9d3a9aa484986342586ecf6158c6f9c967ff654ad1e8b74d7721503297$0.f$1 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    int online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$2$1d1f1e9d3a9aa484986342586ecf6158c6f9c967ff654ad1e8b74d7721503297$0.f$2 -> c
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$2$1d1f1e9d3a9aa484986342586ecf6158c6f9c967ff654ad1e8b74d7721503297$0.f$3 -> d
+      # {"id":"com.android.tools.r8.synthesized"}
+    int online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$2$1d1f1e9d3a9aa484986342586ecf6158c6f9c967ff654ad1e8b74d7721503297$0.f$4 -> e
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda2.<init>(online.kwhotspot.pelanggan.MainActivity,java.lang.String,int,java.lang.String,int):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:boolean online.kwhotspot.pelanggan.MainActivity.probeUrl(java.lang.String,int):0:0 -> run
+    1:1:void online.kwhotspot.pelanggan.MainActivity.lambda$startSequentialConnect$2(java.lang.String,int,java.lang.String,int):0 -> run
+      # {"id":"com.android.tools.r8.residualsignature","signature":"()V"}
+    2:2:void online.kwhotspot.pelanggan.MainActivity.lambda$startSequentialConnect$2(java.lang.String,int,java.lang.String,int):0:0 -> run
+online.kwhotspot.pelanggan.MainActivity$$ExternalSyntheticLambda3 -> a.d:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.pelanggan.MainActivity online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$2$59c9b410157928c24f3de54ce5ce1ca81631635a74f2455e752e1df5ba2c9c05$1.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda3.<init>(online.kwhotspot.pelanggan.MainActivity):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void online.kwhotspot.pelanggan.MainActivity.lambda$setupWebView$0(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long):0:0 -> onDownloadStart
+online.kwhotspot.pelanggan.MainActivity$$ExternalSyntheticLambda4 -> a.e:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    int a.MainActivity$$ExternalSyntheticLambda4.$r8$classId -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.pelanggan.MainActivity online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$2$9ebb5bfb5b893f447a8264a9f5791c39c18d58c0e325a20a3ae4a0a95435e577$0.f$0 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda4.<init>(online.kwhotspot.pelanggan.MainActivity,int):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void online.kwhotspot.pelanggan.MainActivity.lambda$buildErrorOverlay$5():0:0 -> run
+    1:1:void a.MainActivity$$ExternalSyntheticLambda4.run():0 -> run
+      # {"id":"com.android.tools.r8.synthesized"}
+    2:2:void a.MainActivity$$ExternalSyntheticLambda4.run():0:0 -> run
+    3:3:void online.kwhotspot.pelanggan.MainActivity.lambda$buildErrorOverlay$4():0:0 -> run
+    3:3:void a.MainActivity$$ExternalSyntheticLambda4.run():0 -> run
+    4:4:void a.MainActivity$$ExternalSyntheticLambda4.run():0:0 -> run
+    5:5:void online.kwhotspot.pelanggan.MainActivity.lambda$buildErrorOverlay$3():0:0 -> run
+    5:5:void a.MainActivity$$ExternalSyntheticLambda4.run():0 -> run
+online.kwhotspot.pelanggan.MainActivity$$ExternalSyntheticLambda7 -> a.f:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    online.kwhotspot.pelanggan.MainActivity online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$3$2ab91713ed5bd59d2e0e20b882877fe824d8a92f6e7bdf69b53a94836a652024$0.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    boolean online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$3$2ab91713ed5bd59d2e0e20b882877fe824d8a92f6e7bdf69b53a94836a652024$0.f$1 -> b
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$3$2ab91713ed5bd59d2e0e20b882877fe824d8a92f6e7bdf69b53a94836a652024$0.f$2 -> c
+      # {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$3$2ab91713ed5bd59d2e0e20b882877fe824d8a92f6e7bdf69b53a94836a652024$0.f$3 -> d
+      # {"id":"com.android.tools.r8.synthesized"}
+    int online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$3$2ab91713ed5bd59d2e0e20b882877fe824d8a92f6e7bdf69b53a94836a652024$0.f$4 -> e
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda7.<init>(online.kwhotspot.pelanggan.MainActivity,boolean,java.lang.String,java.lang.String,int):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void online.kwhotspot.pelanggan.MainActivity.lambda$startSequentialConnect$1(boolean,java.lang.String,java.lang.String,int):0:0 -> run
+      # {"id":"com.android.tools.r8.residualsignature","signature":"()V"}
+online.kwhotspot.pelanggan.MainActivity$$ExternalSyntheticLambda8 -> a.g:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    java.lang.Runnable online.kwhotspot.pelanggan.MainActivity$$InternalSyntheticLambda$3$566dddc6fc478aacdab69fb78a31751f1b63d22d07eff8629ffd9951c2ac2d5a$0.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:void a.MainActivity$$ExternalSyntheticLambda8.<init>(java.lang.Runnable):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    3:8:void online.kwhotspot.pelanggan.MainActivity.lambda$makeButton$6(java.lang.Runnable,android.view.View):0:0 -> onClick
+      # {"id":"com.android.tools.r8.residualsignature","signature":"(Landroid/view/View;)V"}
+online.kwhotspot.pelanggan.MainActivity$1 -> a.h:
+# {"id":"sourceFile","fileName":"MainActivity.java"}
+    online.kwhotspot.pelanggan.MainActivity this$0 -> a
+    1:6:void <init>(online.kwhotspot.pelanggan.MainActivity):0:0 -> <init>
+    1:1:boolean onShowFileChooser(android.webkit.WebView,android.webkit.ValueCallback,android.webkit.WebChromeClient$FileChooserParams):0:0 -> onShowFileChooser
+online.kwhotspot.pelanggan.MainActivity$2 -> a.i:
+# {"id":"sourceFile","fileName":"MainActivity.java"}
+    online.kwhotspot.pelanggan.MainActivity this$0 -> a
+    1:6:void <init>(online.kwhotspot.pelanggan.MainActivity):0:0 -> <init>
+    1:1:void onPageFinished(android.webkit.WebView,java.lang.String):0:0 -> onPageFinished
+    1:1:void onReceivedError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceError):0:0 -> onReceivedError
+    1:1:void onReceivedHttpError(android.webkit.WebView,android.webkit.WebResourceRequest,android.webkit.WebResourceResponse):0:0 -> onReceivedHttpError
+    1:1:boolean shouldOverrideUrlLoading(android.webkit.WebView,android.webkit.WebResourceRequest):0:0 -> shouldOverrideUrlLoading
