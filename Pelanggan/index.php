@@ -126,9 +126,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .btn-soft{background:var(--surface-2);color:var(--text);border:1px solid var(--border)}
 .btn-soft:hover:not(:disabled){background:#e2e8f0}
 .btn-ok{background:var(--ok);color:#fff}
-.btn-apk{margin-top:10px;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;text-decoration:none;border:1px solid rgba(56,189,248,.35);box-shadow:0 8px 18px -10px rgba(15,23,42,.55)}
-.btn-apk:hover{filter:brightness(1.08)}
-.apk-note{margin:8px 0 0;font-size:11.5px;color:var(--muted);text-align:center}
+.fab-apk{position:fixed;right:14px;bottom:14px;z-index:40;display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border-radius:999px;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;text-decoration:none;font-size:12px;font-weight:700;border:1px solid rgba(56,189,248,.4);box-shadow:0 8px 20px -6px rgba(15,23,42,.55);transition:transform .15s,filter .15s}
+.fab-apk:hover{filter:brightness(1.08)}
+.fab-apk:active{transform:scale(.96)}
+.fab-apk svg{width:15px;height:15px;flex-shrink:0}
 
 /* Alerts */
 .alert{padding:11px 13px;border-radius:12px;font-size:13px;font-weight:500;margin-bottom:14px;border:1px solid transparent}
@@ -235,13 +236,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         <button id="loginBtn" class="btn btn-primary" type="submit">Masuk</button>
       </form>
 
-      <button id="autoLoginBtn" class="btn btn-soft" type="button" style="margin-top:8px">Deteksi Otomatis (IP / MAC Binding)</button>
-
-      <a class="btn btn-apk" href="<?= htmlspecialchars($apkUrl, ENT_QUOTES, 'UTF-8') ?>" download="KWHotspot-Pelanggan.apk">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Download Aplikasi Android (APK)
-      </a>
-      <p class="apk-note">Akses lebih cepat dari HP · Otomatis lokal &amp; online</p>
+      <button id="autoLoginBtn" class="btn btn-soft" type="button" style="margin-top:8px">Deteksi Otomatis</button>
 
       <!-- Auto-Binding Box jika kode belum ada di /ip/hotspot/user -->
       <div id="bindBox" class="bind-box hidden">
@@ -349,14 +344,6 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       </div>
     </div>
 
-    <div class="card" style="margin-top:12px;padding:16px">
-      <a class="btn btn-apk" style="margin-top:0" href="<?= htmlspecialchars($apkUrl, ENT_QUOTES, 'UTF-8') ?>" download="KWHotspot-Pelanggan.apk">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Download Aplikasi Android (APK)
-      </a>
-      <p class="apk-note">Pasang di HP untuk cek voucher &amp; perpanjang lebih cepat</p>
-    </div>
-
     <?php if ($waAdmin !== ''): ?>
     <div class="foot">Butuh bantuan? <a href="https://wa.me/<?= preg_replace('/\D+/', '', $waAdmin) ?>" target="_blank" rel="noopener" style="color:var(--primary);font-weight:700;text-decoration:none">Hubungi Admin WA</a></div>
     <?php else: ?>
@@ -365,6 +352,12 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
   </section>
 
 </div>
+
+<!-- FLOATING DOWNLOAD APK -->
+<a class="fab-apk" href="<?= htmlspecialchars($apkUrl, ENT_QUOTES, 'UTF-8') ?>" download="KWHotspot-Pelanggan.apk" title="Download Aplikasi Android">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+  <span>APK</span>
+</a>
 
 <!-- MODAL PERPANJANG -->
 <div id="extendModal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="extendTitle">
@@ -466,7 +459,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     $('heroRemaining').textContent = (p.remaining && p.remaining !== '-') ? `Sisa: ${p.remaining}` : '';
 
     $('infoMasa').textContent = p.masa_aktif || '-';
-    $('infoComment').textContent = p.comment ? `Comment: ${p.comment}` : (p.source === 'ip-binding' ? 'IP-Binding' : '-');
+    $('infoComment').textContent = (p.remaining && p.remaining !== '-') ? `Sisa: ${p.remaining}` : '';
 
     const pkt = p.paket || {};
     $('infoPaket').textContent = pkt.display_name || pkt.name || '-';
@@ -582,9 +575,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       const {data} = await req('login', {method:'POST', body: JSON.stringify(payload)});
       if(data.ok && data.pelanggan){
         renderDash(data.pelanggan);
-        if(data.message && data.mode === 'auto-binding'){
-          showAlert($('dashAlert'), data.message, 'ok');
-        }
+        showAlert($('dashAlert'), '');
         return;
       }
       if(data.need_binding){
@@ -613,7 +604,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       const {data} = await req('bind_login', {method:'POST', body: JSON.stringify({code, ip, mac})});
       if(data.ok && data.pelanggan){
         renderDash(data.pelanggan);
-        showAlert($('dashAlert'), data.message || 'Binding berhasil!', 'ok');
+        showAlert($('dashAlert'), '');
       } else {
         showAlert($('loginAlert'), data.message || 'Gagal melakukan binding.', 'err');
       }
@@ -778,25 +769,19 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       if(data.ok && data.pelanggan){
         if(data.code) $('voucherCode').value = data.code;
         renderDash(data.pelanggan);
-        showAlert($('dashAlert'), data.message || 'Berhasil login otomatis dari IP/MAC binding.', 'ok');
+        showAlert($('dashAlert'), 'Kode voucher terdeteksi otomatis.', 'ok');
         return;
       }
       if(!silent){
-        const det = data.detected || {};
-        const ipLabel = det.local_ip
-          ? `IP Lokal: ${det.local_ip}` + (det.public_ip ? ` · Publik: ${det.public_ip}` : '')
-          : (det.ip ? `IP: ${det.ip}` : '');
-        const info = [ipLabel, det.mac ? `MAC: ${det.mac}` : ''].filter(Boolean).join(' · ');
-        const msg = (data.message || 'Belum ada voucher yang ter-binding.') + (info ? ` (${info})` : '');
-        showAlert($('loginAlert'), msg, 'info');
+        showAlert($('loginAlert'), 'Kode voucher belum terdeteksi otomatis.', 'info');
       }
     } catch (_) {
-      if(!silent) showAlert($('loginAlert'), 'Gagal memeriksa binding perangkat.', 'err');
+      if(!silent) showAlert($('loginAlert'), 'Gagal memeriksa perangkat.', 'err');
     } finally {
       autoDetecting = false;
       if(btn){
         btn.disabled = false;
-        btn.textContent = 'Deteksi Otomatis (IP / MAC Binding)';
+        btn.textContent = 'Deteksi Otomatis';
       }
     }
   }

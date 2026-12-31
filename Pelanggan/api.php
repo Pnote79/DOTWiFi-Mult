@@ -182,7 +182,7 @@ try {
                         'matched'   => (string) ($found['matched'] ?? ''),
                         'code'      => $code,
                         'detected'  => $found['detected'] ?? [],
-                        'message'   => 'Kode voucher terdeteksi otomatis dari ' . strtoupper((string) ($found['matched'] ?: 'IP/MAC')) . ' yang sudah di-binding.',
+                        'message'   => 'Kode voucher terdeteksi otomatis.',
                         'pelanggan' => $dash,
                     ]);
                 }
@@ -193,7 +193,7 @@ try {
                 'auto'     => true,
                 'found'    => false,
                 'detected' => $found['detected'] ?? [],
-                'message'  => 'Belum ada kode voucher yang ter-binding dengan IP/MAC perangkat ini.',
+                'message'  => 'Kode voucher belum terdeteksi otomatis.',
             ]);
             break;
 
@@ -245,24 +245,10 @@ try {
                 $createdBind = !empty($result['bind']['created']);
                 $activated   = !empty($result['bind']['activation']['activated']);
                 $queued      = !empty($result['bind']['queue']['created']);
-                $newDue      = (string) ($result['bind']['activation']['new_comment'] ?? '');
-                $parts       = [];
-                if ($createdBind) {
-                    $parts[] = 'binding MAC (server=all, comment: ' . $code . ')';
-                }
-                if ($activated && $newDue !== '') {
-                    $parts[] = 'masa aktif diset hingga ' . $newDue;
-                }
-                if ($queued) {
-                    $parts[] = 'ditambahkan ke Simple Queue (parent: 4.HOTSPOT)';
-                }
-                $msg = $parts !== []
-                    ? 'Login berhasil! Otomatis: ' . implode(', ', $parts) . '.'
-                    : 'Login berhasil.';
                 pelangganJson([
                     'ok'        => true,
                     'mode'      => ($createdBind || $activated || $queued) ? 'auto-binding' : (string) ($result['data']['source'] ?? 'hotspot-user'),
-                    'message'   => $msg,
+                    'message'   => 'Login berhasil.',
                     'binding'   => $result['bind'],
                     'pelanggan' => $result['data'],
                 ]);
@@ -273,7 +259,7 @@ try {
                 'need_binding' => true,
                 'code'         => $code,
                 'detected'     => $result['detected'],
-                'message'      => 'Kode voucher belum ditemukan di router dan IP/MAC belum terdeteksi. Silakan isi IP/MAC untuk auto-binding.',
+                'message'      => 'Kode voucher belum ditemukan. Silakan isi IP/MAC perangkat.',
             ]);
             break;
 
@@ -297,9 +283,7 @@ try {
             pelangganJson([
                 'ok'        => true,
                 'mode'      => 'auto-binding',
-                'message'   => !empty($bind['created'])
-                    ? 'Perangkat berhasil di-binding otomatis dan Anda sudah login!'
-                    : 'Binding sudah terdaftar. Berhasil login!',
+                'message'   => 'Login berhasil.',
                 'binding'   => $bind,
                 'pelanggan' => $fresh,
             ]);
