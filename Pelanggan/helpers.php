@@ -515,6 +515,30 @@ if (!function_exists('pelangganFindBoundCodeByClient')) {
             }
         }
 
+        // 4. Fallback pelanggan bulanan: cek /queue/simple (parent sesuai DB) berdasarkan IP (lokal dulu, baru publik)
+        foreach ($searchIps as $candIp) {
+            $ipTag = pelangganIsPrivateIpv4($candIp) ? 'ip-lokal' : 'ip-publik';
+            try {
+                $q = pelangganFindSimpleQueue('', $candIp);
+                if ($q !== null) {
+                    $qName = trim((string) ($q['name'] ?? ''));
+                    $qCode = $qName !== '' ? $qName : $candIp;
+                    $detected['ip']      = $candIp;
+                    $detected['ip_type'] = pelangganIsPrivateIpv4($candIp) ? 'local' : 'public';
+                    return [
+                        'found'    => true,
+                        'code'     => $qCode,
+                        'source'   => 'simple-queue',
+                        'matched'  => $ipTag,
+                        'detected' => $detected,
+                        'binding'  => null,
+                    ];
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
         return [
             'found'    => false,
             'code'     => '',
@@ -613,16 +637,338 @@ if (!function_exists('pelangganBuildProfileData')) {
     }
 }
 
+if (!function_exists('pelangganGetQueueParents')) {
+    /**
+     * Ambil daftar queue parent dari database sesuai prioritas:
+     *   1. QUEUE_PARENT (dari mikrotik_devices.queue_parent router aktif)
+     *   2. app_settings (key = 'queue_parent')
+     *   3. tabel queue_parents (is_default DESC, name ASC)
+     *
+     * @return string[]
+     */
+    function pelangganGetQueueParents(): array
+    {
+        $parents = [];
+        $seen    = [];
+        $add     = static function (string $name) use (&$parents, &$seen): void {
+            $n = trim($name);
+            if ($n === '' || strtolower($n) === 'none') {
+                return;
+            }
+            $key = strtolower($n);
+            if (!isset($seen[$key])) {
+                $seen[$key] = true;
+                $parents[]  = $n;
+            }
+        };
+
+        if (defined('QUEUE_PARENT')) {
+            $add((string) QUEUE_PARENT);
+        }
+
+        if (function_exists('db')) {
+            try {
+                $pdo = db();
+                $row = $pdo->query("SELECT \"value\" FROM app_settings WHERE \"key\" = 'queue_parent' LIMIT 1")->fetchColumn();
+                if (is_string($row)) {
+                    $add($row);
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+            try {
+                $rows = db()->query('SELECT name FROM queue_parents ORDER BY is_default DESC, name ASC')->fetchAll(PDO::FETCH_COLUMN);
+                foreach ($rows ?: [] as $n) {
+                    $add((string) $n);
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        return $parents;
+    }
+}
+
+if (!function_exists('pelangganParseQueueBilling')) {
+    /**
+     * Parse data tagihan & status dari comment /queue/simple.
+     * Format comment: paket|tagihan|due_date|status|voucher|...|nowa
+     */
+    function pelangganParseQueueBilling(array $queue): array
+    {
+        $comment = trim((string) ($queue['comment'] ?? ''));
+        $parts   = $comment === '' ? [] : array_map('trim', explode('|', $comment));
+
+        $rawPaket   = trim((string) ($parts[0] ?? ''));
+        $rawTagihan = trim((string) ($parts[1] ?? ''));
+        $rawDue     = trim((string) ($parts[2] ?? ''));
+        $rawStatus  = trim((string) ($parts[3] ?? ''));
+        $rawVoucher = trim((string) ($parts[4] ?? ''));
+
+        $paketMap = [
+            '50'  => 'Slowly',
+            '75'  => 'Hemat',
+            '100' => 'Silver',
+            '150' => 'Gold',
+            '200' => 'Diamon',
+        ];
+        $paketKey   = (string) (int) preg_replace('/\D+/', '', $rawPaket);
+        $paketLabel = $paketMap[$paketKey] ?? ($rawPaket !== '' ? $rawPaket : '-');
+
+        $tagihanDigits = (int) preg_replace('/\D+/', '', $rawTagihan);
+        $amountRp      = $tagihanDigits > 0 ? $tagihanDigits * 1000 : 0;
+        if ($amountRp === 0 && $rawPaket !== '') {
+            $paketDigits = (int) preg_replace('/\D+/', '', $rawPaket);
+            if ($paketDigits > 0) {
+                $amountRp = $paketDigits * 1000;
+            }
+        }
+        $amountLabel = $amountRp > 0 ? 'Rp ' . number_format($amountRp, 0, ',', '.') : '-';
+
+        $statusNorm = strtolower($rawStatus);
+        $isPaid     = in_array($statusNorm, ['l', 'lunas', 'paid'], true);
+        if ($statusNorm === 'l' || $statusNorm === 'lunas' || $statusNorm === 'paid') {
+            $statusKey   = 'lunas';
+            $statusLabel = 'Lunas';
+        } elseif ($statusNorm === 't') {
+            $statusKey   = 'tertunda';
+            $statusLabel = 'Tertunda';
+        } elseif ($statusNorm === '!') {
+            $statusKey   = 'peringatan';
+            $statusLabel = 'Peringatan';
+        } elseif ($statusNorm === 'i') {
+            $statusKey   = 'isolir';
+            $statusLabel = 'Isolir';
+        } elseif ($statusNorm === 'b' || $statusNorm === '') {
+            $statusKey   = 'belum_bayar';
+            $statusLabel = 'Belum Bayar';
+        } else {
+            $statusKey   = 'belum_bayar';
+            $statusLabel = strtoupper($rawStatus);
+        }
+
+        $dueTs = $rawDue !== '' ? strtotime($rawDue) : false;
+        $jatuhTempo = ($dueTs !== false && $dueTs > 0) ? date('d M Y', $dueTs) : ($rawDue !== '' ? $rawDue : '-');
+
+        // Cari IP utama dari target
+        $mainIp  = '';
+        $targets = array_values(array_filter(array_map('trim', explode(',', (string) ($queue['target'] ?? '')))));
+        foreach ($targets as $t) {
+            $cand = trim(explode('/', $t, 2)[0]);
+            if (filter_var($cand, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                $mainIp = $cand;
+                break;
+            }
+        }
+
+        // Cari No WA di bagian comment mana pun
+        $nowa = '';
+        foreach ($parts as $p) {
+            $d = preg_replace('/\D+/', '', (string) $p) ?? '';
+            if (preg_match('/^(0|62)?8[0-9]{7,13}$/', $d) === 1) {
+                $nowa = $p;
+                break;
+            }
+        }
+
+        $bytesPair = explode('/', (string) ($queue['bytes'] ?? '0/0'));
+        $bytesIn   = (float) ($bytesPair[0] ?? 0);
+        $bytesOut  = (float) ($bytesPair[1] ?? 0);
+        $bytesUsed = $bytesIn + $bytesOut;
+
+        $qName = trim((string) ($queue['name'] ?? ''));
+        if (function_exists('billingCleanCustomerName')) {
+            $cleanName = billingCleanCustomerName($qName);
+        } else {
+            $cleanName = $qName;
+        }
+
+        return [
+            'found'        => true,
+            'queue_id'     => (string) ($queue['.id'] ?? ''),
+            'name'         => $qName,
+            'clean_name'   => $cleanName !== '' ? $cleanName : $qName,
+            'parent'       => trim((string) ($queue['parent'] ?? '')),
+            'target'       => trim((string) ($queue['target'] ?? '')),
+            'ip'           => $mainIp,
+            'paket'        => $paketLabel,
+            'paket_raw'    => $rawPaket,
+            'amount_rp'    => $amountRp,
+            'amount_label' => $amountLabel,
+            'due_date'     => $rawDue,
+            'due_ts'       => ($dueTs !== false && $dueTs > 0) ? $dueTs : null,
+            'jatuh_tempo'  => $jatuhTempo,
+            'status'       => $rawStatus,
+            'status_key'   => $statusKey,
+            'status_label' => $statusLabel,
+            'paid'         => $isPaid,
+            'voucher'      => $rawVoucher,
+            'nowa'         => $nowa,
+            'max_limit'    => trim((string) ($queue['max-limit'] ?? '')),
+            'bytes_in'     => $bytesIn,
+            'bytes_out'    => $bytesOut,
+            'bytes_used'   => $bytesUsed,
+            'comment'      => $comment,
+        ];
+    }
+}
+
+if (!function_exists('pelangganFindSimpleQueue')) {
+    /**
+     * Cari entri /queue/simple di dalam parent yang terdaftar di database.
+     * Mencocokkan berdasarkan:
+     *   1. Nama queue (exact / clean name, case-insensitive)
+     *   2. Target IPv4 (jika $ip tersedia atau $code adalah IPv4)
+     *   3. Bagian comment (kode voucher, dll.)
+     *   4. No WA di comment (jika $code >= 8 digit)
+     *   5. Akhiran oktet IP / ID pelanggan (jika $code numerik pendek)
+     */
+    function pelangganFindSimpleQueue(string $code, string $ip = ''): ?array
+    {
+        $code = trim($code);
+        $ip   = trim($ip);
+        if ($code === '' && $ip === '') {
+            return null;
+        }
+
+        $parents = pelangganGetQueueParents();
+        $parentSet = [];
+        foreach ($parents as $p) {
+            $parentSet[strtolower(trim($p))] = true;
+        }
+
+        try {
+            $queues = api('/queue/simple/print');
+        } catch (Throwable) {
+            return null;
+        }
+        if (!is_array($queues) || $queues === []) {
+            return null;
+        }
+
+        // Filter sesuai queue parent di DB (jika DB memiliki konfigurasi parent)
+        if ($parentSet !== []) {
+            $filtered = [];
+            foreach ($queues as $q) {
+                $qp = strtolower(trim((string) ($q['parent'] ?? '')));
+                if ($qp !== '' && isset($parentSet[$qp])) {
+                    $filtered[] = $q;
+                }
+            }
+            $queues = $filtered;
+            if ($queues === []) {
+                return null;
+            }
+        }
+
+        $codeLower = strtolower($code);
+        $targetIp  = $ip !== '' ? $ip : (filter_var($code, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false ? $code : '');
+
+        $digits   = preg_replace('/\D+/', '', $code) ?? '';
+        $isWaLike = strlen($digits) >= 8;
+        $needleWa = $digits;
+        if (str_starts_with($needleWa, '62')) {
+            $needleWa = substr($needleWa, 2);
+        } elseif (str_starts_with($needleWa, '0')) {
+            $needleWa = substr($needleWa, 1);
+        }
+
+        $idSuffix = '';
+        if ($digits !== '' && strlen($digits) <= 4 && preg_match('/^\d+$/', $code) === 1) {
+            $idSuffix = function_exists('billingFormatCustomerId')
+                ? billingFormatCustomerId($digits)
+                : ltrim($digits, '0');
+            if ($idSuffix === '') {
+                $idSuffix = '0';
+            }
+        }
+
+        foreach ($queues as $q) {
+            $qName      = trim((string) ($q['name'] ?? ''));
+            $qNameLower = strtolower($qName);
+            $cleanLower = function_exists('billingCleanCustomerName')
+                ? strtolower(trim(billingCleanCustomerName($qName)))
+                : $qNameLower;
+
+            // 1. Cocok nama queue
+            if ($codeLower !== '' && ($qNameLower === $codeLower || $cleanLower === $codeLower)) {
+                return $q;
+            }
+
+            // 2. Cocok target IPv4
+            $targets = array_values(array_filter(array_map('trim', explode(',', (string) ($q['target'] ?? '')))));
+            $qIps    = [];
+            foreach ($targets as $t) {
+                $candIp = trim(explode('/', $t, 2)[0]);
+                if (filter_var($candIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                    $qIps[] = $candIp;
+                }
+            }
+            if ($targetIp !== '' && in_array($targetIp, $qIps, true)) {
+                return $q;
+            }
+
+            // 3. Cocok bagian comment (mis. voucher / kode)
+            $comment = trim((string) ($q['comment'] ?? ''));
+            $parts   = $comment === '' ? [] : array_map('trim', explode('|', $comment));
+            if ($codeLower !== '') {
+                foreach ($parts as $part) {
+                    if (strtolower($part) === $codeLower) {
+                        return $q;
+                    }
+                }
+            }
+
+            // 4. Cocok No WA
+            if ($isWaLike && $needleWa !== '') {
+                $tail = strlen($needleWa) >= 8 ? substr($needleWa, -8) : $needleWa;
+                foreach ($parts as $part) {
+                    $pd = preg_replace('/\D+/', '', $part) ?? '';
+                    if (strlen($pd) >= 8) {
+                        $pn = $pd;
+                        if (str_starts_with($pn, '62')) {
+                            $pn = substr($pn, 2);
+                        } elseif (str_starts_with($pn, '0')) {
+                            $pn = substr($pn, 1);
+                        }
+                        if ($pn === $needleWa || substr($pd, -8) === $tail) {
+                            return $q;
+                        }
+                    }
+                }
+            }
+
+            // 5. Cocok ID pelanggan (oktet terakhir IP)
+            if ($idSuffix !== '' && $qIps !== []) {
+                foreach ($qIps as $qip) {
+                    $oct = explode('.', $qip)[3] ?? '';
+                    $fmt = function_exists('billingFormatCustomerId')
+                        ? billingFormatCustomerId($oct)
+                        : ltrim($oct, '0');
+                    if ($fmt === $idSuffix) {
+                        return $q;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+}
+
 if (!function_exists('pelangganBuildDashboard')) {
     /**
      * Susun data lengkap dashboard pelanggan dari MikroTik RouterOS.
-     * Sumber data sesuai spesifikasi:
+     * Sumber data:
+     *   - user       : /ip/hotspot/user, fallback /ip/hotspot/ip-binding, fallback /queue/simple (parent sesuai DB)
      *   - status     : aktif (comment tanpa "vc" atau sudah tanggal) / belum aktif (comment diawali "vc")
-     *   - masa aktif : comment /ip/hotspot/user
-     *   - paket      : /ip/hotspot/user/profile (+ tabel profiles DB)
-     *   - ip/lokasi  : /ip/hotspot/host
+     *   - masa aktif : comment /ip/hotspot/user (atau jatuh tempo /queue/simple)
+     *   - paket      : /ip/hotspot/user/profile (+ tabel profiles DB) atau paket /queue/simple
+     *   - ip/lokasi  : /ip/hotspot/host (atau target/parent /queue/simple)
      *   - hp         : /ip/arp (host-name/hostname) -> fallback /ip/dhcp-server/lease (host-name)
-     *   - kuota      : /ip/hotspot/user (+ /ip/hotspot/active) bytes-in/bytes-out/limit-bytes-total
+     *   - kuota      : /ip/hotspot/user (+ /ip/hotspot/active) atau bytes /queue/simple
+     *   - tagihan    : /queue/simple (parent sesuai DB) untuk nominal tagihan & status bayar
      */
     function pelangganBuildDashboard(string $code): ?array
     {
@@ -631,27 +977,36 @@ if (!function_exists('pelangganBuildDashboard')) {
             return null;
         }
 
-        $user    = pelangganFindHotspotUser($code);
-        $binding = null;
+        $user        = pelangganFindHotspotUser($code);
+        $binding     = null;
+        $simpleQueue = null;
+
         if ($user === null) {
             $binding = pelangganFindIpBindingByComment($code);
-            if ($binding === null) {
+        }
+
+        // Cari di /queue/simple (parent sesuai DB) jika belum ketemu di hotspot/binding
+        if ($user === null && $binding === null) {
+            $simpleQueue = pelangganFindSimpleQueue($code);
+            if ($simpleQueue === null) {
                 return null;
             }
         }
 
         // Ambil sesi aktif (/ip/hotspot/active)
         $active = null;
-        try {
-            $actRows = api('/ip/hotspot/active/print', ['?user=' . $code]);
-            foreach ($actRows as $r) {
-                if (trim((string) ($r['user'] ?? '')) === $code) {
-                    $active = $r;
-                    break;
+        if ($user !== null || $binding !== null) {
+            try {
+                $actRows = api('/ip/hotspot/active/print', ['?user=' . $code]);
+                foreach ($actRows as $r) {
+                    if (trim((string) ($r['user'] ?? '')) === $code) {
+                        $active = $r;
+                        break;
+                    }
                 }
+            } catch (Throwable) {
+                // abaikan
             }
-        } catch (Throwable) {
-            // abaikan
         }
 
         // Ambil host (/ip/hotspot/host) — prioritas: comment=$code, lalu mac, lalu ip
@@ -707,6 +1062,31 @@ if (!function_exists('pelangganBuildDashboard')) {
             $mac = '';
         }
 
+        // Jika belum dicari atau belum ketemu di /queue/simple, cari lagi dengan menyertakan IP dari host/active/binding
+        if ($simpleQueue === null) {
+            $simpleQueue = pelangganFindSimpleQueue($code, $ip);
+        }
+
+        $tagihan = $simpleQueue !== null ? pelangganParseQueueBilling($simpleQueue) : null;
+        if ($ip === '' && $tagihan !== null && $tagihan['ip'] !== '') {
+            $ip = $tagihan['ip'];
+        }
+
+        // Jika masih belum punya host tetapi sekarang kita punya IP dari simple queue, cek host & arp
+        if ($host === null && $ip !== '') {
+            try {
+                $hostByIp = api('/ip/hotspot/host/print', ['?address=' . $ip]);
+                if (!empty($hostByIp[0])) {
+                    $host = $hostByIp[0];
+                    if ($mac === '') {
+                        $mac = strtoupper(trim((string) ($host['mac-address'] ?? '')));
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
         // Ambil HP / perangkat dari /ip/arp
         $arp = null;
         try {
@@ -737,12 +1117,25 @@ if (!function_exists('pelangganBuildDashboard')) {
 
         // Comment & Status
         $isBindingOnly = ($user === null && $binding !== null);
-        $comment       = trim((string) ($user['comment'] ?? $binding['comment'] ?? ''));
+        $isQueueOnly   = ($user === null && $binding === null && $tagihan !== null);
+        $comment       = trim((string) ($user['comment'] ?? $binding['comment'] ?? ($tagihan['comment'] ?? '')));
         $isDisabled    = $user !== null && (($user['disabled'] ?? 'false') === 'true');
-        $expiryTs      = pelangganParseDateTimestamp($comment);
+        $expiryTs      = $isQueueOnly ? ($tagihan['due_ts'] ?? null) : pelangganParseDateTimestamp($comment);
         $isUnused      = $user !== null && $expiryTs === null && pelangganIsUnusedComment($comment);
 
-        if ($isBindingOnly) {
+        if ($isQueueOnly) {
+            $statusLabel = $tagihan['status_label'];
+            if ($tagihan['paid']) {
+                $statusKey = 'aktif';
+                $isActive  = true;
+            } elseif (in_array($tagihan['status_key'], ['isolir', 'peringatan'], true)) {
+                $statusKey = 'expired';
+                $isActive  = false;
+            } else {
+                $statusKey = 'belum_aktif';
+                $isActive  = false;
+            }
+        } elseif ($isBindingOnly) {
             $statusKey   = 'binding';
             $statusLabel = 'Aktif (Binding)';
             $isActive    = true;
@@ -766,7 +1159,18 @@ if (!function_exists('pelangganBuildDashboard')) {
         }
 
         // Masa aktif display
-        if ($isUnused) {
+        if ($isQueueOnly) {
+            $masaAktifDisplay = $tagihan['jatuh_tempo'] !== '-'
+                ? 'Jatuh Tempo: ' . $tagihan['jatuh_tempo']
+                : 'Tagihan Bulanan';
+            if ($expiryTs !== null) {
+                $remainingLabel = $expiryTs >= time()
+                    ? pelangganFormatRemaining($expiryTs)
+                    : ($tagihan['paid'] ? 'Sudah Lunas' : 'Lewat jatuh tempo');
+            } else {
+                $remainingLabel = $tagihan['status_label'];
+            }
+        } elseif ($isUnused) {
             $masaAktifDisplay = 'Belum dimulai (siap dipakai)';
             $remainingLabel   = '-';
         } elseif ($expiryTs !== null) {
@@ -780,12 +1184,23 @@ if (!function_exists('pelangganBuildDashboard')) {
             $remainingLabel   = '-';
         }
 
-        // Paket dari /ip/hotspot/user/profile
-        $profileName = trim((string) ($user['profile'] ?? $active['profile'] ?? ''));
-        $paket       = pelangganBuildProfileData($profileName);
+        // Paket dari /ip/hotspot/user/profile atau /queue/simple
+        if ($isQueueOnly) {
+            $paket = [
+                'name'         => $tagihan['paket'] !== '-' ? $tagihan['paket'] : $tagihan['name'],
+                'display_name' => $tagihan['paket'] !== '-' ? $tagihan['paket'] : $tagihan['name'],
+                'validity'     => 'Bulanan',
+                'amount'       => $tagihan['amount_rp'],
+                'rate_limit'   => $tagihan['max_limit'],
+                'shared_users' => '',
+            ];
+        } else {
+            $profileName = trim((string) ($user['profile'] ?? $active['profile'] ?? ''));
+            $paket       = pelangganBuildProfileData($profileName);
+        }
 
-        // IP / Lokasi dari /ip/hotspot/host
-        $lokasiServer = trim((string) ($host['server'] ?? $active['server'] ?? $user['server'] ?? ''));
+        // IP / Lokasi dari /ip/hotspot/host atau /queue/simple parent
+        $lokasiServer = trim((string) ($host['server'] ?? $active['server'] ?? $user['server'] ?? ($tagihan['parent'] ?? '')));
         $ipLokasiText = $ip !== ''
             ? ($lokasiServer !== '' && $lokasiServer !== 'all' ? "{$ip} · {$lokasiServer}" : $ip)
             : ($lokasiServer !== '' ? $lokasiServer : 'Belum terdeteksi');
@@ -837,35 +1252,48 @@ if (!function_exists('pelangganBuildDashboard')) {
                 ? $dhcpHostname
                 : ($arpComment !== ''
                     ? $arpComment
-                    : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : 'Belum terdeteksi'))));
+                    : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : ($isQueueOnly ? $tagihan['clean_name'] : 'Belum terdeteksi')))));
 
-        // Kuota / Trafik dari /ip/hotspot/user & sesi aktif
-        $bytesIn    = (float) ($user['bytes-in'] ?? 0) + (float) ($active['bytes-in'] ?? 0);
-        $bytesOut   = (float) ($user['bytes-out'] ?? 0) + (float) ($active['bytes-out'] ?? 0);
-        $bytesUsed  = $bytesIn + $bytesOut;
-        $bytesLimit = (float) ($user['limit-bytes-total'] ?? 0);
-        if ($bytesLimit > 0) {
-            $bytesRem = max(0.0, $bytesLimit - $bytesUsed);
-            $kuotaPct = (int) min(100, round(($bytesUsed / $bytesLimit) * 100));
-            $kuotaDisplay = pelangganFormatBytes($bytesRem) . ' / ' . pelangganFormatBytes($bytesLimit);
-            $kuotaSub     = 'Terpakai ' . pelangganFormatBytes($bytesUsed) . ' (' . $kuotaPct . '%)';
-        } elseif ($isBindingOnly) {
+        // Kuota / Trafik dari /ip/hotspot/user & sesi aktif, atau /queue/simple bytes
+        if ($isQueueOnly) {
+            $bytesUsed    = (float) $tagihan['bytes_used'];
+            $bytesLimit   = 0.0;
             $bytesRem     = null;
             $kuotaPct     = null;
             $kuotaDisplay = $bytesUsed > 0 ? pelangganFormatBytes($bytesUsed) : 'Unlimited';
-            $kuotaSub     = 'IP-Binding';
+            $kuotaSub     = 'Simple Queue · ' . ($tagihan['parent'] !== '' ? $tagihan['parent'] : '-');
         } else {
-            $bytesRem     = null;
-            $kuotaPct     = null;
-            $kuotaDisplay = 'Unlimited';
-            $kuotaSub     = $bytesUsed > 0 ? 'Terpakai ' . pelangganFormatBytes($bytesUsed) : 'Belum ada pemakaian';
+            $bytesIn    = (float) ($user['bytes-in'] ?? 0) + (float) ($active['bytes-in'] ?? 0);
+            $bytesOut   = (float) ($user['bytes-out'] ?? 0) + (float) ($active['bytes-out'] ?? 0);
+            $bytesUsed  = $bytesIn + $bytesOut;
+            $bytesLimit = (float) ($user['limit-bytes-total'] ?? 0);
+            if ($bytesLimit > 0) {
+                $bytesRem = max(0.0, $bytesLimit - $bytesUsed);
+                $kuotaPct = (int) min(100, round(($bytesUsed / $bytesLimit) * 100));
+                $kuotaDisplay = pelangganFormatBytes($bytesRem) . ' / ' . pelangganFormatBytes($bytesLimit);
+                $kuotaSub     = 'Terpakai ' . pelangganFormatBytes($bytesUsed) . ' (' . $kuotaPct . '%)';
+            } elseif ($isBindingOnly) {
+                $bytesRem     = null;
+                $kuotaPct     = null;
+                $kuotaDisplay = $bytesUsed > 0 ? pelangganFormatBytes($bytesUsed) : 'Unlimited';
+                $kuotaSub     = 'IP-Binding';
+            } else {
+                $bytesRem     = null;
+                $kuotaPct     = null;
+                $kuotaDisplay = 'Unlimited';
+                $kuotaSub     = $bytesUsed > 0 ? 'Terpakai ' . pelangganFormatBytes($bytesUsed) : 'Belum ada pemakaian';
+            }
         }
 
         $uptime = trim((string) ($active['uptime'] ?? $user['uptime'] ?? ''));
 
+        $displayCode = $isQueueOnly && $tagihan['clean_name'] !== ''
+            ? $tagihan['clean_name']
+            : $code;
+
         return [
-            'code'              => $code,
-            'source'            => $isBindingOnly ? 'ip-binding' : 'hotspot-user',
+            'code'              => $displayCode,
+            'source'            => $isQueueOnly ? 'simple-queue' : ($isBindingOnly ? 'ip-binding' : 'hotspot-user'),
             'status_key'        => $statusKey,
             'status_label'      => $statusLabel,
             'is_active'         => $isActive,
@@ -893,6 +1321,7 @@ if (!function_exists('pelangganBuildDashboard')) {
             'bytes_limit'       => $bytesLimit,
             'bytes_remaining'   => $bytesRem,
             'uptime'            => $uptime !== '' ? $uptime : '-',
+            'tagihan'           => $tagihan,
         ];
     }
 }

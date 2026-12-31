@@ -193,6 +193,12 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .quota-bar{height:7px;border-radius:999px;background:var(--border);overflow:hidden;margin-top:8px}
 .quota-bar > i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#0ea5e9);transition:width .25s ease}
 .quota-bar.high > i{background:linear-gradient(90deg,var(--warn),var(--bad))}
+.tagihan-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tagihan-badge{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700}
+.tagihan-badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.tagihan-badge.lunas{background:var(--ok-soft);color:var(--ok)}
+.tagihan-badge.belum_bayar,.tagihan-badge.tertunda{background:var(--warn-soft);color:var(--warn)}
+.tagihan-badge.peringatan,.tagihan-badge.isolir{background:var(--bad-soft);color:var(--bad)}
 
 /* Modal / Sheet */
 .overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(2px);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
@@ -242,17 +248,17 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     </div>
 
     <div class="card">
-      <h1 class="title">Cek Voucher</h1>
-      <p class="desc">Masukkan kode voucher Anda untuk melihat masa aktif, paket, perangkat, dan kuota.</p>
+      <h1 class="title">Cek Layanan &amp; Tagihan</h1>
+      <p class="desc">Masukkan kode voucher, nama pelanggan, ID, atau No WA untuk melihat masa aktif, paket, perangkat, kuota, dan tagihan.</p>
 
       <div id="loginAlert" class="alert hidden"></div>
 
       <form id="loginForm" autocomplete="off">
         <div class="field">
-          <label for="voucherCode">Kode Voucher</label>
-          <input id="voucherCode" class="input mono" type="text" placeholder="Contoh: AB12CD" maxlength="48" required autofocus>
+          <label for="voucherCode">Kode Voucher / ID / No WA</label>
+          <input id="voucherCode" class="input mono" type="text" placeholder="Contoh: AB12CD / 005 / 0812..." maxlength="64" required autofocus>
         </div>
-        <button id="loginBtn" class="btn btn-primary" type="submit">Cek Voucher</button>
+        <button id="loginBtn" class="btn btn-primary" type="submit">Cek Status</button>
       </form>
 
       <button id="autoLoginBtn" class="btn btn-soft" type="button" style="margin-top:8px">Deteksi Otomatis</button>
@@ -333,6 +339,18 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         </div>
         <div class="info-v" id="infoHp">-</div>
         <div class="info-s" id="infoMac">-</div>
+      </div>
+
+      <div class="info-tile full hidden" id="infoTagihanTile">
+        <div class="info-k">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          Tagihan &amp; Status
+        </div>
+        <div class="tagihan-head">
+          <div class="info-v" id="infoTagihanAmount">-</div>
+          <span class="tagihan-badge belum_bayar" id="infoTagihanBadge"><span class="dot"></span><span id="infoTagihanStatus">-</span></span>
+        </div>
+        <div class="info-s" id="infoTagihanMeta">-</div>
       </div>
 
       <div class="info-tile full">
@@ -477,6 +495,23 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     $('infoHp').textContent = p.hp || '-';
     $('infoMac').textContent = p.mac && p.mac !== '-' ? p.mac : (p.arp_interface || '-');
 
+    const tg = p.tagihan;
+    const tgTile = $('infoTagihanTile');
+    if (tg && tg.found) {
+      tgTile.classList.remove('hidden');
+      $('infoTagihanAmount').textContent = tg.amount_label || '-';
+      const tgBadge = $('infoTagihanBadge');
+      tgBadge.className = `tagihan-badge ${tg.status_key || 'belum_bayar'}`;
+      $('infoTagihanStatus').textContent = tg.status_label || '-';
+      const tgParts = [];
+      if (tg.jatuh_tempo && tg.jatuh_tempo !== '-') tgParts.push(`Jatuh tempo: ${tg.jatuh_tempo}`);
+      if (tg.parent) tgParts.push(`Parent: ${tg.parent}`);
+      if (tg.name) tgParts.push(`Queue: ${tg.name}`);
+      $('infoTagihanMeta').textContent = tgParts.length ? tgParts.join(' · ') : '-';
+    } else {
+      tgTile.classList.add('hidden');
+    }
+
     $('infoKuota').textContent = p.kuota || 'Unlimited';
     $('infoKuotaSub').textContent = p.kuota_sub || '-';
     const qBar = $('infoKuotaBar');
@@ -579,7 +614,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       }
       showAlert($('loginAlert'), data.message || 'Kode voucher tidak ditemukan.', 'err');
     } finally {
-      btn.disabled = false; btn.textContent = 'Cek Voucher';
+      btn.disabled = false; btn.textContent = 'Cek Status';
     }
   });
 
@@ -738,7 +773,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       if(data.ok && data.pelanggan){
         if(data.code) $('voucherCode').value = data.code;
         renderDash(data.pelanggan);
-        showAlert($('dashAlert'), 'Kode voucher terdeteksi otomatis.', 'ok');
+        showAlert($('dashAlert'), data.message || 'Data pelanggan terdeteksi otomatis.', 'ok');
         return;
       }
       if(!silent){

@@ -174,15 +174,18 @@ try {
                 $dash = withRouterLock(static fn() => pelangganBuildDashboard($code));
                 if ($dash !== null) {
                     $_SESSION['pelanggan_code'] = $code;
+                    $autoSource = (string) ($found['source'] ?? 'ip-binding');
                     pelangganJson([
                         'ok'        => true,
                         'auto'      => true,
                         'found'     => true,
-                        'source'    => (string) ($found['source'] ?? 'ip-binding'),
+                        'source'    => $autoSource,
                         'matched'   => (string) ($found['matched'] ?? ''),
                         'code'      => $code,
                         'detected'  => $found['detected'] ?? [],
-                        'message'   => 'Kode voucher terdeteksi otomatis.',
+                        'message'   => $autoSource === 'simple-queue'
+                            ? 'Tagihan pelanggan bulanan terdeteksi otomatis.'
+                            : 'Kode voucher terdeteksi otomatis.',
                         'pelanggan' => $dash,
                     ]);
                 }
@@ -204,10 +207,10 @@ try {
             $body = pelangganReadBody();
             $code = trim((string) ($body['code'] ?? $body['voucher'] ?? ''));
             if ($code === '') {
-                pelangganJson(['ok' => false, 'message' => 'Kode voucher wajib diisi.'], 400);
+                pelangganJson(['ok' => false, 'message' => 'Kode voucher, nama, ID, atau No WA wajib diisi.'], 400);
             }
-            if (strlen($code) < 2 || strlen($code) > 48 || !preg_match('/^[A-Za-z0-9._-]+$/', $code)) {
-                pelangganJson(['ok' => false, 'message' => 'Format kode voucher tidak valid.'], 400);
+            if (strlen($code) < 1 || strlen($code) > 64 || !preg_match('/^[A-Za-z0-9._\-\s+]+$/', $code)) {
+                pelangganJson(['ok' => false, 'message' => 'Format input tidak valid.'], 400);
             }
 
             $data = withRouterLock(static fn() => pelangganBuildDashboard($code));
@@ -217,14 +220,16 @@ try {
                 pelangganJson([
                     'ok'        => true,
                     'mode'      => (string) ($data['source'] ?? 'hotspot-user'),
-                    'message'   => 'Voucher ditemukan.',
+                    'message'   => ($data['source'] ?? '') === 'simple-queue'
+                        ? 'Data tagihan pelanggan ditemukan.'
+                        : 'Voucher ditemukan.',
                     'pelanggan' => $data,
                 ]);
             }
 
             pelangganJson([
                 'ok'      => false,
-                'message' => 'Kode voucher tidak ditemukan.',
+                'message' => 'Kode voucher atau data tagihan pelanggan tidak ditemukan.',
             ], 404);
             break;
 
