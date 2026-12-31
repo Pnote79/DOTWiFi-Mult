@@ -40,7 +40,24 @@ if (!headers_sent()) {
 $brandRaw = defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== ''
     ? trim((string) HOTSPOT_DNS)
     : (defined('ROUTER_NAME') && trim((string) ROUTER_NAME) !== '' ? trim((string) ROUTER_NAME) : 'DOiTWiFi');
-$brandName = htmlspecialchars(str_replace('@', '', $brandRaw) ?: 'DOiTWiFi', ENT_QUOTES, 'UTF-8');
+$brandPlain = str_replace('@', '', $brandRaw) ?: 'DOiTWiFi';
+$brandName  = htmlspecialchars($brandPlain, ENT_QUOTES, 'UTF-8');
+$brandHtml  = preg_replace_callback(
+    '/(kwh)(otspot)/i',
+    static fn(array $m): string =>
+        '<span class="brand-kwh">' . htmlspecialchars($m[1], ENT_QUOTES, 'UTF-8') . '</span>'
+        . '<span class="brand-otspot">' . htmlspecialchars($m[2], ENT_QUOTES, 'UTF-8') . '</span>',
+    $brandName
+) ?? $brandName;
+if ($brandHtml === $brandName) {
+    $brandHtml = preg_replace_callback(
+        '/^(kwh)(.+)$/i',
+        static fn(array $m): string =>
+            '<span class="brand-kwh">' . htmlspecialchars($m[1], ENT_QUOTES, 'UTF-8') . '</span>'
+            . '<span class="brand-otspot">' . htmlspecialchars($m[2], ENT_QUOTES, 'UTF-8') . '</span>',
+        $brandName
+    ) ?? $brandName;
+}
 
 $routerQuery = '';
 if (!empty($_GET['r'])) {
@@ -93,6 +110,8 @@ body{background:radial-gradient(circle at 15% -5%,#dbeafe 0%,transparent 42%),ra
 .brand-top{display:flex;align-items:center;justify-content:center;gap:10px;margin:28px 0 22px}
 .brand-logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#0ea5e9);display:grid;place-items:center;color:#fff;box-shadow:0 8px 20px -6px rgba(37,99,235,.55)}
 .brand-name{font-size:20px;font-weight:800;letter-spacing:-.02em;color:var(--text)}
+.brand-kwh{color:#ef4444}
+.brand-otspot{color:#f59e0b;text-shadow:0 1px 0 rgba(15,23,42,.22)}
 .brand-sub{font-size:12px;color:var(--muted);font-weight:500}
 
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 14px}
@@ -217,7 +236,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
       </div>
       <div>
-        <div class="brand-name"><?= $brandName ?></div>
+        <div class="brand-name"><?= $brandHtml ?></div>
         <div class="brand-sub">Portal Pelanggan Hotspot</div>
       </div>
     </div>
@@ -267,7 +286,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
         </div>
         <div style="min-width:0">
-          <div class="topbar-title"><?= $brandName ?></div>
+          <div class="topbar-title"><?= $brandHtml ?></div>
           <div class="topbar-code" id="dashCode"><?= $initialCode ?></div>
         </div>
       </div>
