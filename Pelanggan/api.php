@@ -5,6 +5,25 @@ ini_set('display_errors', '0');
 error_reporting(E_ALL);
 date_default_timezone_set('Asia/Jakarta');
 
+ob_start();
+
+register_shutdown_function(static function (): void {
+    $err = error_get_last();
+    if ($err !== null && in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        echo json_encode([
+            'ok'      => false,
+            'message' => 'Kesalahan server: ' . ($err['message'] ?? 'Fatal error') . ' (' . basename((string) ($err['file'] ?? '')) . ':' . (int) ($err['line'] ?? 0) . ')',
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+});
+
 if (session_status() === PHP_SESSION_NONE) {
     session_name('DOIT_PELANGGAN_SESS');
     session_set_cookie_params([
@@ -20,16 +39,31 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Content-Type-Options: nosniff');
 
 $rootDir = dirname(__DIR__);
-require_once $rootDir . '/config/router-config.php';
-require_once $rootDir . '/config/router-api.php';
-require_once $rootDir . '/shop/store.php';
-require_once $rootDir . '/shop/gateway.php';
-require_once $rootDir . '/shop/settle.php';
-require_once __DIR__ . '/helpers.php';
+try {
+    require_once $rootDir . '/config/router-config.php';
+    require_once $rootDir . '/config/router-api.php';
+    require_once $rootDir . '/shop/store.php';
+    require_once $rootDir . '/shop/gateway.php';
+    require_once $rootDir . '/shop/settle.php';
+    require_once __DIR__ . '/helpers.php';
+} catch (Throwable $e) {
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
+    http_response_code(500);
+    echo json_encode([
+        'ok'      => false,
+        'message' => 'Gagal memuat modul: ' . $e->getMessage(),
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
 
 if (!function_exists('pelangganJson')) {
     function pelangganJson(array $data, int $status = 200): void
     {
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
         http_response_code($status);
         echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit;

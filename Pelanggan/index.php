@@ -49,7 +49,9 @@ if (!empty($_GET['r'])) {
     $routerQuery = '&router=' . (int) $_GET['router'];
 }
 
-$apiBase = 'api.php';
+$scriptName   = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/Pelanggan/index.php'));
+$pelangganDir = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
+$apiBase      = $pelangganDir . '/api.php';
 $initialLoggedIn = !empty($_SESSION['pelanggan_code']);
 $initialCode = htmlspecialchars((string) ($_SESSION['pelanggan_code'] ?? ''), ENT_QUOTES, 'UTF-8');
 $waAdmin = htmlspecialchars(defined('ROUTER_WA_ADMIN') ? (string) ROUTER_WA_ADMIN : '', ENT_QUOTES, 'UTF-8');
@@ -407,7 +409,13 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       headers: opts && opts.body ? {'Content-Type': 'application/json'} : undefined,
       ...opts
     });
-    const data = await res.json().catch(() => ({ok:false, message:'Respons server tidak valid.'}));
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (_) {
+      data = {ok:false, message:`Respons server tidak valid (HTTP ${res.status}).`};
+    }
     return {status: res.status, data};
   }
 
