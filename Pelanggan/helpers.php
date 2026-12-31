@@ -1029,9 +1029,75 @@ if (!function_exists('pelangganRedeemSellerVoucher')) {
     }
 }
 
+if (!function_exists('pelangganActivateUserCommentByProfile')) {
+    /**
+     * Aktifkan masa aktif (comment /ip/hotspot/user) sesuai validity profile
+     * ketika comment masih kosong / diawali "vc" / belum berupa tanggal aktif.
+     *
+     * @return array{activated:bool,profile?:string,validity?:string,duration_label?:string,old_comment?:string,new_comment?:string,expiry_ts?:int,reason?:string}
+     */
+    function pelangganActivateUserCommentByProfile(string $code): array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return ['activated' => false, 'reason' => 'empty_code'];
+        }
+
+        $user = pelangganFindHotspotUser($code);
+        if ($user === null) {
+            return ['activated' => false, 'reason' => 'no_hotspot_user'];
+        }
+
+        $oldComment = trim((string) ($user['comment'] ?? ''));
+        $existingTs = pelangganParseDateTimestamp($oldComment);
+        $isUnused   = pelangganIsUnusedComment($oldComment);
+
+        // Jangan timpa tanggal masa aktif yang sudah berjalan
+        if ($existingTs !== null && !$isUnused) {
+            return [
+                'activated'   => false,
+                'reason'      => 'already_active',
+                'old_comment' => $oldComment,
+                'expiry_ts'   => $existingTs,
+            ];
+        }
+
+        $profileName = trim((string) ($user['profile'] ?? ''));
+        $dbPkg       = pelangganFindDbProfile($profileName);
+        $validity    = trim((string) ($dbPkg['validity'] ?? ''));
+        if ($validity === '') {
+            $validity = $profileName;
+        }
+        $addSeconds = pelangganValidityToSeconds($validity);
+        $newTs      = time() + $addSeconds;
+        $newComment = date('Y-m-d H:i', $newTs);
+
+        $setArgs = [
+            '=.id=' . (string) $user['.id'],
+            '=comment=' . $newComment,
+        ];
+        if (($user['disabled'] ?? 'false') === 'true') {
+            $setArgs[] = '=disabled=no';
+        }
+
+        api('/ip/hotspot/user/set', $setArgs);
+
+        return [
+            'activated'      => true,
+            'profile'        => $profileName !== '' ? $profileName : 'default',
+            'validity'       => $validity,
+            'duration_label' => pelangganFormatDuration($addSeconds),
+            'old_comment'    => $oldComment,
+            'new_comment'    => $newComment,
+            'expiry_ts'      => $newTs,
+        ];
+    }
+}
+
 if (!function_exists('pelangganCreateBindingLogin')) {
     /**
      * Daftarkan IP-Binding otomatis dengan comment = kode voucher ketika user belum ada di /ip/hotspot/user.
+     * Setelah binding berhasil, otomatis mengaktifkan comment masa aktif /ip/hotspot/user sesuai profile.
      */
     function pelangganCreateBindingLogin(string $code, string $ip = '', string $mac = ''): array
     {
@@ -1046,11 +1112,18 @@ if (!function_exists('pelangganCreateBindingLogin')) {
         // Cek apakah sudah pernah di-binding dengan comment tersebut
         $existing = pelangganFindIpBindingByComment($code);
         if ($existing !== null) {
+            $activation = null;
+            try {
+                $activation = pelangganActivateUserCommentByProfile($code);
+            } catch (Throwable) {
+                // abaikan
+            }
             return [
-                'created' => false,
-                'binding' => $existing,
-                'ip'      => trim((string) ($existing['address'] ?? $ip)),
-                'mac'     => strtoupper(trim((string) ($existing['mac-address'] ?? $mac))),
+                'created'    => false,
+                'binding'    => $existing,
+                'ip'         => trim((string) ($existing['address'] ?? $ip)),
+                'mac'        => strtoupper(trim((string) ($existing['mac-address'] ?? $mac))),
+                'activation' => $activation,
             ];
         }
 
@@ -1081,11 +1154,19 @@ if (!function_exists('pelangganCreateBindingLogin')) {
 
         api('/ip/hotspot/ip-binding/add', $args);
 
+        $activation = null;
+        try {
+            $activation = pelangganActivateUserCommentByProfile($code);
+        } catch (Throwable) {
+            // abaikan
+        }
+
         return [
-            'created' => true,
-            'ip'      => $useIp,
-            'mac'     => $useMac,
-            'comment' => $code,
+            'created'    => true,
+            'ip'         => $useIp,
+            'mac'        => $useMac,
+            'comment'    => $code,
+            'activation' => $activation,
         ];
     }
 }

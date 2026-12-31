@@ -224,7 +224,8 @@ try {
                 if ($autoBind && ($useIp !== '' || $useMac !== '')) {
                     try {
                         $bind = pelangganCreateBindingLogin($code, $useIp, $useMac);
-                        if (!empty($bind['created']) || $data === null) {
+                        $activated = !empty($bind['activation']['activated']);
+                        if (!empty($bind['created']) || $activated || $data === null) {
                             $data = pelangganBuildDashboard($code);
                         }
                     } catch (Throwable) {
@@ -242,12 +243,20 @@ try {
             if ($result['data'] !== null) {
                 $_SESSION['pelanggan_code'] = $code;
                 $createdBind = !empty($result['bind']['created']);
+                $activated   = !empty($result['bind']['activation']['activated']);
+                $newDue      = (string) ($result['bind']['activation']['new_comment'] ?? '');
+                $msg         = 'Login berhasil.';
+                if ($createdBind && $activated && $newDue !== '') {
+                    $msg = 'Login berhasil! Perangkat otomatis di-binding (comment: ' . $code . ') & masa aktif diset ke ' . $newDue . '.';
+                } elseif ($createdBind) {
+                    $msg = 'Login berhasil! Perangkat otomatis di-binding dengan comment ' . $code . '.';
+                } elseif ($activated && $newDue !== '') {
+                    $msg = 'Login berhasil! Masa aktif diaktifkan sesuai profil hingga ' . $newDue . '.';
+                }
                 pelangganJson([
                     'ok'        => true,
-                    'mode'      => $createdBind ? 'auto-binding' : (string) ($result['data']['source'] ?? 'hotspot-user'),
-                    'message'   => $createdBind
-                        ? 'Login berhasil! Perangkat otomatis di-binding dengan comment ' . $code . '.'
-                        : 'Login berhasil.',
+                    'mode'      => ($createdBind || $activated) ? 'auto-binding' : (string) ($result['data']['source'] ?? 'hotspot-user'),
+                    'message'   => $msg,
                     'binding'   => $result['bind'],
                     'pelanggan' => $result['data'],
                 ]);
