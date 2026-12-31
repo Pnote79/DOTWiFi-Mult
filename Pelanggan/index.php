@@ -777,7 +777,8 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         return;
       }
       if(!silent){
-        showAlert($('loginAlert'), 'Kode voucher belum terdeteksi otomatis.', 'info');
+        const detIp = data.detected && data.detected.ip ? ` (IP terdeteksi: ${data.detected.ip})` : '';
+        showAlert($('loginAlert'), `Data pelanggan belum terdeteksi otomatis${detIp}.`, 'info');
       }
     } catch (_) {
       if(!silent) showAlert($('loginAlert'), 'Gagal memeriksa perangkat.', 'err');

@@ -515,8 +515,95 @@ if (!function_exists('pelangganFindBoundCodeByClient')) {
             }
         }
 
-        // 4. Fallback pelanggan bulanan: cek /queue/simple (parent sesuai DB) berdasarkan IP (lokal dulu, baru publik)
-        foreach ($searchIps as $candIp) {
+        // 4. Fallback pelanggan bulanan: kumpulkan IP/nama sisi router (host to-address, ARP, DHCP, PPP active)
+        //    lalu cocokkan ke /queue/simple (parent sesuai DB, dengan fallback leaf queue)
+        $queueIps   = [];
+        $queueNames = [];
+        $addQIp     = static function (string $cand) use (&$queueIps): void {
+            $c = trim(explode('/', $cand, 2)[0]);
+            if ($c !== '' && filter_var($c, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && !in_array($c, $queueIps, true)) {
+                $queueIps[] = $c;
+            }
+        };
+        $addQName = static function (string $name) use (&$queueNames): void {
+            $n = trim($name);
+            if ($n !== '' && !in_array($n, $queueNames, true)) {
+                $queueNames[] = $n;
+            }
+        };
+
+        foreach ($searchIps as $sip) {
+            $addQIp($sip);
+        }
+
+        // Hotspot host: ambil to-address / address berdasarkan MAC atau IP
+        if ($useMac !== '') {
+            try {
+                $hosts = api('/ip/hotspot/host/print', ['?mac-address=' . $useMac]);
+                foreach ($hosts as $hr) {
+                    $addQIp((string) ($hr['to-address'] ?? ''));
+                    $addQIp((string) ($hr['address'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+        foreach ($searchIps as $sip) {
+            try {
+                $hosts = api('/ip/hotspot/host/print', ['?address=' . $sip]);
+                foreach ($hosts as $hr) {
+                    $addQIp((string) ($hr['to-address'] ?? ''));
+                    $addQIp((string) ($hr['address'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // ARP: jika MAC diketahui, ambil IP sisi router
+        if ($useMac !== '') {
+            try {
+                $arps = api('/ip/arp/print', ['?mac-address=' . $useMac]);
+                foreach ($arps as $ar) {
+                    $addQIp((string) ($ar['address'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // DHCP Lease: jika MAC diketahui, ambil active-address/address
+        if ($useMac !== '') {
+            try {
+                $leases = api('/ip/dhcp-server/lease/print', ['?mac-address=' . $useMac]);
+                foreach ($leases as $lr) {
+                    $addQIp((string) ($lr['active-address'] ?? ''));
+                    $addQIp((string) ($lr['address'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // PPP Active: cocokkan berdasarkan IP atau caller-id (MAC)
+        try {
+            $pppRows = api('/ppp/active/print');
+            foreach ($pppRows as $pr) {
+                $pAddr   = trim((string) ($pr['address'] ?? ''));
+                $pCaller = strtoupper(trim((string) ($pr['caller-id'] ?? '')));
+                $pName   = trim((string) ($pr['name'] ?? ''));
+                $ipMatch  = $pAddr !== '' && in_array($pAddr, $queueIps, true);
+                $macMatch = $useMac !== '' && $pCaller !== '' && $pCaller === $useMac;
+                if ($ipMatch || $macMatch) {
+                    $addQIp($pAddr);
+                    $addQName($pName);
+                }
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        foreach ($queueIps as $candIp) {
             $ipTag = pelangganIsPrivateIpv4($candIp) ? 'ip-lokal' : 'ip-publik';
             try {
                 $q = pelangganFindSimpleQueue('', $candIp);
@@ -530,6 +617,26 @@ if (!function_exists('pelangganFindBoundCodeByClient')) {
                         'code'     => $qCode,
                         'source'   => 'simple-queue',
                         'matched'  => $ipTag,
+                        'detected' => $detected,
+                        'binding'  => null,
+                    ];
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        foreach ($queueNames as $candName) {
+            try {
+                $q = pelangganFindSimpleQueue($candName);
+                if ($q !== null) {
+                    $qName = trim((string) ($q['name'] ?? ''));
+                    $qCode = $qName !== '' ? $qName : $candName;
+                    return [
+                        'found'    => true,
+                        'code'     => $qCode,
+                        'source'   => 'simple-queue',
+                        'matched'  => 'ppp-active',
                         'detected' => $detected,
                         'binding'  => null,
                     ];
@@ -847,19 +954,19 @@ if (!function_exists('pelangganFindSimpleQueue')) {
             return null;
         }
 
+        $allQueues = $queues;
+
         // Filter sesuai queue parent di DB (jika DB memiliki konfigurasi parent)
+        $scopedQueues = $allQueues;
         if ($parentSet !== []) {
             $filtered = [];
-            foreach ($queues as $q) {
+            foreach ($allQueues as $q) {
                 $qp = strtolower(trim((string) ($q['parent'] ?? '')));
                 if ($qp !== '' && isset($parentSet[$qp])) {
                     $filtered[] = $q;
                 }
             }
-            $queues = $filtered;
-            if ($queues === []) {
-                return null;
-            }
+            $scopedQueues = $filtered;
         }
 
         $codeLower = strtolower($code);
@@ -884,73 +991,95 @@ if (!function_exists('pelangganFindSimpleQueue')) {
             }
         }
 
-        foreach ($queues as $q) {
-            $qName      = trim((string) ($q['name'] ?? ''));
-            $qNameLower = strtolower($qName);
-            $cleanLower = function_exists('billingCleanCustomerName')
-                ? strtolower(trim(billingCleanCustomerName($qName)))
-                : $qNameLower;
-
-            // 1. Cocok nama queue
-            if ($codeLower !== '' && ($qNameLower === $codeLower || $cleanLower === $codeLower)) {
-                return $q;
-            }
-
-            // 2. Cocok target IPv4
-            $targets = array_values(array_filter(array_map('trim', explode(',', (string) ($q['target'] ?? '')))));
-            $qIps    = [];
-            foreach ($targets as $t) {
-                $candIp = trim(explode('/', $t, 2)[0]);
-                if (filter_var($candIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-                    $qIps[] = $candIp;
-                }
-            }
-            if ($targetIp !== '' && in_array($targetIp, $qIps, true)) {
-                return $q;
-            }
-
-            // 3. Cocok bagian comment (mis. voucher / kode)
-            $comment = trim((string) ($q['comment'] ?? ''));
-            $parts   = $comment === '' ? [] : array_map('trim', explode('|', $comment));
-            if ($codeLower !== '') {
-                foreach ($parts as $part) {
-                    if (strtolower($part) === $codeLower) {
-                        return $q;
+        $matchInList = static function (array $list, bool $leafOnly) use ($codeLower, $targetIp, $isWaLike, $needleWa, $idSuffix, $parentSet): ?array {
+            foreach ($list as $q) {
+                $qName      = trim((string) ($q['name'] ?? ''));
+                $qNameLower = strtolower($qName);
+                if ($leafOnly) {
+                    if ($qNameLower === '0.global' || isset($parentSet[$qNameLower])) {
+                        continue;
                     }
                 }
-            }
+                $cleanLower = function_exists('billingCleanCustomerName')
+                    ? strtolower(trim(billingCleanCustomerName($qName)))
+                    : $qNameLower;
 
-            // 4. Cocok No WA
-            if ($isWaLike && $needleWa !== '') {
-                $tail = strlen($needleWa) >= 8 ? substr($needleWa, -8) : $needleWa;
-                foreach ($parts as $part) {
-                    $pd = preg_replace('/\D+/', '', $part) ?? '';
-                    if (strlen($pd) >= 8) {
-                        $pn = $pd;
-                        if (str_starts_with($pn, '62')) {
-                            $pn = substr($pn, 2);
-                        } elseif (str_starts_with($pn, '0')) {
-                            $pn = substr($pn, 1);
+                // 1. Cocok nama queue
+                if ($codeLower !== '' && ($qNameLower === $codeLower || $cleanLower === $codeLower)) {
+                    return $q;
+                }
+
+                // 2. Cocok target IPv4
+                $targets = array_values(array_filter(array_map('trim', explode(',', (string) ($q['target'] ?? '')))));
+                $qIps    = [];
+                foreach ($targets as $t) {
+                    if ($leafOnly && str_contains($t, '/') && !str_ends_with($t, '/32')) {
+                        continue;
+                    }
+                    $candIp = trim(explode('/', $t, 2)[0]);
+                    if (filter_var($candIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                        $qIps[] = $candIp;
+                    }
+                }
+                if ($targetIp !== '' && in_array($targetIp, $qIps, true)) {
+                    return $q;
+                }
+
+                // 3. Cocok bagian comment (mis. voucher / kode)
+                $comment = trim((string) ($q['comment'] ?? ''));
+                $parts   = $comment === '' ? [] : array_map('trim', explode('|', $comment));
+                if ($codeLower !== '') {
+                    foreach ($parts as $part) {
+                        if (strtolower($part) === $codeLower) {
+                            return $q;
                         }
-                        if ($pn === $needleWa || substr($pd, -8) === $tail) {
+                    }
+                }
+
+                // 4. Cocok No WA
+                if ($isWaLike && $needleWa !== '') {
+                    $tail = strlen($needleWa) >= 8 ? substr($needleWa, -8) : $needleWa;
+                    foreach ($parts as $part) {
+                        $pd = preg_replace('/\D+/', '', $part) ?? '';
+                        if (strlen($pd) >= 8) {
+                            $pn = $pd;
+                            if (str_starts_with($pn, '62')) {
+                                $pn = substr($pn, 2);
+                            } elseif (str_starts_with($pn, '0')) {
+                                $pn = substr($pn, 1);
+                            }
+                            if ($pn === $needleWa || substr($pd, -8) === $tail) {
+                                return $q;
+                            }
+                        }
+                    }
+                }
+
+                // 5. Cocok ID pelanggan (oktet terakhir IP)
+                if ($idSuffix !== '' && $qIps !== []) {
+                    foreach ($qIps as $qip) {
+                        $oct = explode('.', $qip)[3] ?? '';
+                        $fmt = function_exists('billingFormatCustomerId')
+                            ? billingFormatCustomerId($oct)
+                            : ltrim($oct, '0');
+                        if ($fmt === $idSuffix) {
                             return $q;
                         }
                     }
                 }
             }
+            return null;
+        };
 
-            // 5. Cocok ID pelanggan (oktet terakhir IP)
-            if ($idSuffix !== '' && $qIps !== []) {
-                foreach ($qIps as $qip) {
-                    $oct = explode('.', $qip)[3] ?? '';
-                    $fmt = function_exists('billingFormatCustomerId')
-                        ? billingFormatCustomerId($oct)
-                        : ltrim($oct, '0');
-                    if ($fmt === $idSuffix) {
-                        return $q;
-                    }
-                }
-            }
+        // Prioritas 1: cari di dalam queue parent sesuai DB
+        $matched = $scopedQueues !== [] ? $matchInList($scopedQueues, false) : null;
+        if ($matched !== null) {
+            return $matched;
+        }
+
+        // Prioritas 2 (fallback): cari di leaf queue lain (non-parent, target /32) bila parent DB kosong/berbeda
+        if ($parentSet !== [] && $targetIp !== '') {
+            return $matchInList($allQueues, true);
         }
 
         return null;
@@ -970,9 +1099,10 @@ if (!function_exists('pelangganBuildDashboard')) {
      *   - kuota      : /ip/hotspot/user (+ /ip/hotspot/active) atau bytes /queue/simple
      *   - tagihan    : /queue/simple (parent sesuai DB) untuk nominal tagihan & status bayar
      */
-    function pelangganBuildDashboard(string $code): ?array
+    function pelangganBuildDashboard(string $code, string $hintIp = ''): ?array
     {
-        $code = trim($code);
+        $code   = trim($code);
+        $hintIp = trim($hintIp);
         if ($code === '') {
             return null;
         }
@@ -985,9 +1115,9 @@ if (!function_exists('pelangganBuildDashboard')) {
             $binding = pelangganFindIpBindingByComment($code);
         }
 
-        // Cari di /queue/simple (parent sesuai DB) jika belum ketemu di hotspot/binding
+        // Cari di /queue/simple (parent sesuai DB, fallback leaf queue) jika belum ketemu di hotspot/binding
         if ($user === null && $binding === null) {
-            $simpleQueue = pelangganFindSimpleQueue($code);
+            $simpleQueue = pelangganFindSimpleQueue($code, $hintIp);
             if ($simpleQueue === null) {
                 return null;
             }

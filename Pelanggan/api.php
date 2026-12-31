@@ -170,8 +170,9 @@ try {
             $found = withRouterLock(static fn() => pelangganFindBoundCodeByClient($reqIp, $reqMac));
 
             if (!empty($found['found']) && $found['code'] !== '') {
-                $code = (string) $found['code'];
-                $dash = withRouterLock(static fn() => pelangganBuildDashboard($code));
+                $code   = (string) $found['code'];
+                $hintIp = (string) ($found['detected']['ip'] ?? '');
+                $dash   = withRouterLock(static fn() => pelangganBuildDashboard($code, $hintIp));
                 if ($dash !== null) {
                     $_SESSION['pelanggan_code'] = $code;
                     $autoSource = (string) ($found['source'] ?? 'ip-binding');
