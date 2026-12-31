@@ -866,25 +866,47 @@ if (!function_exists('pelangganParseQueueBilling')) {
         $rawStatus  = trim((string) ($parts[3] ?? ''));
         $rawVoucher = trim((string) ($parts[4] ?? ''));
 
-        $paketMap = [
-            '50'  => 'Slowly',
-            '75'  => 'Hemat',
-            '100' => 'Silver',
-            '150' => 'Gold',
-            '200' => 'Diamon',
-        ];
-        $paketKey   = (string) (int) preg_replace('/\D+/', '', $rawPaket);
-        $paketLabel = $paketMap[$paketKey] ?? ($rawPaket !== '' ? $rawPaket : '-');
+        // Ambil angka/kata pertama dari paket lalu tambahkan "K" (mis. 150 -> 150K), atau cocokkan ke DB
+        $paketFirst  = trim((string) (preg_split('/\s+/', $rawPaket)[0] ?? ''));
+        $paketDigits = (int) preg_replace('/\D+/', '', $paketFirst);
+        $paketK      = $paketDigits > 0 ? ($paketDigits . 'K') : ($paketFirst !== '' ? $paketFirst : '-');
 
         $tagihanDigits = (int) preg_replace('/\D+/', '', $rawTagihan);
         $amountRp      = $tagihanDigits > 0 ? $tagihanDigits * 1000 : 0;
-        if ($amountRp === 0 && $rawPaket !== '') {
-            $paketDigits = (int) preg_replace('/\D+/', '', $rawPaket);
-            if ($paketDigits > 0) {
-                $amountRp = $paketDigits * 1000;
-            }
+        if ($amountRp === 0 && $paketDigits > 0) {
+            $amountRp = $paketDigits * 1000;
         }
         $amountLabel = $amountRp > 0 ? 'Rp ' . number_format($amountRp, 0, ',', '.') : '-';
+
+        // Cek DB profiles (type='member' dulu) berdasarkan nominal/nama paket
+        $dbPaketName = '';
+        if (function_exists('getPaketFromDb')) {
+            try {
+                $dbRows = getPaketFromDb('member');
+                foreach ($dbRows as $dr) {
+                    $dAmt = (int) ($dr['amount'] ?? 0);
+                    $dName = trim((string) ($dr['name'] ?? ''));
+                    if (($paketDigits > 0 && $dAmt === $paketDigits * 1000) || ($amountRp > 0 && $dAmt === $amountRp)) {
+                        $dbPaketName = $dName;
+                        break;
+                    }
+                    if ($rawPaket !== '' && strcasecmp(trim((string) ($dr['profile'] ?? '')), $rawPaket) === 0) {
+                        $dbPaketName = $dName;
+                        break;
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        if ($paketDigits > 0) {
+            $paketLabel = $dbPaketName !== '' && stripos($dbPaketName, $paketK) === false
+                ? $paketK . ' · ' . $dbPaketName
+                : $paketK;
+        } else {
+            $paketLabel = $dbPaketName !== '' ? $dbPaketName : ($rawPaket !== '' ? $rawPaket : '-');
+        }
 
         $statusNorm = strtolower($rawStatus);
         $isPaid     = in_array($statusNorm, ['l', 'lunas', 'paid'], true);
@@ -941,7 +963,23 @@ if (!function_exists('pelangganParseQueueBilling')) {
         if (function_exists('billingCleanCustomerName')) {
             $cleanName = billingCleanCustomerName($qName);
         } else {
-            $cleanName = $qName;
+            $tmp = preg_replace('/@?(?:kwhotspot\.net|kwmedia\.id|kwhotspot|kwmedia)/iu', '', $qName) ?? $qName;
+            $tmp = str_replace('@', '', $tmp);
+            $tmp = preg_replace('/^[0-9.\s_-]+/', '', $tmp) ?? $tmp;
+            $tmp = preg_replace('/\s{2,}/', ' ', $tmp) ?? $tmp;
+            $cleanName = trim($tmp, " \t\n\r\0\x0B.-_");
+        }
+
+        // ID pelanggan = 3 angka terakhir IP (sesuai billing_settings DB)
+        $customerId = '';
+        if ($mainIp !== '') {
+            if (function_exists('billingIpSuffix')) {
+                $customerId = billingIpSuffix($mainIp);
+            } else {
+                $octs = explode('.', $mainIp);
+                $last = (int) end($octs);
+                $customerId = str_pad((string) $last, 3, '0', STR_PAD_LEFT);
+            }
         }
 
         return [
@@ -949,10 +987,12 @@ if (!function_exists('pelangganParseQueueBilling')) {
             'queue_id'     => (string) ($queue['.id'] ?? ''),
             'name'         => $qName,
             'clean_name'   => $cleanName !== '' ? $cleanName : $qName,
+            'customer_id'  => $customerId,
             'parent'       => trim((string) ($queue['parent'] ?? '')),
             'target'       => trim((string) ($queue['target'] ?? '')),
             'ip'           => $mainIp,
             'paket'        => $paketLabel,
+            'paket_k'      => $paketK,
             'paket_raw'    => $rawPaket,
             'amount_rp'    => $amountRp,
             'amount_label' => $amountLabel,
@@ -1432,13 +1472,15 @@ if (!function_exists('pelangganBuildDashboard')) {
                 // abaikan
             }
         }
-        $hpDisplay = $arpHostname !== ''
-            ? $arpHostname
-            : ($dhcpHostname !== ''
-                ? $dhcpHostname
-                : ($arpComment !== ''
-                    ? $arpComment
-                    : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : ($isQueueOnly ? $tagihan['clean_name'] : 'Belum terdeteksi')))));
+        $hpDisplay = $isQueueOnly
+            ? $tagihan['clean_name']
+            : ($arpHostname !== ''
+                ? $arpHostname
+                : ($dhcpHostname !== ''
+                    ? $dhcpHostname
+                    : ($arpComment !== ''
+                        ? $arpComment
+                        : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : 'Belum terdeteksi')))));
 
         // Kuota / Trafik dari /ip/hotspot/user & sesi aktif, atau /queue/simple bytes
         if ($isQueueOnly) {
@@ -1492,6 +1534,7 @@ if (!function_exists('pelangganBuildDashboard')) {
             'remaining'         => $remainingLabel,
             'paket'             => $paket,
             'ip'                => $ip !== '' ? $ip : '-',
+            'customer_id'       => $tagihan !== null ? (string) ($tagihan['customer_id'] ?? '') : '',
             'lokasi'            => $lokasiServer !== '' ? $lokasiServer : '-',
             'ip_lokasi'         => $ipLokasiText,
             'mac'               => $mac !== '' ? $mac : '-',

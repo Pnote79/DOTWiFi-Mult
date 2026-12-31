@@ -42,6 +42,7 @@ $rootDir = dirname(__DIR__);
 try {
     require_once $rootDir . '/config/router-config.php';
     require_once $rootDir . '/config/router-api.php';
+    require_once $rootDir . '/db/billing_settings.php';
     require_once $rootDir . '/shop/store.php';
     require_once $rootDir . '/shop/gateway.php';
     require_once $rootDir . '/shop/settle.php';
@@ -258,8 +259,56 @@ try {
 
         case 'packages':
             $all = !empty($_GET['all']);
+            $sessCode = pelangganSessionCode();
+            if ($sessCode !== '' && !$all) {
+                $dash = withRouterLock(static fn() => pelangganBuildDashboard($sessCode));
+                if ($dash !== null && ($dash['source'] ?? '') === 'simple-queue' && !empty($dash['tagihan']['found'])) {
+                    $tg = $dash['tagihan'];
+                    $amt = (int) ($tg['amount_rp'] ?? 0);
+                    $pkgName = trim((string) ($tg['paket'] ?? 'Bulanan'));
+                    $out = [];
+                    if ($amt >= 1000) {
+                        $out[] = [
+                            'id'             => 0,
+                            'type'           => 'member',
+                            'name'           => $pkgName,
+                            'profile'        => trim((string) ($tg['paket_raw'] ?? '')),
+                            'validity'       => '1 Bulan',
+                            'duration_secs'  => 30 * 86400,
+                            'duration_label' => 'Perpanjang 1 Bulan',
+                            'amount'         => $amt,
+                            'limit_bytes'    => '',
+                        ];
+                    }
+                    // Sertakan juga paket member lain dari DB jika berbeda nominal
+                    foreach (getPaketFromDb('member') as $mp) {
+                        $mAmt = (int) ($mp['amount'] ?? 0);
+                        if ($mAmt < 1000 || $mAmt === $amt) {
+                            continue;
+                        }
+                        $out[] = [
+                            'id'             => (int) ($mp['id'] ?? 0),
+                            'type'           => 'member',
+                            'name'           => trim((string) ($mp['name'] ?? $mp['profile'] ?? ($mAmt / 1000 . 'K'))),
+                            'profile'        => trim((string) ($mp['profile'] ?? '')),
+                            'validity'       => trim((string) ($mp['validity'] ?? '1 Bulan')) ?: '1 Bulan',
+                            'duration_secs'  => 30 * 86400,
+                            'duration_label' => 'Perpanjang 1 Bulan',
+                            'amount'         => $mAmt,
+                            'limit_bytes'    => '',
+                        ];
+                    }
+                    usort($out, static fn($a, $b) => $a['amount'] <=> $b['amount']);
+                    pelangganJson([
+                        'ok'       => true,
+                        'mode'     => 'bulanan',
+                        'packages' => $out,
+                    ]);
+                }
+            }
             pelangganJson([
                 'ok'       => true,
+                'mode'     => 'hotspot',
                 'packages' => pelangganGetPackages($all),
             ]);
             break;
@@ -271,6 +320,80 @@ try {
             $code = pelangganRequireLogin();
             $body = pelangganReadBody();
             $paketId = (int) ($body['paket_id'] ?? $body['paket'] ?? 0);
+
+            $dash = withRouterLock(static fn() => pelangganBuildDashboard($code));
+            $isMonthly = ($dash !== null && ($dash['source'] ?? '') === 'simple-queue' && !empty($dash['tagihan']['found']));
+
+            if ($isMonthly) {
+                $tg = $dash['tagihan'];
+                $paket = $paketId > 0 ? getPaketById($paketId) : null;
+                if ($paket !== null && (int) ($paket['amount'] ?? 0) >= 1000) {
+                    $baseAmount = (int) $paket['amount'];
+                    $pkgName = trim((string) ($paket['name'] ?? $paket['profile'] ?? $tg['paket'] ?? 'Bulanan'));
+                    $priceRaw = (string) (int) round($baseAmount / 1000);
+                } else {
+                    $baseAmount = (int) ($tg['amount_rp'] ?? 0);
+                    $pkgName = trim((string) ($tg['paket'] ?? 'Bulanan'));
+                    $priceRaw = trim((string) ($tg['paket_raw'] ?? '')) ?: (string) (int) round($baseAmount / 1000);
+                }
+                if ($baseAmount < 1000) {
+                    pelangganJson(['ok' => false, 'message' => 'Nominal tagihan/paket tidak valid.'], 400);
+                }
+
+                $gateway = makeGateway();
+                if ($gateway === null) {
+                    pelangganJson(['ok' => false, 'message' => 'Pembayaran QRIS otomatis belum diaktifkan.'], 503);
+                }
+
+                $custId  = trim((string) ($tg['customer_id'] ?? ''));
+                $orderId = 'INV-' . preg_replace('/[^A-Za-z0-9]/', '', $custId !== '' ? $custId : $code) . '-' . bin2hex(random_bytes(4));
+                $ttl     = (int) (defined('PAY_QR_TTL') ? PAY_QR_TTL : 900);
+
+                $qr = $gateway->createQris($orderId, $baseAmount, $custId !== '' ? $custId : $code, $ttl, 'invoice');
+                $chargeTotal = (int) ($qr['amount'] ?? 0);
+                if ($chargeTotal <= 0) {
+                    throw new RuntimeException('Nominal QRIS tidak valid.');
+                }
+
+                $qrString  = (string) ($qr['qr_string'] ?? '');
+                $qrImage   = (string) ($qr['qr_image'] ?? '');
+                $expiredAt = (string) ($qr['expired_at'] ?? date('c', time() + $ttl));
+
+                orderCreate([
+                    'order_id'    => $orderId,
+                    'kind'        => 'invoice',
+                    'queue_id'    => (string) ($tg['queue_id'] ?? ''),
+                    'target'      => (string) ($tg['target'] ?? ''),
+                    'client_id'   => $custId !== '' ? $custId : $code,
+                    'client_name' => (string) ($tg['clean_name'] ?? $code),
+                    'nowa'        => (string) ($tg['nowa'] ?? trim((string) ($body['wa'] ?? ''))),
+                    'price'       => $priceRaw,
+                    'paket_id'    => (string) $paketId,
+                    'jenis'       => 'bulanan',
+                    'total'       => $chargeTotal,
+                    'due_date'    => (string) ($tg['due_date'] ?? ''),
+                    'status'      => 'pending',
+                    'gateway'     => $gateway->name(),
+                    'qr_string'   => $qrString,
+                    'qr_image'    => $qrImage,
+                    'expires_at'  => $expiredAt,
+                    'router_id'   => defined('ROUTER_ID') ? (int) ROUTER_ID : 0,
+                    'router_slug' => defined('ROUTER_SLUG') ? (string) ROUTER_SLUG : '',
+                ]);
+
+                pelangganJson([
+                    'ok'             => true,
+                    'order_id'       => $orderId,
+                    'package_name'   => $pkgName,
+                    'duration_label' => '1 Bulan',
+                    'base_amount'    => $baseAmount,
+                    'total'          => $chargeTotal,
+                    'qr_string'      => $qrString,
+                    'qr_image'       => $qrImage,
+                    'expired_at'     => $expiredAt,
+                    'gateway'        => $gateway->name(),
+                ]);
+            }
 
             $paket = getPaketById($paketId);
             if ($paket === null) {

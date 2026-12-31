@@ -180,7 +180,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .hero-rem{font-size:13px;color:#93c5fd;font-weight:600;margin-top:3px;position:relative;z-index:1}
 .hero-cta{margin-top:16px;position:relative;z-index:1}
 .hero-cta .btn{background:#fff;color:#0f172a;box-shadow:none}
-.hero-cta .btn:hover{background:#f1f5f9}
+.hero-cta .btn:hover:not(:disabled){background:#f1f5f9}
+.hero-cta .btn.btn-pay{background:linear-gradient(135deg,#f59e0b,#ea580c);color:#fff;box-shadow:0 8px 18px -8px rgba(234,88,12,.6)}
+.hero-cta .btn.btn-pay:hover:not(:disabled){filter:brightness(1.05)}
+.hero-cta .btn.btn-paid{background:rgba(16,185,129,.22);color:#6ee7b7;border:1px solid rgba(110,231,183,.35);cursor:default;opacity:1}
 
 /* Info Grid */
 .grid-info{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -378,7 +381,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         <div class="info-tile">
           <div class="info-k">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-            IP Address
+            <span id="infoIpLabel">IP Address</span>
           </div>
           <div class="info-v" id="infoIp">-</div>
           <div class="info-s" id="infoLokasi">-</div>
@@ -387,7 +390,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         <div class="info-tile">
           <div class="info-k">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-            Perangkat
+            <span id="infoHpLabel">Perangkat</span>
           </div>
           <div class="info-v" id="infoHp">-</div>
           <div class="info-s" id="infoMac">-</div>
@@ -522,11 +525,55 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     if(pkt.validity) subParts.push(pkt.validity);
     $('infoPaketSub').textContent = subParts.length ? subParts.join(' · ') : '-';
 
-    $('infoIp').textContent = p.ip || '-';
-    $('infoLokasi').textContent = (p.lokasi && p.lokasi !== '-') ? p.lokasi : '-';
+    const isMonthly = p.source === 'simple-queue';
+    const isPaidMonthly = isMonthly && !!(p.tagihan && p.tagihan.paid);
+    packagesLoaded = false;
 
-    $('infoHp').textContent = p.hp || '-';
-    $('infoMac').textContent = p.mac && p.mac !== '-' ? p.mac : (p.arp_interface || '-');
+    const ctaBtn = $('btnOpenExtend');
+    const modalTabs = document.querySelector('#extendModal .tabs');
+    if (isMonthly) {
+      if (isPaidMonthly) {
+        ctaBtn.textContent = '✓ Tagihan Lunas';
+        ctaBtn.disabled = true;
+        ctaBtn.className = 'btn btn-paid';
+      } else {
+        ctaBtn.textContent = 'Bayar Tagihan';
+        ctaBtn.disabled = false;
+        ctaBtn.className = 'btn btn-pay';
+      }
+      $('extendTitle').textContent = 'Bayar Tagihan';
+      if (modalTabs) modalTabs.classList.add('hidden');
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === 'qris'));
+      $('tabQris').classList.remove('hidden');
+      $('tabSeller').classList.add('hidden');
+    } else {
+      ctaBtn.textContent = '+ Perpanjang Masa Aktif';
+      ctaBtn.disabled = false;
+      ctaBtn.className = 'btn';
+      $('extendTitle').textContent = 'Perpanjang Masa Aktif';
+      if (modalTabs) modalTabs.classList.remove('hidden');
+    }
+
+    const custId = p.customer_id || (p.tagihan && p.tagihan.customer_id) || '';
+    if (isMonthly && custId) {
+      $('infoIpLabel').textContent = 'ID Pelanggan';
+      $('infoIp').textContent = custId;
+      $('infoLokasi').textContent = 'Bulanan';
+    } else {
+      $('infoIpLabel').textContent = 'IP Address';
+      $('infoIp').textContent = p.ip || '-';
+      $('infoLokasi').textContent = (p.lokasi && p.lokasi !== '-') ? p.lokasi : '-';
+    }
+
+    if (isMonthly && p.tagihan && p.tagihan.clean_name) {
+      $('infoHpLabel').textContent = 'Nama Pelanggan';
+      $('infoHp').textContent = p.tagihan.clean_name;
+      $('infoMac').textContent = custId ? `ID: ${custId}` : '';
+    } else {
+      $('infoHpLabel').textContent = 'Perangkat';
+      $('infoHp').textContent = p.hp || '-';
+      $('infoMac').textContent = p.mac && p.mac !== '-' ? p.mac : (p.arp_interface || '-');
+    }
 
     const tg = p.tagihan;
     const btnTagihan = $('btnTabTagihan');
