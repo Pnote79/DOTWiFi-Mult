@@ -162,6 +162,41 @@ try {
             ]);
             break;
 
+        case 'auto_login':
+            $body = pelangganReadBody();
+            $reqIp  = trim((string) ($body['ip'] ?? $_GET['ip'] ?? ''));
+            $reqMac = strtoupper(trim((string) ($body['mac'] ?? $_GET['mac'] ?? '')));
+
+            $found = withRouterLock(static fn() => pelangganFindBoundCodeByClient($reqIp, $reqMac));
+
+            if (!empty($found['found']) && $found['code'] !== '') {
+                $code = (string) $found['code'];
+                $dash = withRouterLock(static fn() => pelangganBuildDashboard($code));
+                if ($dash !== null) {
+                    $_SESSION['pelanggan_code'] = $code;
+                    pelangganJson([
+                        'ok'        => true,
+                        'auto'      => true,
+                        'found'     => true,
+                        'source'    => (string) ($found['source'] ?? 'ip-binding'),
+                        'matched'   => (string) ($found['matched'] ?? ''),
+                        'code'      => $code,
+                        'detected'  => $found['detected'] ?? [],
+                        'message'   => 'Kode voucher terdeteksi otomatis dari ' . strtoupper((string) ($found['matched'] ?: 'IP/MAC')) . ' yang sudah di-binding.',
+                        'pelanggan' => $dash,
+                    ]);
+                }
+            }
+
+            pelangganJson([
+                'ok'       => false,
+                'auto'     => true,
+                'found'    => false,
+                'detected' => $found['detected'] ?? [],
+                'message'  => 'Belum ada kode voucher yang ter-binding dengan IP/MAC perangkat ini.',
+            ]);
+            break;
+
         case 'login':
             if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
                 pelangganJson(['ok' => false, 'message' => 'Gunakan metode POST.'], 405);

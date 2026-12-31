@@ -165,6 +165,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .info-k svg{width:14px;height:14px;color:var(--primary);flex-shrink:0}
 .info-v{font-size:14px;font-weight:800;color:var(--text);word-break:break-word}
 .info-s{font-size:11.5px;color:var(--muted);margin-top:3px;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.info-tile.full{grid-column:1 / -1}
+.quota-bar{height:7px;border-radius:999px;background:var(--border);overflow:hidden;margin-top:8px}
+.quota-bar > i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#0ea5e9);transition:width .25s ease}
+.quota-bar.high > i{background:linear-gradient(90deg,var(--warn),var(--bad))}
 
 /* Modal / Sheet */
 .overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(2px);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
@@ -226,6 +230,8 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         </div>
         <button id="loginBtn" class="btn btn-primary" type="submit">Masuk</button>
       </form>
+
+      <button id="autoLoginBtn" class="btn btn-soft" type="button" style="margin-top:8px">Deteksi Otomatis (IP / MAC Binding)</button>
 
       <!-- Auto-Binding Box jika kode belum ada di /ip/hotspot/user -->
       <div id="bindBox" class="bind-box hidden">
@@ -320,6 +326,16 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         </div>
         <div class="info-v" id="infoHp">-</div>
         <div class="info-s" id="infoMac">-</div>
+      </div>
+
+      <div class="info-tile full">
+        <div class="info-k">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+          Kuota / Pemakaian Data
+        </div>
+        <div class="info-v" id="infoKuota">-</div>
+        <div class="info-s" id="infoKuotaSub">-</div>
+        <div class="quota-bar hidden" id="infoKuotaBar"><i id="infoKuotaFill" style="width:0%"></i></div>
       </div>
     </div>
 
@@ -447,6 +463,21 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 
     $('infoHp').textContent = p.hp || '-';
     $('infoMac').textContent = p.mac && p.mac !== '-' ? p.mac : (p.arp_interface || '-');
+
+    $('infoKuota').textContent = p.kuota || 'Unlimited';
+    $('infoKuotaSub').textContent = p.kuota_sub || '-';
+    const qBar = $('infoKuotaBar');
+    const qFill = $('infoKuotaFill');
+    if (typeof p.kuota_pct === 'number' && !Number.isNaN(p.kuota_pct)) {
+      const pct = Math.max(0, Math.min(100, p.kuota_pct));
+      qBar.classList.remove('hidden');
+      qBar.classList.toggle('high', pct >= 85);
+      qFill.style.width = `${pct}%`;
+    } else {
+      qBar.classList.add('hidden');
+      qBar.classList.remove('high');
+      qFill.style.width = '0%';
+    }
 
     $('viewLogin').classList.add('hidden');
     $('viewDash').classList.remove('hidden');
@@ -660,9 +691,49 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     }
   });
 
-  // Auto-load dashboard jika session sudah ada
+  // AUTO-LOGIN DARI IP / MAC BINDING
+  let autoDetecting = false;
+  async function tryAutoLogin(silent){
+    if(autoDetecting) return;
+    autoDetecting = true;
+    const btn = $('autoLoginBtn');
+    if(btn){
+      btn.disabled = true;
+      btn.textContent = 'Mendeteksi perangkat...';
+    }
+    if(!silent) showAlert($('loginAlert'), '');
+    try{
+      const {data} = await req('auto_login', {method:'GET'});
+      if(data.ok && data.pelanggan){
+        if(data.code) $('voucherCode').value = data.code;
+        renderDash(data.pelanggan);
+        showAlert($('dashAlert'), data.message || 'Berhasil login otomatis dari IP/MAC binding.', 'ok');
+        return;
+      }
+      if(!silent){
+        const det = data.detected || {};
+        const info = [det.ip ? `IP: ${det.ip}` : '', det.mac ? `MAC: ${det.mac}` : ''].filter(Boolean).join(' · ');
+        const msg = (data.message || 'Belum ada voucher yang ter-binding.') + (info ? ` (${info})` : '');
+        showAlert($('loginAlert'), msg, 'info');
+      }
+    } catch (_) {
+      if(!silent) showAlert($('loginAlert'), 'Gagal memeriksa binding perangkat.', 'err');
+    } finally {
+      autoDetecting = false;
+      if(btn){
+        btn.disabled = false;
+        btn.textContent = 'Deteksi Otomatis (IP / MAC Binding)';
+      }
+    }
+  }
+
+  $('autoLoginBtn').addEventListener('click', () => tryAutoLogin(false));
+
+  // Auto-load dashboard jika session sudah ada, jika tidak coba auto-login dari IP/MAC binding
   if(<?= $initialLoggedIn ? 'true' : 'false' ?>){
     loadMe();
+  } else {
+    tryAutoLogin(true);
   }
 })();
 </script>

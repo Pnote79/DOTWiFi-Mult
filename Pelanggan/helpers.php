@@ -102,6 +102,23 @@ if (!function_exists('pelangganFormatRemaining')) {
     }
 }
 
+if (!function_exists('pelangganFormatBytes')) {
+    function pelangganFormatBytes(int|float $bytes): string
+    {
+        $b = max(0.0, (float) $bytes);
+        if ($b >= 1073741824) {
+            return number_format($b / 1073741824, 2, ',', '.') . ' GB';
+        }
+        if ($b >= 1048576) {
+            return number_format($b / 1048576, 1, ',', '.') . ' MB';
+        }
+        if ($b >= 1024) {
+            return number_format($b / 1024, 0, ',', '.') . ' KB';
+        }
+        return (int) $b . ' B';
+    }
+}
+
 if (!function_exists('pelangganFormatDuration')) {
     function pelangganFormatDuration(int $seconds): string
     {
@@ -244,7 +261,153 @@ if (!function_exists('pelangganDetectClientNetwork')) {
             // abaikan
         }
 
+        // Cek /ip/hotspot/active sebagai tambahan deteksi MAC & IP
+        if ($result['mac'] === '') {
+            try {
+                $actives = api('/ip/hotspot/active/print', ['?address=' . $ip]);
+                if (!empty($actives[0])) {
+                    $result['mac'] = strtoupper(trim((string) ($actives[0]['mac-address'] ?? '')));
+                    if ($result['server'] === '') {
+                        $result['server'] = trim((string) ($actives[0]['server'] ?? ''));
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
         return $result;
+    }
+}
+
+if (!function_exists('pelangganFindBoundCodeByClient')) {
+    /**
+     * Cari kode voucher otomatis dari IP atau MAC perangkat yang sudah terdaftar
+     * di /ip/hotspot/ip-binding (prioritas MAC lalu IP) atau sesi aktif /ip/hotspot/active.
+     *
+     * @return array{found:bool,code:string,source:string,matched:string,detected:array,binding:?array}
+     */
+    function pelangganFindBoundCodeByClient(string $ip = '', string $mac = ''): array
+    {
+        $detected = pelangganDetectClientNetwork($ip);
+        $useIp    = trim($ip !== '' ? $ip : ($detected['ip'] ?? ''));
+        $useMac   = strtoupper(trim($mac !== '' ? $mac : ($detected['mac'] ?? '')));
+        if ($useMac === '00:00:00:00:00:00') {
+            $useMac = '';
+        }
+
+        $detected['ip']  = $useIp;
+        $detected['mac'] = $useMac;
+
+        $isValidCode = static function (string $val): bool {
+            $v = trim($val);
+            return $v !== '' && strlen($v) >= 2 && strlen($v) <= 48
+                && preg_match('/^[A-Za-z0-9._-]+$/', $v) === 1;
+        };
+
+        // 1. Cek /ip/hotspot/ip-binding berdasarkan MAC (prioritas utama)
+        if ($useMac !== '') {
+            try {
+                $rows = api('/ip/hotspot/ip-binding/print', ['?mac-address=' . $useMac]);
+                foreach ($rows as $row) {
+                    if (($row['disabled'] ?? 'false') === 'true') {
+                        continue;
+                    }
+                    $cmt = trim((string) ($row['comment'] ?? ''));
+                    if ($isValidCode($cmt)) {
+                        return [
+                            'found'    => true,
+                            'code'     => $cmt,
+                            'source'   => 'ip-binding',
+                            'matched'  => 'mac',
+                            'detected' => $detected,
+                            'binding'  => $row,
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // 2. Cek /ip/hotspot/ip-binding berdasarkan IP (address lalu to-address)
+        if ($useIp !== '' && filter_var($useIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            foreach (['address', 'to-address'] as $field) {
+                try {
+                    $rows = api('/ip/hotspot/ip-binding/print', ['?' . $field . '=' . $useIp]);
+                    foreach ($rows as $row) {
+                        if (($row['disabled'] ?? 'false') === 'true') {
+                            continue;
+                        }
+                        $cmt = trim((string) ($row['comment'] ?? ''));
+                        if ($isValidCode($cmt)) {
+                            return [
+                                'found'    => true,
+                                'code'     => $cmt,
+                                'source'   => 'ip-binding',
+                                'matched'  => 'ip',
+                                'detected' => $detected,
+                                'binding'  => $row,
+                            ];
+                        }
+                    }
+                } catch (Throwable) {
+                    // abaikan
+                }
+            }
+        }
+
+        // 3. Fallback: cek sesi login aktif di /ip/hotspot/active berdasarkan MAC atau IP
+        if ($useMac !== '') {
+            try {
+                $rows = api('/ip/hotspot/active/print', ['?mac-address=' . $useMac]);
+                foreach ($rows as $row) {
+                    $u = trim((string) ($row['user'] ?? ''));
+                    if ($isValidCode($u)) {
+                        return [
+                            'found'    => true,
+                            'code'     => $u,
+                            'source'   => 'hotspot-active',
+                            'matched'  => 'mac',
+                            'detected' => $detected,
+                            'binding'  => null,
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        if ($useIp !== '' && filter_var($useIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            try {
+                $rows = api('/ip/hotspot/active/print', ['?address=' . $useIp]);
+                foreach ($rows as $row) {
+                    $u = trim((string) ($row['user'] ?? ''));
+                    if ($isValidCode($u)) {
+                        return [
+                            'found'    => true,
+                            'code'     => $u,
+                            'source'   => 'hotspot-active',
+                            'matched'  => 'ip',
+                            'detected' => $detected,
+                            'binding'  => null,
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        return [
+            'found'    => false,
+            'code'     => '',
+            'source'   => '',
+            'matched'  => '',
+            'detected' => $detected,
+            'binding'  => null,
+        ];
     }
 }
 
@@ -343,7 +506,8 @@ if (!function_exists('pelangganBuildDashboard')) {
      *   - masa aktif : comment /ip/hotspot/user
      *   - paket      : /ip/hotspot/user/profile (+ tabel profiles DB)
      *   - ip/lokasi  : /ip/hotspot/host
-     *   - hp         : /ip/arp
+     *   - hp         : /ip/arp (host-name/hostname) -> fallback /ip/dhcp-server/lease (host-name)
+     *   - kuota      : /ip/hotspot/user (+ /ip/hotspot/active) bytes-in/bytes-out/limit-bytes-total
      */
     function pelangganBuildDashboard(string $code): ?array
     {
@@ -511,12 +675,76 @@ if (!function_exists('pelangganBuildDashboard')) {
             ? ($lokasiServer !== '' && $lokasiServer !== 'all' ? "{$ip} · {$lokasiServer}" : $ip)
             : ($lokasiServer !== '' ? $lokasiServer : 'Belum terdeteksi');
 
-        // HP / Perangkat dari /ip/arp
+        // HP / Perangkat dari /ip/arp (host-name / hostname), fallback /ip/dhcp-server/lease (host-name)
+        $arpHostname  = trim((string) ($arp['host-name'] ?? $arp['hostname'] ?? ''));
         $arpComment   = trim((string) ($arp['comment'] ?? ''));
         $arpInterface = trim((string) ($arp['interface'] ?? ''));
-        $hpDisplay    = $arpComment !== ''
-            ? $arpComment
-            : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : 'Belum terdeteksi'));
+        $dhcpHostname = '';
+        if ($arpHostname === '') {
+            try {
+                if ($ip !== '') {
+                    $leaseRows = api('/ip/dhcp-server/lease/print', ['?address=' . $ip]);
+                    foreach ($leaseRows as $lr) {
+                        $hn = trim((string) ($lr['host-name'] ?? ''));
+                        if ($hn !== '') {
+                            $dhcpHostname = $hn;
+                            break;
+                        }
+                    }
+                }
+                if ($dhcpHostname === '' && $mac !== '') {
+                    $leaseRows = api('/ip/dhcp-server/lease/print', ['?mac-address=' . $mac]);
+                    foreach ($leaseRows as $lr) {
+                        $hn = trim((string) ($lr['host-name'] ?? ''));
+                        if ($hn !== '') {
+                            $dhcpHostname = $hn;
+                            break;
+                        }
+                    }
+                }
+                if ($dhcpHostname === '' && $mac !== '') {
+                    $leaseRows = api('/ip/dhcp-server/lease/print', ['?active-mac-address=' . $mac]);
+                    foreach ($leaseRows as $lr) {
+                        $hn = trim((string) ($lr['host-name'] ?? ''));
+                        if ($hn !== '') {
+                            $dhcpHostname = $hn;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+        $hpDisplay = $arpHostname !== ''
+            ? $arpHostname
+            : ($dhcpHostname !== ''
+                ? $dhcpHostname
+                : ($arpComment !== ''
+                    ? $arpComment
+                    : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : 'Belum terdeteksi'))));
+
+        // Kuota / Trafik dari /ip/hotspot/user & sesi aktif
+        $bytesIn    = (float) ($user['bytes-in'] ?? 0) + (float) ($active['bytes-in'] ?? 0);
+        $bytesOut   = (float) ($user['bytes-out'] ?? 0) + (float) ($active['bytes-out'] ?? 0);
+        $bytesUsed  = $bytesIn + $bytesOut;
+        $bytesLimit = (float) ($user['limit-bytes-total'] ?? 0);
+        if ($bytesLimit > 0) {
+            $bytesRem = max(0.0, $bytesLimit - $bytesUsed);
+            $kuotaPct = (int) min(100, round(($bytesUsed / $bytesLimit) * 100));
+            $kuotaDisplay = pelangganFormatBytes($bytesRem) . ' / ' . pelangganFormatBytes($bytesLimit);
+            $kuotaSub     = 'Terpakai ' . pelangganFormatBytes($bytesUsed) . ' (' . $kuotaPct . '%)';
+        } elseif ($isBindingOnly) {
+            $bytesRem     = null;
+            $kuotaPct     = null;
+            $kuotaDisplay = $bytesUsed > 0 ? pelangganFormatBytes($bytesUsed) : 'Unlimited';
+            $kuotaSub     = 'IP-Binding';
+        } else {
+            $bytesRem     = null;
+            $kuotaPct     = null;
+            $kuotaDisplay = 'Unlimited';
+            $kuotaSub     = $bytesUsed > 0 ? 'Terpakai ' . pelangganFormatBytes($bytesUsed) : 'Belum ada pemakaian';
+        }
 
         $uptime = trim((string) ($active['uptime'] ?? $user['uptime'] ?? ''));
 
@@ -539,8 +767,16 @@ if (!function_exists('pelangganBuildDashboard')) {
             'ip_lokasi'         => $ipLokasiText,
             'mac'               => $mac !== '' ? $mac : '-',
             'hp'                => $hpDisplay,
+            'arp_hostname'      => $arpHostname,
+            'dhcp_hostname'     => $dhcpHostname,
             'arp_comment'       => $arpComment,
             'arp_interface'     => $arpInterface,
+            'kuota'             => $kuotaDisplay,
+            'kuota_sub'         => $kuotaSub,
+            'kuota_pct'         => $kuotaPct,
+            'bytes_used'        => $bytesUsed,
+            'bytes_limit'       => $bytesLimit,
+            'bytes_remaining'   => $bytesRem,
             'uptime'            => $uptime !== '' ? $uptime : '-',
         ];
     }
