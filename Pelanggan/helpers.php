@@ -230,10 +230,28 @@ if (!function_exists('pelangganIsPrivateIpv4')) {
     }
 }
 
+if (!function_exists('pelangganIsProxyIp')) {
+    /**
+     * Cek apakah IPv4/IPv6 merupakan IP proxy / loopback / bridge Docker container
+     * (mis. 127.0.0.1, ::1, 172.17.x.x, 172.18.x.x) sehingga tidak dianggap IP klien lokal.
+     */
+    function pelangganIsProxyIp(string $ip): bool
+    {
+        $ip = trim($ip);
+        if ($ip === '127.0.0.1' || $ip === '::1') {
+            return true;
+        }
+        return str_starts_with($ip, '172.17.')
+            || str_starts_with($ip, '172.18.')
+            || str_starts_with($ip, '127.');
+    }
+}
+
 if (!function_exists('pelangganClientIpCandidates')) {
     /**
      * Kumpulkan kandidat IPv4 dari parameter eksplisit & header HTTP.
-     * Urutan prioritas: IP lokal/privat dulu, baru IP publik.
+     * Urutan prioritas: IP lokal/privat non-proxy dulu, baru IP publik.
+     * IP proxy/container Docker (127.x, 172.17.x, 172.18.x) dipisahkan agar tidak menimpa IP klien asli.
      *
      * @return array{local:string[],public:string[],ordered:string[]}
      */
@@ -241,16 +259,17 @@ if (!function_exists('pelangganClientIpCandidates')) {
     {
         $rawSources = [
             $preferredIp,
-            $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
-            $_SERVER['HTTP_X_REAL_IP'] ?? '',
-            $_SERVER['HTTP_CLIENT_IP'] ?? '',
             $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
+            $_SERVER['HTTP_X_REAL_IP'] ?? '',
+            $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
+            $_SERVER['HTTP_CLIENT_IP'] ?? '',
             $_SERVER['REMOTE_ADDR'] ?? '',
         ];
 
         $local  = [];
         $public = [];
         $other  = [];
+        $proxy  = [];
         $seen   = [];
 
         foreach ($rawSources as $raw) {
@@ -263,7 +282,9 @@ if (!function_exists('pelangganClientIpCandidates')) {
                     continue;
                 }
                 $seen[$ip] = true;
-                if (pelangganIsPrivateIpv4($ip)) {
+                if (pelangganIsProxyIp($ip)) {
+                    $proxy[] = $ip;
+                } elseif (pelangganIsPrivateIpv4($ip)) {
                     $local[] = $ip;
                 } elseif (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
                     $public[] = $ip;
@@ -273,7 +294,11 @@ if (!function_exists('pelangganClientIpCandidates')) {
             }
         }
 
+        // Jangan masukkan IP proxy/container jika ada IP klien asli (lokal atau publik)
         $ordered = array_values(array_merge($local, $public, $other));
+        if ($ordered === [] && $proxy !== []) {
+            $ordered = $proxy;
+        }
         return [
             'local'   => $local,
             'public'  => $public,
