@@ -183,22 +183,32 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .hero-cta .btn:hover{background:#f1f5f9}
 
 /* Info Grid */
-.grid-info{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
-.info-tile{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:13px;box-shadow:0 2px 8px -4px rgba(15,23,42,.08);min-width:0}
-.info-k{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;margin-bottom:6px}
+.grid-info{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.info-tile{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;box-shadow:0 4px 12px -6px rgba(15,23,42,.08);min-width:0;transition:border-color .15s,box-shadow .15s}
+.info-tile:hover{border-color:#cbd5e1;box-shadow:0 6px 16px -8px rgba(15,23,42,.12)}
+.info-k{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:7px}
 .info-k svg{width:14px;height:14px;color:var(--primary);flex-shrink:0}
-.info-v{font-size:14px;font-weight:800;color:var(--text);word-break:break-word}
-.info-s{font-size:11.5px;color:var(--muted);margin-top:3px;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.info-v{font-size:14.5px;font-weight:800;color:var(--text);word-break:break-word;letter-spacing:-.01em}
+.info-s{font-size:12px;color:var(--muted);margin-top:4px;word-break:break-word}
 .info-tile.full{grid-column:1 / -1}
-.quota-bar{height:7px;border-radius:999px;background:var(--border);overflow:hidden;margin-top:8px}
-.quota-bar > i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#0ea5e9);transition:width .25s ease}
+.quota-bar{height:8px;border-radius:999px;background:var(--border);overflow:hidden;margin-top:10px}
+.quota-bar > i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#0ea5e9);transition:width .3s ease}
 .quota-bar.high > i{background:linear-gradient(90deg,var(--warn),var(--bad))}
 .tagihan-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.tagihan-badge{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700}
+.tagihan-badge{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:999px;font-size:11.5px;font-weight:700}
 .tagihan-badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
 .tagihan-badge.lunas{background:var(--ok-soft);color:var(--ok)}
 .tagihan-badge.belum_bayar,.tagihan-badge.tertunda{background:var(--warn-soft);color:var(--warn)}
 .tagihan-badge.peringatan,.tagihan-badge.isolir{background:var(--bad-soft);color:var(--bad)}
+
+/* Dashboard Pill Tabs */
+.dash-tabs{display:flex;gap:6px;background:var(--surface);padding:5px;border-radius:14px;margin:12px 0;border:1px solid var(--border);box-shadow:0 4px 12px -8px rgba(15,23,42,.1)}
+.dash-tab{flex:1;border:none;background:transparent;padding:9px 8px;border-radius:10px;font-size:12.5px;font-weight:700;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:all .18s ease}
+.dash-tab svg{width:14px;height:14px;flex-shrink:0}
+.dash-tab:hover:not(.active){color:var(--text);background:var(--surface-2)}
+.dash-tab.active{background:linear-gradient(135deg,var(--primary),#0284c7);color:#fff;box-shadow:0 6px 14px -6px rgba(37,99,235,.55)}
+.dash-pane{animation:tabFade .18s ease}
+@keyframes tabFade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 
 /* Modal / Sheet */
 .overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(2px);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
@@ -208,9 +218,11 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .sheet-head h2{margin:0;font-size:17px;font-weight:800}
 .close-btn{width:34px;height:34px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-size:18px;line-height:1;cursor:pointer}
 
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--surface-2);padding:4px;border-radius:12px;margin-bottom:14px;border:1px solid var(--border)}
-.tab{border:none;background:transparent;padding:9px 10px;border-radius:9px;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;transition:.15s}
-.tab.active{background:#fff;color:var(--primary);box-shadow:0 2px 6px rgba(15,23,42,.08)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--surface-2);padding:5px;border-radius:13px;margin-bottom:15px;border:1px solid var(--border)}
+.tab{border:none;background:transparent;padding:10px 10px;border-radius:10px;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:all .18s ease}
+.tab svg{width:15px;height:15px;flex-shrink:0}
+.tab:hover:not(.active){color:var(--text)}
+.tab.active{background:linear-gradient(135deg,var(--primary),#0284c7);color:#fff;box-shadow:0 6px 14px -6px rgba(37,99,235,.5)}
 
 /* Package list */
 .pkg-list{display:flex;flex-direction:column;gap:8px}
@@ -264,7 +276,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       <button id="autoLoginBtn" class="btn btn-soft" type="button" style="margin-top:8px">Deteksi Otomatis</button>
     </div>
 
-    <div class="foot">&copy; <?= date('Y') ?> <?= $brandName ?> · Ringan &amp; Cepat</div>
+    <div class="foot">&copy; <?= date('Y') ?> <?= $brandName ?></div>
   </section>
 
   <!-- VIEW 2: DASHBOARD -->
@@ -304,63 +316,82 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       </div>
     </div>
 
-    <div class="grid-info">
-      <div class="info-tile">
-        <div class="info-k">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-          Masa Aktif
-        </div>
-        <div class="info-v" id="infoMasa">-</div>
-        <div class="info-s" id="infoComment">-</div>
-      </div>
+    <div class="dash-tabs" role="tablist" aria-label="Menu informasi pelanggan">
+      <button class="dash-tab active" data-dpane="ringkasan" type="button" role="tab" aria-selected="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+        Ringkasan
+      </button>
+      <button class="dash-tab hidden" id="btnTabTagihan" data-dpane="tagihan" type="button" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+        Tagihan
+      </button>
+      <button class="dash-tab" data-dpane="perangkat" type="button" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        Perangkat
+      </button>
+    </div>
 
-      <div class="info-tile">
-        <div class="info-k">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-          Paket
+    <!-- PANE: RINGKASAN -->
+    <div id="dpaneRingkasan" class="dash-pane">
+      <div class="grid-info">
+        <div class="info-tile full">
+          <div class="info-k">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            Paket Layanan
+          </div>
+          <div class="info-v" id="infoPaket">-</div>
+          <div class="info-s" id="infoPaketSub">-</div>
         </div>
-        <div class="info-v" id="infoPaket">-</div>
-        <div class="info-s" id="infoPaketSub">-</div>
-      </div>
 
-      <div class="info-tile">
-        <div class="info-k">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-          IP / Lokasi
+        <div class="info-tile full">
+          <div class="info-k">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+            Pemakaian Data
+          </div>
+          <div class="info-v" id="infoKuota">-</div>
+          <div class="info-s" id="infoKuotaSub">-</div>
+          <div class="quota-bar hidden" id="infoKuotaBar"><i id="infoKuotaFill" style="width:0%"></i></div>
         </div>
-        <div class="info-v" id="infoIp">-</div>
-        <div class="info-s" id="infoLokasi">-</div>
       </div>
+    </div>
 
-      <div class="info-tile">
-        <div class="info-k">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-          HP / Perangkat
+    <!-- PANE: TAGIHAN -->
+    <div id="dpaneTagihan" class="dash-pane hidden">
+      <div class="grid-info">
+        <div class="info-tile full" id="infoTagihanTile">
+          <div class="info-k">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            Tagihan &amp; Status Pembayaran
+          </div>
+          <div class="tagihan-head">
+            <div class="info-v" id="infoTagihanAmount" style="font-size:20px">-</div>
+            <span class="tagihan-badge belum_bayar" id="infoTagihanBadge"><span class="dot"></span><span id="infoTagihanStatus">-</span></span>
+          </div>
+          <div class="info-s" id="infoTagihanMeta">-</div>
         </div>
-        <div class="info-v" id="infoHp">-</div>
-        <div class="info-s" id="infoMac">-</div>
       </div>
+    </div>
 
-      <div class="info-tile full hidden" id="infoTagihanTile">
-        <div class="info-k">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-          Tagihan &amp; Status
+    <!-- PANE: PERANGKAT -->
+    <div id="dpanePerangkat" class="dash-pane hidden">
+      <div class="grid-info">
+        <div class="info-tile">
+          <div class="info-k">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            IP Address
+          </div>
+          <div class="info-v" id="infoIp">-</div>
+          <div class="info-s" id="infoLokasi">-</div>
         </div>
-        <div class="tagihan-head">
-          <div class="info-v" id="infoTagihanAmount">-</div>
-          <span class="tagihan-badge belum_bayar" id="infoTagihanBadge"><span class="dot"></span><span id="infoTagihanStatus">-</span></span>
-        </div>
-        <div class="info-s" id="infoTagihanMeta">-</div>
-      </div>
 
-      <div class="info-tile full">
-        <div class="info-k">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
-          Kuota / Pemakaian Data
+        <div class="info-tile">
+          <div class="info-k">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            Perangkat
+          </div>
+          <div class="info-v" id="infoHp">-</div>
+          <div class="info-s" id="infoMac">-</div>
         </div>
-        <div class="info-v" id="infoKuota">-</div>
-        <div class="info-s" id="infoKuotaSub">-</div>
-        <div class="quota-bar hidden" id="infoKuotaBar"><i id="infoKuotaFill" style="width:0%"></i></div>
       </div>
     </div>
 
@@ -388,8 +419,14 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     </div>
 
     <div class="tabs">
-      <button class="tab active" data-tab="qris" type="button">QRIS Instan</button>
-      <button class="tab" data-tab="seller" type="button">Voucher Seller</button>
+      <button class="tab active" data-tab="qris" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M18 18h3v3h-3z"/><path d="M14 20h1"/><path d="M20 14h1"/></svg>
+        QRIS Instan
+      </button>
+      <button class="tab" data-tab="seller" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+        Voucher Seller
+      </button>
     </div>
 
     <div id="extendAlert" class="alert hidden"></div>
@@ -478,38 +515,34 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     $('heroMasaAktif').textContent = p.masa_aktif || '-';
     $('heroRemaining').textContent = (p.remaining && p.remaining !== '-') ? `Sisa: ${p.remaining}` : '';
 
-    $('infoMasa').textContent = p.masa_aktif || '-';
-    $('infoComment').textContent = (p.remaining && p.remaining !== '-') ? `Sisa: ${p.remaining}` : '';
-
     const pkt = p.paket || {};
     $('infoPaket').textContent = pkt.display_name || pkt.name || '-';
     const subParts = [];
     if(pkt.rate_limit) subParts.push(pkt.rate_limit);
     if(pkt.validity) subParts.push(pkt.validity);
-    if(pkt.name && pkt.name !== pkt.display_name) subParts.push(pkt.name);
     $('infoPaketSub').textContent = subParts.length ? subParts.join(' · ') : '-';
 
     $('infoIp').textContent = p.ip || '-';
-    $('infoLokasi').textContent = (p.lokasi && p.lokasi !== '-') ? `Lokasi: ${p.lokasi}` : '-';
+    $('infoLokasi').textContent = (p.lokasi && p.lokasi !== '-') ? p.lokasi : '-';
 
     $('infoHp').textContent = p.hp || '-';
     $('infoMac').textContent = p.mac && p.mac !== '-' ? p.mac : (p.arp_interface || '-');
 
     const tg = p.tagihan;
-    const tgTile = $('infoTagihanTile');
+    const btnTagihan = $('btnTabTagihan');
     if (tg && tg.found) {
-      tgTile.classList.remove('hidden');
+      btnTagihan.classList.remove('hidden');
       $('infoTagihanAmount').textContent = tg.amount_label || '-';
       const tgBadge = $('infoTagihanBadge');
       tgBadge.className = `tagihan-badge ${tg.status_key || 'belum_bayar'}`;
       $('infoTagihanStatus').textContent = tg.status_label || '-';
-      const tgParts = [];
-      if (tg.jatuh_tempo && tg.jatuh_tempo !== '-') tgParts.push(`Jatuh tempo: ${tg.jatuh_tempo}`);
-      if (tg.parent) tgParts.push(`Parent: ${tg.parent}`);
-      if (tg.name) tgParts.push(`Queue: ${tg.name}`);
-      $('infoTagihanMeta').textContent = tgParts.length ? tgParts.join(' · ') : '-';
+      $('infoTagihanMeta').textContent = (tg.jatuh_tempo && tg.jatuh_tempo !== '-')
+        ? `Jatuh tempo: ${tg.jatuh_tempo}`
+        : 'Tagihan bulanan aktif';
+      switchDashPane(p.source === 'simple-queue' ? 'tagihan' : 'ringkasan');
     } else {
-      tgTile.classList.add('hidden');
+      btnTagihan.classList.add('hidden');
+      switchDashPane('ringkasan');
     }
 
     $('infoKuota').textContent = p.kuota || 'Unlimited';
@@ -643,7 +676,22 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     if(e.target === $('extendModal')) closeExtend();
   });
 
-  // TABS
+  // DASHBOARD TABS
+  function switchDashPane(pane){
+    document.querySelectorAll('.dash-tab').forEach((t) => {
+      const active = t.dataset.dpane === pane;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    $('dpaneRingkasan').classList.toggle('hidden', pane !== 'ringkasan');
+    $('dpaneTagihan').classList.toggle('hidden', pane !== 'tagihan');
+    $('dpanePerangkat').classList.toggle('hidden', pane !== 'perangkat');
+  }
+  document.querySelectorAll('.dash-tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchDashPane(tab.dataset.dpane));
+  });
+
+  // MODAL TABS
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
@@ -777,8 +825,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         return;
       }
       if(!silent){
-        const detIp = data.detected && data.detected.ip ? ` (IP terdeteksi: ${data.detected.ip})` : '';
-        showAlert($('loginAlert'), `Data pelanggan belum terdeteksi otomatis${detIp}.`, 'info');
+        showAlert($('loginAlert'), 'Perangkat belum terdeteksi otomatis. Silakan masukkan kode voucher, ID, atau No WA.', 'info');
       }
     } catch (_) {
       if(!silent) showAlert($('loginAlert'), 'Gagal memeriksa perangkat.', 'err');

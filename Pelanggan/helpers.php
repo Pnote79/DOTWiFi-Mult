@@ -1382,8 +1382,11 @@ if (!function_exists('pelangganBuildDashboard')) {
             $paket       = pelangganBuildProfileData($profileName);
         }
 
-        // IP / Lokasi dari /ip/hotspot/host atau /queue/simple parent
-        $lokasiServer = trim((string) ($host['server'] ?? $active['server'] ?? $user['server'] ?? ($tagihan['parent'] ?? '')));
+        // IP / Lokasi dari /ip/hotspot/host (hindari menampilkan nama parent internal queue ke pelanggan)
+        $lokasiServer = trim((string) ($host['server'] ?? $active['server'] ?? $user['server'] ?? ''));
+        if ($lokasiServer === '' && $isQueueOnly) {
+            $lokasiServer = 'Bulanan';
+        }
         $ipLokasiText = $ip !== ''
             ? ($lokasiServer !== '' && $lokasiServer !== 'all' ? "{$ip} · {$lokasiServer}" : $ip)
             : ($lokasiServer !== '' ? $lokasiServer : 'Belum terdeteksi');
@@ -1444,7 +1447,7 @@ if (!function_exists('pelangganBuildDashboard')) {
             $bytesRem     = null;
             $kuotaPct     = null;
             $kuotaDisplay = $bytesUsed > 0 ? pelangganFormatBytes($bytesUsed) : 'Unlimited';
-            $kuotaSub     = 'Simple Queue · ' . ($tagihan['parent'] !== '' ? $tagihan['parent'] : '-');
+            $kuotaSub     = $bytesUsed > 0 ? 'Total pemakaian data' : 'Unlimited tanpa batas kuota';
         } else {
             $bytesIn    = (float) ($user['bytes-in'] ?? 0) + (float) ($active['bytes-in'] ?? 0);
             $bytesOut   = (float) ($user['bytes-out'] ?? 0) + (float) ($active['bytes-out'] ?? 0);
