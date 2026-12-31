@@ -204,13 +204,15 @@ $loginBg      = (string) ($loginMedia['login_bg'] ?? '');
                style="display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:10px 14px;border-radius:11px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.42);color:#d97706;font-size:13px;font-weight:700;text-decoration:none;">
                 ☕ Daftar layanan DOiTWiFi
             </a>
-            <a href="<?= htmlspecialchars(URL_DOWNLOAD_APK, ENT_QUOTES, 'UTF-8') ?>" download="DOiTWiFi-Mobile.apk"
-               style="display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:9px 14px;border-radius:11px;background:rgba(37,99,235,0.12);border:1px solid rgba(59,130,246,0.35);color:#2563eb;font-size:13px;font-weight:700;text-decoration:none;">
-                📱 Download Aplikasi Android (APK)
-            </a>
             <button type="button" class="login-reset-link" onclick="manualReset()">Ganti Akun / Bersihkan Sesi</button>
         </div>
     </main>
+
+    <a href="<?= htmlspecialchars(URL_DOWNLOAD_APK, ENT_QUOTES, 'UTF-8') ?>" download="DOiTWiFi-Mobile.apk" title="Download Aplikasi Android (APK)"
+       style="position:fixed;right:14px;bottom:14px;z-index:40;display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border-radius:999px;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;text-decoration:none;font-size:12px;font-weight:700;border:1px solid rgba(56,189,248,.4);box-shadow:0 8px 20px -6px rgba(15,23,42,.55);">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>APK</span>
+    </a>
 
         <script>
         window.LOGIN_CFG = { loginUrl: <?= json_encode(URL_LOGIN) ?> };
