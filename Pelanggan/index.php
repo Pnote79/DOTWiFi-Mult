@@ -573,13 +573,6 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     $('heroMasaAktif').textContent = p.masa_aktif || '-';
     $('heroRemaining').textContent = (p.remaining && p.remaining !== '-') ? `Sisa: ${p.remaining}` : '';
 
-    const pkt = p.paket || {};
-    $('infoPaket').textContent = pkt.display_name || pkt.name || '-';
-    const subParts = [];
-    if(pkt.rate_limit) subParts.push(pkt.rate_limit);
-    if(pkt.validity) subParts.push(pkt.validity);
-    $('infoPaketSub').textContent = subParts.length ? subParts.join(' · ') : '-';
-
     const isMonthly = p.source === 'simple-queue';
     const isPaidMonthly = isMonthly && !!(p.tagihan && p.tagihan.paid);
     currentIsMonthly = isMonthly;
