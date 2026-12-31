@@ -213,6 +213,20 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .dash-pane{animation:tabFade .18s ease}
 @keyframes tabFade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 
+/* Clean Key-Value Card */
+.kv-card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:4px 16px;box-shadow:0 6px 18px -10px rgba(15,23,42,.1)}
+.kv-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--border)}
+.kv-row:last-child{border-bottom:none}
+.kv-k{font-size:12.5px;font-weight:600;color:var(--muted);flex-shrink:0}
+.kv-v{font-size:14px;font-weight:700;color:var(--text);text-align:right;word-break:break-word;display:flex;align-items:center;justify-content:flex-end;gap:7px;min-width:0}
+.kv-v.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}
+.mini-btn{border:1px solid var(--border);background:var(--surface-2);color:var(--primary);border-radius:8px;padding:4px 9px;font-size:11.5px;font-weight:700;cursor:pointer;transition:.15s;white-space:nowrap}
+.mini-btn:hover{background:var(--primary-soft);border-color:#bfdbfe}
+.wifi-edit{background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:12px;margin:6px 0 12px}
+.wifi-edit .field{margin-bottom:10px}
+.wifi-edit .input{height:40px;font-size:14px;background:#fff}
+.router-note{font-size:12.5px;color:var(--muted);text-align:center;padding:14px 8px}
+
 /* Modal / Sheet */
 .overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(2px);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:12px}
 @media(min-width:520px){.overlay{align-items:center}}
@@ -324,78 +338,115 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
         Ringkasan
       </button>
-      <button class="dash-tab hidden" id="btnTabTagihan" data-dpane="tagihan" type="button" role="tab" aria-selected="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-        Tagihan
+      <button class="dash-tab" data-dpane="profile" type="button" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        Profile
       </button>
-      <button class="dash-tab" data-dpane="perangkat" type="button" role="tab" aria-selected="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-        Perangkat
+      <button class="dash-tab" data-dpane="router" type="button" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="14" width="20" height="6" rx="2"/><path d="M6 17h.01"/><path d="M10 17h.01"/><path d="M8.5 10.5a5 5 0 0 1 7 0"/><path d="M5.5 7.5a9 9 0 0 1 13 0"/></svg>
+        Router
       </button>
     </div>
 
     <!-- PANE: RINGKASAN -->
     <div id="dpaneRingkasan" class="dash-pane">
-      <div class="grid-info">
-        <div class="info-tile full">
-          <div class="info-k">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-            Paket Layanan
-          </div>
-          <div class="info-v" id="infoPaket">-</div>
-          <div class="info-s" id="infoPaketSub">-</div>
+      <div class="kv-card">
+        <div class="kv-row">
+          <span class="kv-k" id="sumIdNameLabel">ID / Nama</span>
+          <span class="kv-v" id="sumIdName">-</span>
         </div>
+        <div class="kv-row">
+          <span class="kv-k">Paket</span>
+          <span class="kv-v" id="sumPaket">-</span>
+        </div>
+        <div class="kv-row" id="sumTagihanRow">
+          <span class="kv-k">Tagihan</span>
+          <span class="kv-v">
+            <span id="sumTagihan">-</span>
+            <span class="tagihan-badge belum_bayar hidden" id="sumTagihanBadge"><span class="dot"></span><span id="sumTagihanStatus">-</span></span>
+          </span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k" id="sumDueLabel">Tgl Jatuh Tempo</span>
+          <span class="kv-v" id="sumDue">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">Data Terpakai</span>
+          <span class="kv-v" id="sumData">-</span>
+        </div>
+      </div>
+      <div class="quota-bar hidden" id="infoKuotaBar" style="margin-top:10px"><i id="infoKuotaFill" style="width:0%"></i></div>
+    </div>
 
-        <div class="info-tile full">
-          <div class="info-k">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
-            Pemakaian Data
-          </div>
-          <div class="info-v" id="infoKuota">-</div>
-          <div class="info-s" id="infoKuotaSub">-</div>
-          <div class="quota-bar hidden" id="infoKuotaBar"><i id="infoKuotaFill" style="width:0%"></i></div>
+    <!-- PANE: PROFILE -->
+    <div id="dpaneProfile" class="dash-pane hidden">
+      <div class="kv-card">
+        <div class="kv-row">
+          <span class="kv-k">ID</span>
+          <span class="kv-v mono" id="profId">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">Nama</span>
+          <span class="kv-v" id="profNama">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">No WA</span>
+          <span class="kv-v mono" id="profWa">-</span>
         </div>
       </div>
     </div>
 
-    <!-- PANE: TAGIHAN -->
-    <div id="dpaneTagihan" class="dash-pane hidden">
-      <div class="grid-info">
-        <div class="info-tile full" id="infoTagihanTile">
-          <div class="info-k">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-            Tagihan &amp; Status Pembayaran
-          </div>
-          <div class="tagihan-head">
-            <div class="info-v" id="infoTagihanAmount" style="font-size:20px">-</div>
-            <span class="tagihan-badge belum_bayar" id="infoTagihanBadge"><span class="dot"></span><span id="infoTagihanStatus">-</span></span>
-          </div>
-          <div class="info-s" id="infoTagihanMeta">-</div>
+    <!-- PANE: ROUTER -->
+    <div id="dpaneRouter" class="dash-pane hidden">
+      <div id="routerAlert" class="alert hidden"></div>
+      <div class="kv-card">
+        <div class="kv-row">
+          <span class="kv-k">Router</span>
+          <span class="kv-v" id="rtName">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">RX</span>
+          <span class="kv-v mono" id="rtRx">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">Temperatur</span>
+          <span class="kv-v mono" id="rtTemp">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">Uptime</span>
+          <span class="kv-v mono" id="rtUptime">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">WiFi</span>
+          <span class="kv-v">
+            <span id="rtSsid">-</span>
+            <button type="button" class="mini-btn hidden" id="btnToggleWifiEdit">Ubah</button>
+          </span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-k">Sandi</span>
+          <span class="kv-v">
+            <span class="mono" id="rtPass">-</span>
+            <button type="button" class="mini-btn hidden" id="btnToggleWifiPass">Lihat</button>
+          </span>
         </div>
       </div>
-    </div>
 
-    <!-- PANE: PERANGKAT -->
-    <div id="dpanePerangkat" class="dash-pane hidden">
-      <div class="grid-info">
-        <div class="info-tile">
-          <div class="info-k">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-            <span id="infoIpLabel">IP Address</span>
-          </div>
-          <div class="info-v" id="infoIp">-</div>
-          <div class="info-s" id="infoLokasi">-</div>
+      <form id="wifiEditForm" class="wifi-edit hidden" autocomplete="off">
+        <div class="field">
+          <label for="newWifiSsid">Nama WiFi Baru</label>
+          <input id="newWifiSsid" class="input" type="text" maxlength="32" placeholder="Masukkan nama WiFi..." required>
         </div>
-
-        <div class="info-tile">
-          <div class="info-k">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-            <span id="infoHpLabel">Perangkat</span>
-          </div>
-          <div class="info-v" id="infoHp">-</div>
-          <div class="info-s" id="infoMac">-</div>
+        <div class="field">
+          <label for="newWifiPass">Sandi WiFi Baru</label>
+          <input id="newWifiPass" class="input mono" type="text" minlength="8" maxlength="63" placeholder="Minimal 8 karakter (kosongkan jika tetap)">
         </div>
-      </div>
+        <div class="row2">
+          <button type="button" class="btn btn-soft" id="btnCancelWifiEdit" style="height:40px">Batal</button>
+          <button type="submit" class="btn btn-primary" id="btnSaveWifi" style="height:40px">Simpan WiFi</button>
+        </div>
+      </form>
+      <div id="routerNote" class="router-note hidden"></div>
     </div>
 
     <?php if ($waAdmin !== ''): ?>
@@ -477,6 +528,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
   let pollTimer = null;
   let activeTotal = 0;
   let packagesLoaded = false;
+  let currentIsMonthly = false;
+  let routerLoaded = false;
+  let realWifiPass = '';
+  let showWifiPass = false;
 
   const rp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
 
@@ -527,10 +582,17 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 
     const isMonthly = p.source === 'simple-queue';
     const isPaidMonthly = isMonthly && !!(p.tagihan && p.tagihan.paid);
+    currentIsMonthly = isMonthly;
     packagesLoaded = false;
+    routerLoaded = false;
+    realWifiPass = '';
+    showWifiPass = false;
+    $('wifiEditForm').classList.add('hidden');
+    showAlert($('routerAlert'), '');
 
     const ctaBtn = $('btnOpenExtend');
     const modalTabs = document.querySelector('#extendModal .tabs');
+    const backPkgBtn = $('btnBackPkg');
     if (isMonthly) {
       if (isPaidMonthly) {
         ctaBtn.textContent = '✓ Tagihan Lunas';
@@ -543,6 +605,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       }
       $('extendTitle').textContent = 'Bayar Tagihan';
       if (modalTabs) modalTabs.classList.add('hidden');
+      if (backPkgBtn) backPkgBtn.classList.add('hidden');
       document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === 'qris'));
       $('tabQris').classList.remove('hidden');
       $('tabSeller').classList.add('hidden');
@@ -552,48 +615,65 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       ctaBtn.className = 'btn';
       $('extendTitle').textContent = 'Perpanjang Masa Aktif';
       if (modalTabs) modalTabs.classList.remove('hidden');
-    }
-
-    const custId = p.customer_id || (p.tagihan && p.tagihan.customer_id) || '';
-    if (isMonthly && custId) {
-      $('infoIpLabel').textContent = 'ID Pelanggan';
-      $('infoIp').textContent = custId;
-      $('infoLokasi').textContent = 'Bulanan';
-    } else {
-      $('infoIpLabel').textContent = 'IP Address';
-      $('infoIp').textContent = p.ip || '-';
-      $('infoLokasi').textContent = (p.lokasi && p.lokasi !== '-') ? p.lokasi : '-';
-    }
-
-    if (isMonthly && p.tagihan && p.tagihan.clean_name) {
-      $('infoHpLabel').textContent = 'Nama Pelanggan';
-      $('infoHp').textContent = p.tagihan.clean_name;
-      $('infoMac').textContent = custId ? `ID: ${custId}` : '';
-    } else {
-      $('infoHpLabel').textContent = 'Perangkat';
-      $('infoHp').textContent = p.hp || '-';
-      $('infoMac').textContent = p.mac && p.mac !== '-' ? p.mac : (p.arp_interface || '-');
+      if (backPkgBtn) backPkgBtn.classList.remove('hidden');
     }
 
     const tg = p.tagihan;
-    const btnTagihan = $('btnTabTagihan');
-    if (tg && tg.found) {
-      btnTagihan.classList.remove('hidden');
-      $('infoTagihanAmount').textContent = tg.amount_label || '-';
-      const tgBadge = $('infoTagihanBadge');
-      tgBadge.className = `tagihan-badge ${tg.status_key || 'belum_bayar'}`;
-      $('infoTagihanStatus').textContent = tg.status_label || '-';
-      $('infoTagihanMeta').textContent = (tg.jatuh_tempo && tg.jatuh_tempo !== '-')
-        ? `Jatuh tempo: ${tg.jatuh_tempo}`
-        : 'Tagihan bulanan aktif';
-      switchDashPane(p.source === 'simple-queue' ? 'tagihan' : 'ringkasan');
+    const custId = p.customer_id || (tg && tg.customer_id) || '';
+    const custName = (tg && tg.clean_name) ? tg.clean_name : (p.code || '-');
+    const pkt = p.paket || {};
+
+    // RINGKASAN
+    if (isMonthly) {
+      $('sumIdNameLabel').textContent = 'ID / Nama';
+      $('sumIdName').textContent = custId ? `${custId} · ${custName}` : custName;
+      $('sumPaket').textContent = (tg && tg.paket) ? tg.paket : (pkt.display_name || pkt.name || '-');
+      $('sumTagihanRow').classList.remove('hidden');
+      $('sumTagihan').textContent = (tg && tg.amount_label) ? tg.amount_label : '-';
+      const tgBadge = $('sumTagihanBadge');
+      tgBadge.classList.remove('hidden');
+      tgBadge.className = `tagihan-badge ${(tg && tg.status_key) || 'belum_bayar'}`;
+      $('sumTagihanStatus').textContent = (tg && tg.status_label) ? tg.status_label : '-';
+      $('sumDueLabel').textContent = 'Tgl Jatuh Tempo';
+      $('sumDue').textContent = (tg && tg.jatuh_tempo && tg.jatuh_tempo !== '-') ? tg.jatuh_tempo : '-';
+      $('sumData').textContent = (p.bytes_used > 0 && p.kuota) ? p.kuota : '0 B';
     } else {
-      btnTagihan.classList.add('hidden');
-      switchDashPane('ringkasan');
+      $('sumIdNameLabel').textContent = 'Kode';
+      $('sumIdName').textContent = p.code || '-';
+      $('sumPaket').textContent = pkt.display_name || pkt.name || '-';
+      if (tg && tg.found) {
+        $('sumTagihanRow').classList.remove('hidden');
+        $('sumTagihan').textContent = tg.amount_label || '-';
+        const tgBadge = $('sumTagihanBadge');
+        tgBadge.classList.remove('hidden');
+        tgBadge.className = `tagihan-badge ${tg.status_key || 'belum_bayar'}`;
+        $('sumTagihanStatus').textContent = tg.status_label || '-';
+      } else {
+        $('sumTagihanRow').classList.add('hidden');
+      }
+      $('sumDueLabel').textContent = 'Masa Aktif';
+      $('sumDue').textContent = p.masa_aktif || '-';
+      $('sumData').textContent = p.kuota || 'Unlimited';
     }
 
-    $('infoKuota').textContent = p.kuota || 'Unlimited';
-    $('infoKuotaSub').textContent = p.kuota_sub || '-';
+    // PROFILE
+    $('profId').textContent = custId || (p.code || '-');
+    $('profNama').textContent = custName;
+    $('profWa').textContent = (tg && tg.nowa) ? tg.nowa : '-';
+
+    // Reset tampilan router sebelum lazy load
+    $('rtName').textContent = p.hp && p.hp !== custName ? p.hp : '-';
+    $('rtRx').textContent = '-';
+    $('rtTemp').textContent = '-';
+    $('rtUptime').textContent = '-';
+    $('rtSsid').textContent = '-';
+    $('rtPass').textContent = '-';
+    $('btnToggleWifiEdit').classList.add('hidden');
+    $('btnToggleWifiPass').classList.add('hidden');
+    $('routerNote').classList.add('hidden');
+
+    switchDashPane('ringkasan');
+
     const qBar = $('infoKuotaBar');
     const qFill = $('infoKuotaFill');
     if (typeof p.kuota_pct === 'number' && !Number.isNaN(p.kuota_pct)) {
@@ -711,6 +791,15 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
   function openExtend(){
     showAlert($('extendAlert'), '');
     $('extendModal').classList.remove('hidden');
+    if (currentIsMonthly) {
+      // Langsung buat QRIS sesuai paket tagihan tanpa pilihan paket
+      $('pkgWrap').classList.add('hidden');
+      $('qrisWrap').classList.add('hidden');
+      startQris({id: 0, name: 'Tagihan Bulanan', duration_label: '1 Bulan', amount: 0});
+      return;
+    }
+    $('pkgWrap').classList.remove('hidden');
+    $('qrisWrap').classList.add('hidden');
     if(!packagesLoaded) loadPackages();
   }
   function closeExtend(){
@@ -731,11 +820,94 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       t.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     $('dpaneRingkasan').classList.toggle('hidden', pane !== 'ringkasan');
-    $('dpaneTagihan').classList.toggle('hidden', pane !== 'tagihan');
-    $('dpanePerangkat').classList.toggle('hidden', pane !== 'perangkat');
+    $('dpaneProfile').classList.toggle('hidden', pane !== 'profile');
+    $('dpaneRouter').classList.toggle('hidden', pane !== 'router');
+    if (pane === 'router' && !routerLoaded) {
+      loadRouterInfo();
+    }
   }
   document.querySelectorAll('.dash-tab').forEach((tab) => {
     tab.addEventListener('click', () => switchDashPane(tab.dataset.dpane));
+  });
+
+  // ROUTER / ACS INFO
+  async function loadRouterInfo(){
+    const note = $('routerNote');
+    note.classList.remove('hidden');
+    note.textContent = 'Memuat data router...';
+    showAlert($('routerAlert'), '');
+    try{
+      const {data} = await req('router_info', {method:'GET'});
+      routerLoaded = true;
+      if(data.ok && data.is_ont && data.router){
+        const r = data.router;
+        $('rtName').textContent = r.name || 'ONT';
+        $('rtRx').textContent = r.rx || '-';
+        $('rtTemp').textContent = r.temp || '-';
+        $('rtUptime').textContent = r.uptime || '-';
+        $('rtSsid').textContent = r.ssid || '-';
+        realWifiPass = r.wifi_pass || '';
+        showWifiPass = false;
+        if(realWifiPass){
+          $('rtPass').textContent = '••••••••';
+          $('btnToggleWifiPass').textContent = 'Lihat';
+          $('btnToggleWifiPass').classList.remove('hidden');
+        } else {
+          $('rtPass').textContent = '-';
+          $('btnToggleWifiPass').classList.add('hidden');
+        }
+        $('newWifiSsid').value = (r.ssid && r.ssid !== '-') ? r.ssid : '';
+        $('newWifiPass').value = '';
+        $('btnToggleWifiEdit').classList.remove('hidden');
+        note.classList.add('hidden');
+      } else {
+        note.textContent = data.message || 'Data router belum tersedia.';
+      }
+    } catch (_) {
+      note.textContent = 'Gagal memuat data router.';
+    }
+  }
+
+  $('btnToggleWifiPass').addEventListener('click', () => {
+    if(!realWifiPass) return;
+    showWifiPass = !showWifiPass;
+    $('rtPass').textContent = showWifiPass ? realWifiPass : '••••••••';
+    $('btnToggleWifiPass').textContent = showWifiPass ? 'Sembunyikan' : 'Lihat';
+  });
+
+  $('btnToggleWifiEdit').addEventListener('click', () => {
+    showAlert($('routerAlert'), '');
+    $('wifiEditForm').classList.toggle('hidden');
+  });
+  $('btnCancelWifiEdit').addEventListener('click', () => {
+    $('wifiEditForm').classList.add('hidden');
+  });
+
+  $('wifiEditForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showAlert($('routerAlert'), '');
+    const ssid = $('newWifiSsid').value.trim();
+    const wifi_pass = $('newWifiPass').value.trim();
+    if(!ssid) return;
+    const btn = $('btnSaveWifi');
+    btn.disabled = true; btn.textContent = 'Menyimpan...';
+    try{
+      const {data} = await req('set_wifi', {method:'POST', body: JSON.stringify({ssid, wifi_pass})});
+      if(data.ok){
+        $('rtSsid').textContent = ssid;
+        if(wifi_pass){
+          realWifiPass = wifi_pass;
+          $('rtPass').textContent = showWifiPass ? realWifiPass : '••••••••';
+          $('btnToggleWifiPass').classList.remove('hidden');
+        }
+        $('wifiEditForm').classList.add('hidden');
+        showAlert($('routerAlert'), data.message || 'WiFi berhasil diperbarui.', 'ok');
+      } else {
+        showAlert($('routerAlert'), data.message || 'Gagal memperbarui WiFi.', 'err');
+      }
+    } finally {
+      btn.disabled = false; btn.textContent = 'Simpan WiFi';
+    }
   });
 
   // MODAL TABS
@@ -802,12 +974,12 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         stopPoll();
         if(st.pelanggan) renderDash(st.pelanggan);
         closeExtend();
-        showAlert($('dashAlert'), 'Pembayaran diterima! Masa aktif voucher berhasil diperpanjang.', 'ok');
+        showAlert($('dashAlert'), currentIsMonthly ? 'Pembayaran tagihan diterima! Status sudah LUNAS.' : 'Pembayaran diterima! Masa aktif voucher berhasil diperpanjang.', 'ok');
       } else if(st.status === 'expired' || st.status === 'failed'){
         stopPoll();
         showAlert($('extendAlert'), 'QRIS sudah kedaluwarsa. Silakan buat ulang.', 'warn');
         $('qrisWrap').classList.add('hidden');
-        $('pkgWrap').classList.remove('hidden');
+        if(!currentIsMonthly) $('pkgWrap').classList.remove('hidden');
       }
     }, 3000);
   }

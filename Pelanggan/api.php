@@ -326,18 +326,12 @@ try {
 
             if ($isMonthly) {
                 $tg = $dash['tagihan'];
-                $paket = $paketId > 0 ? getPaketById($paketId) : null;
-                if ($paket !== null && (int) ($paket['amount'] ?? 0) >= 1000) {
-                    $baseAmount = (int) $paket['amount'];
-                    $pkgName = trim((string) ($paket['name'] ?? $paket['profile'] ?? $tg['paket'] ?? 'Bulanan'));
-                    $priceRaw = (string) (int) round($baseAmount / 1000);
-                } else {
-                    $baseAmount = (int) ($tg['amount_rp'] ?? 0);
-                    $pkgName = trim((string) ($tg['paket'] ?? 'Bulanan'));
-                    $priceRaw = trim((string) ($tg['paket_raw'] ?? '')) ?: (string) (int) round($baseAmount / 1000);
-                }
+                // Pelanggan bulanan: nominal selalu sesuai paket tagihan sendiri (tanpa pilihan)
+                $baseAmount = (int) ($tg['amount_rp'] ?? 0);
+                $pkgName    = trim((string) ($tg['paket'] ?? 'Bulanan'));
+                $priceRaw   = trim((string) ($tg['paket_raw'] ?? '')) ?: (string) (int) round($baseAmount / 1000);
                 if ($baseAmount < 1000) {
-                    pelangganJson(['ok' => false, 'message' => 'Nominal tagihan/paket tidak valid.'], 400);
+                    pelangganJson(['ok' => false, 'message' => 'Nominal tagihan tidak valid.'], 400);
                 }
 
                 $gateway = makeGateway();
@@ -519,6 +513,54 @@ try {
                 'message'    => (string) ($order['error'] ?? ''),
                 'pelanggan'  => $pelanggan,
             ]);
+            break;
+
+        case 'router_info':
+            $code = pelangganRequireLogin();
+            $dash = withRouterLock(static fn() => pelangganBuildDashboard($code));
+            if ($dash === null) {
+                pelangganJson(['ok' => false, 'message' => 'Data pelanggan tidak ditemukan.'], 404);
+            }
+            $ip        = trim((string) ($dash['ip'] ?? ''));
+            $pppoeUser = trim((string) ($dash['tagihan']['name'] ?? $code));
+            $nameHint  = trim((string) ($dash['tagihan']['clean_name'] ?? $code));
+            if ($ip === '-') {
+                $ip = '';
+            }
+            $ont = pelangganAcsFindOnt($ip, $pppoeUser, $nameHint);
+            if (!empty($ont['is_ont']) && is_array($ont['router'])) {
+                unset($ont['router']['device_id']);
+            }
+            pelangganJson($ont);
+            break;
+
+        case 'set_wifi':
+            if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
+                pelangganJson(['ok' => false, 'message' => 'Gunakan metode POST.'], 405);
+            }
+            $code = pelangganRequireLogin();
+            $body = pelangganReadBody();
+            $newSsid = trim((string) ($body['ssid'] ?? ''));
+            $newPass = trim((string) ($body['wifi_pass'] ?? ''));
+
+            $dash = withRouterLock(static fn() => pelangganBuildDashboard($code));
+            if ($dash === null) {
+                pelangganJson(['ok' => false, 'message' => 'Data pelanggan tidak ditemukan.'], 404);
+            }
+            $ip        = trim((string) ($dash['ip'] ?? ''));
+            $pppoeUser = trim((string) ($dash['tagihan']['name'] ?? $code));
+            $nameHint  = trim((string) ($dash['tagihan']['clean_name'] ?? $code));
+            if ($ip === '-') {
+                $ip = '';
+            }
+
+            $ont = pelangganAcsFindOnt($ip, $pppoeUser, $nameHint);
+            if (empty($ont['is_ont']) || empty($ont['router']['device_id'])) {
+                pelangganJson(['ok' => false, 'message' => 'Router ONT tidak ditemukan di ACS.'], 404);
+            }
+
+            $res = pelangganAcsSetWifi((string) $ont['router']['device_id'], $newSsid, $newPass);
+            pelangganJson($res);
             break;
 
         case 'extend_voucher':

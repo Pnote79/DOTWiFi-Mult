@@ -1942,3 +1942,340 @@ if (!function_exists('pelangganCreateBindingLogin')) {
         ];
     }
 }
+
+if (!function_exists('pelangganAcsConfig')) {
+    /**
+     * Ambil konfigurasi server GenieACS aktif dari database (db/acs_servers.php / app_settings / ACS_URL).
+     * @return array{base:string,headers:string[]}|null
+     */
+    function pelangganAcsConfig(): ?array
+    {
+        $acsUrl  = '';
+        $acsAuth = [];
+        $acsFile = dirname(__DIR__) . '/db/acs_servers.php';
+        if (is_file($acsFile)) {
+            require_once $acsFile;
+            try {
+                $srv = function_exists('acsServersGetActive') ? acsServersGetActive() : null;
+                if (is_array($srv) && strtolower((string) ($srv['server_type'] ?? 'genieacs')) === 'genieacs' && trim((string) ($srv['url'] ?? '')) !== '') {
+                    $acsUrl  = rtrim(trim((string) $srv['url']), '/');
+                    $acsAuth = $srv;
+                } elseif (function_exists('acsServersList')) {
+                    foreach (acsServersList() as $item) {
+                        if (strtolower((string) ($item['server_type'] ?? 'genieacs')) === 'genieacs' && trim((string) ($item['url'] ?? '')) !== '') {
+                            $acsUrl  = rtrim(trim((string) $item['url']), '/');
+                            $acsAuth = $item;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable) {
+                // fallback
+            }
+        }
+        if ($acsUrl === '' && function_exists('db')) {
+            try {
+                $st = db()->query("SELECT \"value\" FROM app_settings WHERE \"key\" IN ('acs_url','genieacs_url') AND \"value\" != '' LIMIT 1");
+                if ($st) {
+                    $acsUrl = rtrim(trim((string) $st->fetchColumn()), '/');
+                }
+            } catch (Throwable) {
+                // fallback
+            }
+        }
+        if ($acsUrl === '' && defined('ACS_URL')) {
+            $acsUrl = rtrim(trim((string) ACS_URL), '/');
+        }
+        if ($acsUrl === '') {
+            return null;
+        }
+        if (!preg_match('#^https?://#i', $acsUrl)) {
+            $acsUrl = 'http://' . $acsUrl;
+        }
+        $base = preg_replace('#/devices/?$#i', '', $acsUrl) ?: $acsUrl;
+
+        $headers = ['Accept: application/json'];
+        $tok = trim((string) ($acsAuth['api_token'] ?? ''));
+        $usr = trim((string) ($acsAuth['username'] ?? ''));
+        $pwd = (string) ($acsAuth['password'] ?? '');
+        if ($tok !== '') {
+            $headers[] = 'Authorization: Bearer ' . $tok;
+        } elseif ($usr !== '') {
+            $headers[] = 'Authorization: Basic ' . base64_encode($usr . ':' . $pwd);
+        }
+
+        return ['base' => rtrim($base, '/'), 'headers' => $headers];
+    }
+}
+
+if (!function_exists('pelangganAcsGetNested')) {
+    function pelangganAcsGetNested(array $src, array $path): string
+    {
+        $cur = $src;
+        foreach ($path as $seg) {
+            if (!is_array($cur) || !array_key_exists($seg, $cur)) {
+                return '';
+            }
+            $cur = $cur[$seg];
+        }
+        if (is_array($cur)) {
+            return trim((string) ($cur['_value'] ?? ''));
+        }
+        return trim((string) $cur);
+    }
+}
+
+if (!function_exists('pelangganAcsFirst')) {
+    function pelangganAcsFirst(array $dev, array $paths, array $skip = []): string
+    {
+        $skipL = array_map('strtolower', $skip);
+        foreach ($paths as $p) {
+            $v = pelangganAcsGetNested($dev, $p);
+            if ($v !== '' && !in_array(strtolower($v), $skipL, true)) {
+                return $v;
+            }
+        }
+        return '';
+    }
+}
+
+if (!function_exists('pelangganAcsFindOnt')) {
+    /**
+     * Cari ONT milik pelanggan di GenieACS berdasarkan username PPPoE, IP aktif, atau nama/serial.
+     */
+    function pelangganAcsFindOnt(string $ip = '', string $pppoeUser = '', string $nameHint = ''): array
+    {
+        $cfg = pelangganAcsConfig();
+        if ($cfg === null || !function_exists('curl_init')) {
+            return [
+                'ok'      => false,
+                'is_ont'  => false,
+                'message' => 'Data router ONT belum tersedia.',
+            ];
+        }
+
+        $ch = curl_init($cfg['base'] . '/devices');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_HTTPHEADER     => $cfg['headers'],
+        ]);
+        $resp = curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($resp === false || $httpCode < 200 || $httpCode >= 300) {
+            return [
+                'ok'      => false,
+                'is_ont'  => false,
+                'message' => 'Tidak dapat terhubung ke server ACS.',
+            ];
+        }
+
+        $arr = json_decode((string) $resp, true);
+        if (!is_array($arr)) {
+            return [
+                'ok'      => false,
+                'is_ont'  => false,
+                'message' => 'Respons ACS tidak valid.',
+            ];
+        }
+
+        $uLower = strtolower(trim($pppoeUser));
+        $ipTrim = trim($ip);
+        $cUpper = strtoupper(trim($nameHint));
+        $dev    = null;
+
+        foreach ($arr as $cand) {
+            if (!is_array($cand)) {
+                continue;
+            }
+            if ($uLower !== '') {
+                $users = [
+                    pelangganAcsGetNested($cand, ['VirtualParameters', 'pppoeUsername']),
+                    pelangganAcsGetNested($cand, ['VirtualParameters', 'pppoeUsername2']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '1', 'Username']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '2', 'Username']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '2', 'WANPPPConnection', '1', 'Username']),
+                ];
+                foreach ($users as $cu) {
+                    if ($cu !== '' && strtolower($cu) === $uLower) {
+                        $dev = $cand;
+                        break 2;
+                    }
+                }
+            }
+            if ($ipTrim !== '' && $ipTrim !== '-' && $ipTrim !== '0.0.0.0') {
+                $ips = [
+                    pelangganAcsGetNested($cand, ['VirtualParameters', 'get_active_ip']),
+                    pelangganAcsGetNested($cand, ['VirtualParameters', 'pppoeIP']),
+                    trim((string) ($cand['_remoteIp'] ?? '')),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '1', 'ExternalIPAddress']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '2', 'ExternalIPAddress']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANIPConnection', '1', 'ExternalIPAddress']),
+                ];
+                foreach ($ips as $ci) {
+                    if ($ci !== '' && $ci !== '0.0.0.0' && $ci === $ipTrim) {
+                        $dev = $cand;
+                        break 2;
+                    }
+                }
+            }
+            $sn = strtoupper(pelangganAcsGetNested($cand, ['_deviceId', '_SerialNumber']));
+            if ($sn !== '' && strlen($sn) >= 6 && $cUpper !== '' && str_contains($cUpper, $sn)) {
+                $dev = $cand;
+                break;
+            }
+        }
+
+        if (!is_array($dev)) {
+            return [
+                'ok'      => true,
+                'is_ont'  => false,
+                'message' => 'Router belum terdeteksi di ACS.',
+                'router'  => null,
+            ];
+        }
+
+        $model  = pelangganAcsGetNested($dev, ['_deviceId', '_ProductClass']);
+        $vendor = pelangganAcsGetNested($dev, ['_deviceId', '_Manufacturer']);
+        $routerLabel = trim($vendor . ' ' . $model);
+
+        $rawRx = pelangganAcsFirst($dev, [
+            ['VirtualParameters', 'rx_power'],
+            ['VirtualParameters', 'RXPower'],
+            ['VirtualParameters', 'rxPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_WANPONInterfaceConfig', 'RXPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_CT-COM_GponInterfaceConfig', 'RXPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_CT-COM_EponInterfaceConfig', 'RXPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_GponInterfaceConfig', 'RXPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_GponInterafceConfig', 'RXPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_OpticalInfo', 'RxPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_FH_GponInterfaceConfig', 'RXPower'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_HW_GponInterfaceConfig', 'RXPower'],
+        ], ['0', '-']);
+        if ($rawRx !== '' && !str_contains(strtolower($rawRx), 'dbm')) {
+            $rawRx .= ' dBm';
+        }
+
+        $rawTemp = pelangganAcsFirst($dev, [
+            ['VirtualParameters', 'temp'],
+            ['VirtualParameters', 'gettemp'],
+            ['VirtualParameters', 'temperature'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_ZTE-COM_WANPONInterfaceConfig', 'TransceiverTemperature'],
+            ['InternetGatewayDevice', 'WANDevice', '1', 'X_CT-COM_GponInterfaceConfig', 'TransceiverTemperature'],
+        ], ['0', '-']);
+        if ($rawTemp !== '' && !str_contains($rawTemp, '°')) {
+            $rawTemp .= ' °C';
+        }
+
+        $uptime = pelangganAcsFirst($dev, [
+            ['VirtualParameters', 'getdeviceuptime'],
+            ['VirtualParameters', 'uptime'],
+        ]);
+
+        $ssid = pelangganAcsFirst($dev, [
+            ['VirtualParameters', 'ssid'],
+            ['VirtualParameters', 'SSID'],
+            ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '1', 'SSID'],
+            ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '5', 'SSID'],
+            ['Device', 'WiFi', 'SSID', '1', 'SSID'],
+        ]);
+
+        $wifiPass = pelangganAcsFirst($dev, [
+            ['VirtualParameters', 'wifi_pass'],
+            ['VirtualParameters', 'WIFIPass'],
+            ['VirtualParameters', 'wifiPassword'],
+            ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '1', 'PreSharedKey', '1', 'KeyPassphrase'],
+            ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '1', 'KeyPassphrase'],
+            ['InternetGatewayDevice', 'LANDevice', '1', 'WLANConfiguration', '5', 'PreSharedKey', '1', 'KeyPassphrase'],
+            ['Device', 'WiFi', 'AccessPoint', '1', 'Security', 'KeyPassphrase'],
+        ]);
+
+        return [
+            'ok'      => true,
+            'is_ont'  => true,
+            'message' => '',
+            'router'  => [
+                'device_id' => (string) ($dev['_id'] ?? ''),
+                'name'      => $routerLabel !== '' ? $routerLabel : 'ONT',
+                'rx'        => $rawRx !== '' ? $rawRx : '-',
+                'temp'      => $rawTemp !== '' ? $rawTemp : '-',
+                'uptime'    => $uptime !== '' ? $uptime : '-',
+                'ssid'      => $ssid !== '' ? $ssid : '-',
+                'wifi_pass' => $wifiPass,
+            ],
+        ];
+    }
+}
+
+if (!function_exists('pelangganAcsSetWifi')) {
+    /**
+     * Kirim pembaruan SSID & password WiFi ke GenieACS (setParameterValues).
+     */
+    function pelangganAcsSetWifi(string $deviceId, string $newSsid, string $newPass = ''): array
+    {
+        $cfg = pelangganAcsConfig();
+        if ($cfg === null || !function_exists('curl_init')) {
+            throw new RuntimeException('Server ACS belum dikonfigurasi.');
+        }
+        $deviceId = trim($deviceId);
+        $newSsid  = trim($newSsid);
+        $newPass  = trim($newPass);
+        if ($deviceId === '') {
+            throw new RuntimeException('Perangkat ONT tidak ditemukan.');
+        }
+        if ($newSsid === '' || strlen($newSsid) > 32) {
+            throw new InvalidArgumentException('Nama WiFi wajib diisi (maks. 32 karakter).');
+        }
+        if ($newPass !== '' && (strlen($newPass) < 8 || strlen($newPass) > 63)) {
+            throw new InvalidArgumentException('Sandi WiFi minimal 8 karakter (kosongkan jika tidak diubah).');
+        }
+
+        $params = [
+            ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID', $newSsid, 'xsd:string'],
+        ];
+        if ($newPass !== '') {
+            $params[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase', $newPass, 'xsd:string'];
+            $params[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase', $newPass, 'xsd:string'];
+        }
+
+        $payload = json_encode([
+            'name'            => 'setParameterValues',
+            'parameterValues' => $params,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $headers = array_merge($cfg['headers'], ['Content-Type: application/json']);
+        $url     = $cfg['base'] . '/devices/' . rawurlencode($deviceId) . '/tasks?connection_request';
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $payload,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 8,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_HTTPHEADER     => $headers,
+        ]);
+        curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err      = curl_error($ch);
+        curl_close($ch);
+
+        if ($httpCode >= 200 && $httpCode < 300) {
+            return [
+                'ok'      => true,
+                'queued'  => ($httpCode === 202),
+                'message' => $httpCode === 202
+                    ? 'Permintaan ganti WiFi dikirim (menunggu ONT online).'
+                    : 'Nama & sandi WiFi berhasil diperbarui.',
+            ];
+        }
+        throw new RuntimeException('Gagal mengirim perintah WiFi (' . ($err !== '' ? $err : 'HTTP ' . $httpCode) . ').');
+    }
+}
