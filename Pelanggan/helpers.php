@@ -1986,6 +1986,9 @@ if (!function_exists('pelangganAcsConfig')) {
         if ($acsUrl === '' && defined('ACS_URL')) {
             $acsUrl = rtrim(trim((string) ACS_URL), '/');
         }
+        if ($acsUrl === '' && defined('ROUTER_HOST') && trim((string) ROUTER_HOST) !== '') {
+            $acsUrl = 'http://' . trim((string) ROUTER_HOST) . ':7557';
+        }
         if ($acsUrl === '') {
             return null;
         }
@@ -2039,11 +2042,68 @@ if (!function_exists('pelangganAcsFirst')) {
     }
 }
 
+if (!function_exists('pelangganResolvePppoeNames')) {
+    /**
+     * Resolusi username PPPoE dari IP target queue dengan mencocokkan:
+     *   1. /ppp/secret (remote-address == target IP)
+     *   2. /ppp/active (address == target IP)
+     *
+     * @return string[]
+     */
+    function pelangganResolvePppoeNames(string $targetIp): array
+    {
+        $targetIp = trim(explode('/', $targetIp, 2)[0]);
+        if ($targetIp === '' || $targetIp === '-' || filter_var($targetIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            return [];
+        }
+
+        $names = [];
+        $seen  = [];
+        $add   = static function (string $n) use (&$names, &$seen): void {
+            $n = trim($n);
+            $k = strtolower($n);
+            if ($n !== '' && !isset($seen[$k])) {
+                $seen[$k] = true;
+                $names[]  = $n;
+            }
+        };
+
+        try {
+            $secrets = api('/ppp/secret/print', ['?remote-address=' . $targetIp]);
+            foreach ($secrets as $s) {
+                $ra = trim(explode('/', (string) ($s['remote-address'] ?? ''), 2)[0]);
+                if ($ra === $targetIp) {
+                    $add((string) ($s['name'] ?? ''));
+                }
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        try {
+            $actives = api('/ppp/active/print', ['?address=' . $targetIp]);
+            foreach ($actives as $a) {
+                $ad = trim(explode('/', (string) ($a['address'] ?? ''), 2)[0]);
+                if ($ad === $targetIp) {
+                    $add((string) ($a['name'] ?? ''));
+                }
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        return $names;
+    }
+}
+
 if (!function_exists('pelangganAcsFindOnt')) {
     /**
-     * Cari ONT milik pelanggan di GenieACS berdasarkan username PPPoE, IP aktif, atau nama/serial.
+     * Cari ONT milik pelanggan di GenieACS berdasarkan:
+     *   target IP == /ppp/secret remote-address / /ppp/active address == PPPoE name == ACS
+     *
+     * @param string|string[] $pppoeUser
      */
-    function pelangganAcsFindOnt(string $ip = '', string $pppoeUser = '', string $nameHint = ''): array
+    function pelangganAcsFindOnt(string $ip = '', string|array $pppoeUser = '', string $nameHint = ''): array
     {
         $cfg = pelangganAcsConfig();
         if ($cfg === null || !function_exists('curl_init')) {
@@ -2057,7 +2117,7 @@ if (!function_exists('pelangganAcsFindOnt')) {
         $ch = curl_init($cfg['base'] . '/devices');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_TIMEOUT        => 6,
             CURLOPT_CONNECTTIMEOUT => 3,
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => 0,
@@ -2065,13 +2125,14 @@ if (!function_exists('pelangganAcsFindOnt')) {
         ]);
         $resp = curl_exec($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr  = curl_error($ch);
         curl_close($ch);
 
         if ($resp === false || $httpCode < 200 || $httpCode >= 300) {
             return [
                 'ok'      => false,
                 'is_ont'  => false,
-                'message' => 'Tidak dapat terhubung ke server ACS.',
+                'message' => 'Tidak dapat terhubung ke server ACS' . ($httpCode > 0 ? " (HTTP {$httpCode})" : ($curlErr !== '' ? " ({$curlErr})" : '')) . '.',
             ];
         }
 
@@ -2084,8 +2145,15 @@ if (!function_exists('pelangganAcsFindOnt')) {
             ];
         }
 
-        $uLower = strtolower(trim($pppoeUser));
-        $ipTrim = trim($ip);
+        $uListRaw = is_array($pppoeUser) ? $pppoeUser : [$pppoeUser];
+        $uLowers  = [];
+        foreach ($uListRaw as $uItem) {
+            $uClean = strtolower(trim((string) $uItem));
+            if ($uClean !== '' && !in_array($uClean, $uLowers, true)) {
+                $uLowers[] = $uClean;
+            }
+        }
+        $ipTrim = trim(explode('/', $ip, 2)[0]);
         $cUpper = strtoupper(trim($nameHint));
         $dev    = null;
 
@@ -2093,16 +2161,18 @@ if (!function_exists('pelangganAcsFindOnt')) {
             if (!is_array($cand)) {
                 continue;
             }
-            if ($uLower !== '') {
+            if ($uLowers !== []) {
                 $users = [
                     pelangganAcsGetNested($cand, ['VirtualParameters', 'pppoeUsername']),
                     pelangganAcsGetNested($cand, ['VirtualParameters', 'pppoeUsername2']),
                     pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '1', 'Username']),
                     pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '2', 'Username']),
                     pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '2', 'WANPPPConnection', '1', 'Username']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '3', 'WANPPPConnection', '1', 'Username']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '4', 'WANPPPConnection', '1', 'Username']),
                 ];
                 foreach ($users as $cu) {
-                    if ($cu !== '' && strtolower($cu) === $uLower) {
+                    if ($cu !== '' && in_array(strtolower($cu), $uLowers, true)) {
                         $dev = $cand;
                         break 2;
                     }
@@ -2116,6 +2186,7 @@ if (!function_exists('pelangganAcsFindOnt')) {
                     pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '1', 'ExternalIPAddress']),
                     pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANPPPConnection', '2', 'ExternalIPAddress']),
                     pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANIPConnection', '1', 'ExternalIPAddress']),
+                    pelangganAcsGetNested($cand, ['InternetGatewayDevice', 'WANDevice', '1', 'WANConnectionDevice', '1', 'WANIPConnection', '2', 'ExternalIPAddress']),
                 ];
                 foreach ($ips as $ci) {
                     if ($ci !== '' && $ci !== '0.0.0.0' && $ci === $ipTrim) {

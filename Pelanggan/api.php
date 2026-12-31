@@ -521,13 +521,18 @@ try {
             if ($dash === null) {
                 pelangganJson(['ok' => false, 'message' => 'Data pelanggan tidak ditemukan.'], 404);
             }
-            $ip        = trim((string) ($dash['ip'] ?? ''));
-            $pppoeUser = trim((string) ($dash['tagihan']['name'] ?? $code));
-            $nameHint  = trim((string) ($dash['tagihan']['clean_name'] ?? $code));
-            if ($ip === '-') {
-                $ip = '';
+            $targetIp  = trim((string) (($dash['tagihan']['ip'] ?? '') ?: ($dash['ip'] ?? '')));
+            if ($targetIp === '-') {
+                $targetIp = '';
             }
-            $ont = pelangganAcsFindOnt($ip, $pppoeUser, $nameHint);
+            $pppoeNames = withRouterLock(static fn() => pelangganResolvePppoeNames($targetIp));
+            $fallbackName = trim((string) ($dash['tagihan']['name'] ?? $code));
+            if ($fallbackName !== '' && !in_array($fallbackName, $pppoeNames, true)) {
+                $pppoeNames[] = $fallbackName;
+            }
+            $nameHint = trim((string) ($dash['tagihan']['clean_name'] ?? $code));
+
+            $ont = pelangganAcsFindOnt($targetIp, $pppoeNames, $nameHint);
             if (!empty($ont['is_ont']) && is_array($ont['router'])) {
                 unset($ont['router']['device_id']);
             }
@@ -547,14 +552,18 @@ try {
             if ($dash === null) {
                 pelangganJson(['ok' => false, 'message' => 'Data pelanggan tidak ditemukan.'], 404);
             }
-            $ip        = trim((string) ($dash['ip'] ?? ''));
-            $pppoeUser = trim((string) ($dash['tagihan']['name'] ?? $code));
-            $nameHint  = trim((string) ($dash['tagihan']['clean_name'] ?? $code));
-            if ($ip === '-') {
-                $ip = '';
+            $targetIp = trim((string) (($dash['tagihan']['ip'] ?? '') ?: ($dash['ip'] ?? '')));
+            if ($targetIp === '-') {
+                $targetIp = '';
             }
+            $pppoeNames = withRouterLock(static fn() => pelangganResolvePppoeNames($targetIp));
+            $fallbackName = trim((string) ($dash['tagihan']['name'] ?? $code));
+            if ($fallbackName !== '' && !in_array($fallbackName, $pppoeNames, true)) {
+                $pppoeNames[] = $fallbackName;
+            }
+            $nameHint = trim((string) ($dash['tagihan']['clean_name'] ?? $code));
 
-            $ont = pelangganAcsFindOnt($ip, $pppoeUser, $nameHint);
+            $ont = pelangganAcsFindOnt($targetIp, $pppoeNames, $nameHint);
             if (empty($ont['is_ont']) || empty($ont['router']['device_id'])) {
                 pelangganJson(['ok' => false, 'message' => 'Router ONT tidak ditemukan di ACS.'], 404);
             }
