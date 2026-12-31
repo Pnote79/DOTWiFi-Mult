@@ -211,6 +211,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 .dash-tab:hover:not(.active){color:var(--text);background:var(--surface-2)}
 .dash-tab.active{background:linear-gradient(135deg,var(--primary),#0284c7);color:#fff;box-shadow:0 6px 14px -6px rgba(37,99,235,.55)}
 .dash-pane{animation:tabFade .18s ease}
+.dash-tabs.hidden + .dash-pane{margin-top:12px}
 @keyframes tabFade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 
 /* Clean Key-Value Card */
@@ -615,6 +616,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     const custId = p.customer_id || (tg && tg.customer_id) || '';
     const custName = (tg && tg.clean_name) ? tg.clean_name : (p.code || '-');
     const pkt = p.paket || {};
+    const dashTabsEl = document.querySelector('.dash-tabs');
+
+    // Tampilkan tab (Ringkasan/Profile/Router) & Tagihan hanya untuk pelanggan bulanan
+    if (dashTabsEl) dashTabsEl.classList.toggle('hidden', !isMonthly);
 
     // RINGKASAN
     if (isMonthly) {
@@ -634,16 +639,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       $('sumIdNameLabel').textContent = 'Kode';
       $('sumIdName').textContent = p.code || '-';
       $('sumPaket').textContent = pkt.display_name || pkt.name || '-';
-      if (tg && tg.found) {
-        $('sumTagihanRow').classList.remove('hidden');
-        $('sumTagihan').textContent = tg.amount_label || '-';
-        const tgBadge = $('sumTagihanBadge');
-        tgBadge.classList.remove('hidden');
-        tgBadge.className = `tagihan-badge ${tg.status_key || 'belum_bayar'}`;
-        $('sumTagihanStatus').textContent = tg.status_label || '-';
-      } else {
-        $('sumTagihanRow').classList.add('hidden');
-      }
+      $('sumTagihanRow').classList.add('hidden');
       $('sumDueLabel').textContent = 'Masa Aktif';
       $('sumDue').textContent = p.masa_aktif || '-';
       $('sumData').textContent = p.kuota || 'Unlimited';
