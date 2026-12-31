@@ -242,8 +242,8 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     </div>
 
     <div class="card">
-      <h1 class="title">Cek &amp; Kelola Voucher</h1>
-      <p class="desc">Masukkan kode voucher Anda untuk melihat masa aktif, paket, perangkat, dan perpanjang otomatis.</p>
+      <h1 class="title">Cek Voucher</h1>
+      <p class="desc">Masukkan kode voucher Anda untuk melihat masa aktif, paket, perangkat, dan kuota.</p>
 
       <div id="loginAlert" class="alert hidden"></div>
 
@@ -252,27 +252,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
           <label for="voucherCode">Kode Voucher</label>
           <input id="voucherCode" class="input mono" type="text" placeholder="Contoh: AB12CD" maxlength="48" required autofocus>
         </div>
-        <button id="loginBtn" class="btn btn-primary" type="submit">Masuk</button>
+        <button id="loginBtn" class="btn btn-primary" type="submit">Cek Voucher</button>
       </form>
 
       <button id="autoLoginBtn" class="btn btn-soft" type="button" style="margin-top:8px">Deteksi Otomatis</button>
-
-      <!-- Auto-Binding Box jika kode belum ada di /ip/hotspot/user -->
-      <div id="bindBox" class="bind-box hidden">
-        <h3>Kode Belum Terdaftar</h3>
-        <p>Aktifkan kode <strong id="bindCodeLabel"></strong> dengan auto-binding perangkat ini agar langsung terhubung dan login otomatis.</p>
-        <div class="row2">
-          <div class="field">
-            <label for="bindIp">IP Perangkat</label>
-            <input id="bindIp" class="input mono" style="height:40px;font-size:13px" type="text" placeholder="192.168.x.x">
-          </div>
-          <div class="field">
-            <label for="bindMac">MAC Address</label>
-            <input id="bindMac" class="input mono" style="height:40px;font-size:13px" type="text" placeholder="AA:BB:CC:DD:EE:FF">
-          </div>
-        </div>
-        <button id="bindBtn" class="btn btn-ok" type="button">Binding &amp; Login Otomatis</button>
-      </div>
     </div>
 
     <div class="foot">&copy; <?= date('Y') ?> <?= $brandName ?> · Ringan &amp; Cepat</div>
@@ -578,57 +561,25 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     });
   }
 
-  // LOGIN
+  // CEK VOUCHER
   $('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = $('voucherCode').value.trim();
     if(!code) return;
     showAlert($('loginAlert'), '');
-    $('bindBox').classList.add('hidden');
 
     const btn = $('loginBtn');
     btn.disabled = true; btn.textContent = 'Memeriksa...';
     try{
-      const localIp = await detectLocalIp();
-      const payload = localIp ? {code, ip: localIp, auto_bind: true} : {code, auto_bind: true};
-      const {data} = await req('login', {method:'POST', body: JSON.stringify(payload)});
+      const {data} = await req('login', {method:'POST', body: JSON.stringify({code})});
       if(data.ok && data.pelanggan){
         renderDash(data.pelanggan);
         showAlert($('dashAlert'), '');
         return;
       }
-      if(data.need_binding){
-        $('bindCodeLabel').textContent = data.code || code;
-        $('bindIp').value = (data.detected && data.detected.ip) || '';
-        $('bindMac').value = (data.detected && data.detected.mac) || '';
-        $('bindBox').classList.remove('hidden');
-        showAlert($('loginAlert'), data.message || 'Kode belum terdaftar.', 'info');
-        return;
-      }
-      showAlert($('loginAlert'), data.message || 'Login gagal.', 'err');
+      showAlert($('loginAlert'), data.message || 'Kode voucher tidak ditemukan.', 'err');
     } finally {
-      btn.disabled = false; btn.textContent = 'Masuk';
-    }
-  });
-
-  // AUTO-BINDING LOGIN
-  $('bindBtn').addEventListener('click', async () => {
-    const code = $('voucherCode').value.trim();
-    const ip   = $('bindIp').value.trim();
-    const mac  = $('bindMac').value.trim();
-    const btn  = $('bindBtn');
-    btn.disabled = true; btn.textContent = 'Memproses Binding...';
-    showAlert($('loginAlert'), '');
-    try{
-      const {data} = await req('bind_login', {method:'POST', body: JSON.stringify({code, ip, mac})});
-      if(data.ok && data.pelanggan){
-        renderDash(data.pelanggan);
-        showAlert($('dashAlert'), '');
-      } else {
-        showAlert($('loginAlert'), data.message || 'Gagal melakukan binding.', 'err');
-      }
-    } finally {
-      btn.disabled = false; btn.textContent = 'Binding & Login Otomatis';
+      btn.disabled = false; btn.textContent = 'Cek Voucher';
     }
   });
 
@@ -637,7 +588,6 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
   $('btnLogout').addEventListener('click', async () => {
     await req('logout', {method:'POST'});
     $('voucherCode').value = '';
-    $('bindBox').classList.add('hidden');
     showAlert($('loginAlert'), '');
     showLogin();
   });

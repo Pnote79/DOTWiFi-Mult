@@ -210,83 +210,22 @@ try {
                 pelangganJson(['ok' => false, 'message' => 'Format kode voucher tidak valid.'], 400);
             }
 
-            $hintIp   = trim((string) ($body['ip'] ?? ''));
-            $hintMac  = strtoupper(trim((string) ($body['mac'] ?? '')));
-            $autoBind = !array_key_exists('auto_bind', $body) || !empty($body['auto_bind']);
+            $data = withRouterLock(static fn() => pelangganBuildDashboard($code));
 
-            $result = withRouterLock(static function () use ($code, $hintIp, $hintMac, $autoBind): array {
-                $detected = pelangganDetectClientNetwork($hintIp);
-                $useIp    = trim((string) ($detected['ip'] ?? ''));
-                $useMac   = strtoupper(trim($hintMac !== '' ? $hintMac : (string) ($detected['mac'] ?? '')));
-                $data     = pelangganBuildDashboard($code);
-                $bind     = null;
-
-                if ($autoBind && ($useIp !== '' || $useMac !== '')) {
-                    try {
-                        $bind = pelangganCreateBindingLogin($code, $useIp, $useMac);
-                        $activated = !empty($bind['activation']['activated']);
-                        if (!empty($bind['created']) || $activated || $data === null) {
-                            $data = pelangganBuildDashboard($code);
-                        }
-                    } catch (Throwable) {
-                        // Jika binding gagal (mis. validasi IP/MAC) tapi user ada di router, tetap izinkan login
-                    }
-                }
-
-                return [
-                    'detected' => $detected,
-                    'data'     => $data,
-                    'bind'     => $bind,
-                ];
-            });
-
-            if ($result['data'] !== null) {
+            if ($data !== null) {
                 $_SESSION['pelanggan_code'] = $code;
-                $createdBind = !empty($result['bind']['created']);
-                $activated   = !empty($result['bind']['activation']['activated']);
-                $queued      = !empty($result['bind']['queue']['created']);
                 pelangganJson([
                     'ok'        => true,
-                    'mode'      => ($createdBind || $activated || $queued) ? 'auto-binding' : (string) ($result['data']['source'] ?? 'hotspot-user'),
-                    'message'   => 'Login berhasil.',
-                    'binding'   => $result['bind'],
-                    'pelanggan' => $result['data'],
+                    'mode'      => (string) ($data['source'] ?? 'hotspot-user'),
+                    'message'   => 'Voucher ditemukan.',
+                    'pelanggan' => $data,
                 ]);
             }
 
             pelangganJson([
-                'ok'           => false,
-                'need_binding' => true,
-                'code'         => $code,
-                'detected'     => $result['detected'],
-                'message'      => 'Kode voucher belum ditemukan. Silakan isi IP/MAC perangkat.',
-            ]);
-            break;
-
-        case 'bind_login':
-            if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
-                pelangganJson(['ok' => false, 'message' => 'Gunakan metode POST.'], 405);
-            }
-            $body = pelangganReadBody();
-            $code = trim((string) ($body['code'] ?? ''));
-            $ip   = trim((string) ($body['ip'] ?? ''));
-            $mac  = strtoupper(trim((string) ($body['mac'] ?? '')));
-
-            if ($code === '') {
-                pelangganJson(['ok' => false, 'message' => 'Kode voucher wajib diisi.'], 400);
-            }
-
-            $bind = withRouterLock(static fn() => pelangganCreateBindingLogin($code, $ip, $mac));
-            $_SESSION['pelanggan_code'] = $code;
-            $fresh = withRouterLock(static fn() => pelangganBuildDashboard($code));
-
-            pelangganJson([
-                'ok'        => true,
-                'mode'      => 'auto-binding',
-                'message'   => 'Login berhasil.',
-                'binding'   => $bind,
-                'pelanggan' => $fresh,
-            ]);
+                'ok'      => false,
+                'message' => 'Kode voucher tidak ditemukan.',
+            ], 404);
             break;
 
         case 'me':
