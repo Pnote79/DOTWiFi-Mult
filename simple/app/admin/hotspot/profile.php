@@ -435,6 +435,19 @@ function parseHotspotOnLoginMeta(string $onLogin, string $onLogout = ''): array
     return $meta;
 }
 
+function assertMtOk(mixed $res, string $context): void
+{
+    if (!is_array($res)) {
+        return;
+    }
+    if (!empty($res['!trap'][0]['message'])) {
+        throw new RuntimeException($context . ': ' . (string) $res['!trap'][0]['message']);
+    }
+    if (!empty($res['!fatal'][0]['message'])) {
+        throw new RuntimeException($context . ': ' . (string) $res['!fatal'][0]['message']);
+    }
+}
+
 /**
  * Cari scheduler monitoring yang terkait dengan suatu profile MikroTik.
  * Mengecek urutan: nama persis $mtProfile (seperti BINDING / 1-BULAN),
@@ -634,9 +647,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if ($foundId !== '') {
                         $mtParams['.id'] = $foundId;
-                        $api->comm('/ip/hotspot/user/profile/set', $mtParams);
+                        $resProf = $api->comm('/ip/hotspot/user/profile/set', $mtParams);
+                        assertMtOk($resProf, 'Gagal update profile MikroTik');
                     } else {
-                        $api->comm('/ip/hotspot/user/profile/add', $mtParams);
+                        $resProf = $api->comm('/ip/hotspot/user/profile/add', $mtParams);
+                        assertMtOk($resProf, 'Gagal tambah profile MikroTik');
                     }
 
                     // Sinkron System Scheduler monitoring (mendukung nama $profile seperti BINDING/1-BULAN maupun MON-$profile)
@@ -648,7 +663,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                         if ($expMode === '0') {
                             if ($schId !== '') {
-                                $api->comm('/system/scheduler/remove', ['.id' => $schId]);
+                                $resSch = $api->comm('/system/scheduler/remove', ['.id' => $schId]);
+                                assertMtOk($resSch, 'Gagal hapus scheduler MikroTik');
                             }
                         } else {
                             $schParams = [
@@ -668,9 +684,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 // Jangan ubah start-time jika scheduler sudah ada
                                 unset($schParams['start-time']);
                                 $schParams['.id'] = $schId;
-                                $api->comm('/system/scheduler/set', $schParams);
+                                $resSch = $api->comm('/system/scheduler/set', $schParams);
+                                assertMtOk($resSch, 'Gagal update scheduler MikroTik');
                             } else {
-                                $api->comm('/system/scheduler/add', $schParams);
+                                $resSch = $api->comm('/system/scheduler/add', $schParams);
+                                assertMtOk($resSch, 'Gagal tambah scheduler MikroTik');
                             }
                         }
                     }

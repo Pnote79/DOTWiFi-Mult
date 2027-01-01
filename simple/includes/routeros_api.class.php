@@ -182,12 +182,22 @@ class RouterosAPI
                         $CURRENT =& $PARSED[$x][];
                     }
                 } elseif ($x != '!done') {
-                    $MATCHES = array();
-                    if (preg_match_all('/[^=]+/i', $x, $MATCHES)) {
-                        if ($MATCHES[0][0] == 'ret') {
-                            $singlevalue = $MATCHES[0][1];
+                    if (is_string($x) && strlen($x) > 0 && $x[0] === '=') {
+                        $pair = explode('=', substr($x, 1), 2);
+                        $key  = $pair[0];
+                        $val  = $pair[1] ?? '';
+                        if ($key === 'ret') {
+                            $singlevalue = $val;
                         }
-                        $CURRENT[$MATCHES[0][0]] = (isset($MATCHES[0][1]) ? $MATCHES[0][1] : '');
+                        $CURRENT[$key] = $val;
+                    } else {
+                        $MATCHES = array();
+                        if (preg_match_all('/[^=]+/i', $x, $MATCHES)) {
+                            if ($MATCHES[0][0] == 'ret') {
+                                $singlevalue = $MATCHES[0][1];
+                            }
+                            $CURRENT[$MATCHES[0][0]] = (isset($MATCHES[0][1]) ? $MATCHES[0][1] : '');
+                        }
                     }
                 }
             }
@@ -224,12 +234,22 @@ class RouterosAPI
                         $CURRENT =& $PARSED[$x][];
                     }
                 } elseif ($x != '!done') {
-                    $MATCHES = array();
-                    if (preg_match_all('/[^=]+/i', $x, $MATCHES)) {
-                        if ($MATCHES[0][0] == 'ret') {
-                            $singlevalue = $MATCHES[0][1];
+                    if (is_string($x) && strlen($x) > 0 && $x[0] === '=') {
+                        $pair = explode('=', substr($x, 1), 2);
+                        $key  = $pair[0];
+                        $val  = $pair[1] ?? '';
+                        if ($key === 'ret') {
+                            $singlevalue = $val;
                         }
-                        $CURRENT[$MATCHES[0][0]] = (isset($MATCHES[0][1]) ? $MATCHES[0][1] : '');
+                        $CURRENT[$key] = $val;
+                    } else {
+                        $MATCHES = array();
+                        if (preg_match_all('/[^=]+/i', $x, $MATCHES)) {
+                            if ($MATCHES[0][0] == 'ret') {
+                                $singlevalue = $MATCHES[0][1];
+                            }
+                            $CURRENT[$MATCHES[0][0]] = (isset($MATCHES[0][1]) ? $MATCHES[0][1] : '');
+                        }
                     }
                 }
             }
@@ -391,6 +411,29 @@ class RouterosAPI
 
 
     /**
+     * Send a single raw API word without splitting on newlines.
+     * Required for multi-line RouterOS scripts (on-login, on-logout, on-event).
+     */
+    public function writeRaw($word, $param2 = true)
+    {
+        $word = (string) $word;
+        if ($word !== '') {
+            fwrite($this->socket, $this->encodeLength(strlen($word)) . $word);
+            $this->debug('<<< [' . strlen($word) . '] ' . $word);
+
+            if (gettype($param2) == 'integer') {
+                fwrite($this->socket, $this->encodeLength(strlen('.tag=' . $param2)) . '.tag=' . $param2 . chr(0));
+                $this->debug('<<< [' . strlen('.tag=' . $param2) . '] .tag=' . $param2);
+            } elseif (gettype($param2) == 'boolean') {
+                fwrite($this->socket, ($param2 ? chr(0) : ''));
+            }
+
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * Write (send) data to Router OS
      *
      * @param string      $com        A string with the command to send
@@ -423,7 +466,7 @@ class RouterosAPI
                 }
 
                 $last = ($i++ == $count - 1);
-                $this->write($el, $last);
+                $this->writeRaw($el, $last);
             }
         }
 
