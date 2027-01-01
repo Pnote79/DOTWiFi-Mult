@@ -1177,11 +1177,11 @@ include __DIR__ . '/../../../partials/layout.php';
 
                     <div class="col-6 form-group">
                         <label for="f_price">Harga Jual (Rp)</label>
-                        <input type="number" name="p_price" id="f_price" class="form-control" min="0" step="500" value="0" required>
+                        <input type="number" name="p_price" id="f_price" class="form-control" min="0" step="1" value="0" required>
                     </div>
                     <div class="col-6 form-group">
                         <label for="f_margin">Harga Modal Seller (Rp)</label>
-                        <input type="number" name="p_margin" id="f_margin" class="form-control" min="0" step="500" value="0">
+                        <input type="number" name="p_margin" id="f_margin" class="form-control" min="0" step="1" value="0">
                     </div>
 
                     <div class="col-12 form-group">
