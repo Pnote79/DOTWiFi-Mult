@@ -266,22 +266,50 @@ function getIncomeSummary(): array
 
 function getQuickStats(): array
 {
-    $active = count(fetchRouter('/ip/hotspot/active/print'));
-    $pppoe  = count(fetchRouter('/ppp/active/print'));
-    $users  = count(fetchRouter('/ip/hotspot/user/print'));
+    $activeRows = fetchRouter('/ip/hotspot/active/print');
+    $hostRows   = fetchRouter('/ip/hotspot/host/print');
+    $pppoe      = count(fetchRouter('/ppp/active/print'));
+    $users      = count(fetchRouter('/ip/hotspot/user/print'));
     $netwatchUp = count(array_filter(
         fetchRouter('/tool/netwatch/print'),
         fn($n) => ($n['status'] ?? '') === 'up'
     ));
     $income = getIncomeSummary();
 
+    $activeVoucher = count($activeRows);
+    $activeMacs = [];
+    foreach ($activeRows as $row) {
+        $mac = strtoupper(trim((string) ($row['mac-address'] ?? '')));
+        if ($mac !== '') {
+            $activeMacs[$mac] = true;
+        }
+    }
+
+    $bindingMacs = [];
+    $activeBinding = 0;
+    foreach ($hostRows as $host) {
+        if (($host['bypassed'] ?? 'false') !== 'true') {
+            continue;
+        }
+        $mac = strtoupper(trim((string) ($host['mac-address'] ?? '')));
+        if ($mac !== '') {
+            if (isset($activeMacs[$mac]) || isset($bindingMacs[$mac])) {
+                continue;
+            }
+            $bindingMacs[$mac] = true;
+        }
+        $activeBinding++;
+    }
+
     return [
-        'userActive'  => $active,
-        'userCount'   => $users,
-        'ppoeActive'  => $pppoe,
-        'netwatchUp'  => $netwatchUp,
-        'sumMonth'    => $income['sumMonth'],
-        'sumDaily'    => $income['sumDaily'],
+        'userActive'        => $activeVoucher + $activeBinding,
+        'userActiveVoucher' => $activeVoucher,
+        'userActiveBinding' => $activeBinding,
+        'userCount'         => $users,
+        'ppoeActive'        => $pppoe,
+        'netwatchUp'        => $netwatchUp,
+        'sumMonth'          => $income['sumMonth'],
+        'sumDaily'          => $income['sumDaily'],
     ];
 }
 

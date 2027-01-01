@@ -205,7 +205,11 @@
             .done(d => {
                 setConn(true);
                 $('#h-active').text(d.userActive || 0);
-                $('#h-total').text(`${d.userCount || 0} Vouchers`);
+                if (typeof d.userActiveVoucher === 'number' && typeof d.userActiveBinding === 'number') {
+                    $('#h-total').text(`${d.userActiveVoucher} Voucher + ${d.userActiveBinding} Binding · ${d.userCount || 0} Total`);
+                } else {
+                    $('#h-total').text(`${d.userCount || 0} Vouchers`);
+                }
                 $('#p-active').text(d.ppoeActive || 0);
                 $('#n-up').text(`${d.netwatchUp || 0} AP Online`);
                 $('#i-month').text(formatRupiah(d.sumMonth));
