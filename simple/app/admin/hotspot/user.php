@@ -61,6 +61,23 @@ function parseVoucherComment(string $comment): array
     return ['seller' => 'Admin', 'generated' => '-', 'note' => $c];
 }
 
+function isExpiryComment(string $comment): bool
+{
+    $c = trim($comment);
+    if ($c === '') {
+        return false;
+    }
+    // Format ROS 7: 2025-11-01 10:02:21 atau 2025-11-01
+    if (preg_match('/^\d{4}-\d{2}-\d{2}(\s+\d{2}:\d{2}(:\d{2})?)?/', $c) === 1) {
+        return true;
+    }
+    // Format ROS 6: nov/01/2025 10:02:21 atau nov/01/2025
+    if (preg_match('/^[a-z]{3}\/\d{2}\/\d{4}(\s+\d{2}:\d{2}(:\d{2})?)?/i', $c) === 1) {
+        return true;
+    }
+    return false;
+}
+
 function genRandomVoucher(int $len = 6, string $prefix = ''): string
 {
     $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -247,6 +264,7 @@ try {
         '.proplist' => 'mac-address,active-mac-address,host-name,address',
     ]);
     $rawSched    = $api->comm('/system/scheduler/print', ['.proplist' => 'name,next-run']);
+    $rawScripts  = $api->comm('/system/script/print', ['.proplist' => 'name,comment']);
 
     if (is_array($rawProfiles)) {
         foreach ($rawProfiles as $p) {
@@ -299,6 +317,35 @@ try {
         }
     }
 
+    // Index log aktivasi dari /system/script (format Mikhmon: date-|-time-|-user-|-price-|-ip-|-mac-|-val-|-profile-|-comment)
+    $scriptByUser = [];
+    if (is_array($rawScripts)) {
+        foreach ($rawScripts as $sc) {
+            $sn = trim((string) ($sc['name'] ?? ''));
+            if ($sn === '' || !str_contains($sn, '-|-')) {
+                continue;
+            }
+            $sp = explode('-|-', $sn);
+            if (count($sp) < 9) {
+                continue;
+            }
+            $sUser = trim((string) ($sp[2] ?? ''));
+            if ($sUser === '') {
+                continue;
+            }
+            $sDate    = trim((string) ($sp[0] ?? ''));
+            $sTime    = trim((string) ($sp[1] ?? ''));
+            $sOrigCmt = trim(implode('-|-', array_slice($sp, 8)));
+            $stamp    = $sDate . ' ' . $sTime;
+            if (!isset($scriptByUser[$sUser]) || strcmp($stamp, $scriptByUser[$sUser]['stamp']) >= 0) {
+                $scriptByUser[$sUser] = [
+                    'stamp'        => $stamp,
+                    'orig_comment' => $sOrigCmt,
+                ];
+            }
+        }
+    }
+
     if (is_array($rawUsers)) {
         foreach ($rawUsers as $u) {
             $name = trim((string) ($u['name'] ?? ''));
@@ -328,9 +375,19 @@ try {
             }
             $totalUsers++;
 
-            $parsed = parseVoucherComment((string) ($u['comment'] ?? ''));
+            $userComment = trim((string) ($u['comment'] ?? ''));
+            $scriptInfo  = $scriptByUser[$name] ?? null;
+            if ($scriptInfo !== null && $scriptInfo['orig_comment'] !== '') {
+                $parsed = parseVoucherComment($scriptInfo['orig_comment']);
+            } else {
+                $parsed = parseVoucherComment($userComment);
+            }
             $seller = $parsed['seller'];
             $sellerSet[$seller] = true;
+
+            $expDisplay = isExpiryComment($userComment)
+                ? $userComment
+                : ($schedMap[$name] ?? (trim((string) ($u['limit-uptime'] ?? '')) ?: 'Sesuai Profil'));
 
             $mac = strtoupper(trim((string) ($act['mac'] ?? ($u['mac-address'] ?? ''))));
             if ($mac === '00:00:00:00:00:00' || $mac === '') {
@@ -361,7 +418,7 @@ try {
                 'hostname'  => $hostname,
                 'server'    => $act['server'] ?? 'Hotspot',
                 'uptime'    => ($act['uptime'] ?? '') !== '' ? $act['uptime'] : ($uptime !== '' ? $uptime : '0s'),
-                'exp'       => $schedMap[$name] ?? (trim((string) ($u['limit-uptime'] ?? '')) ?: 'Sesuai Profil'),
+                'exp'       => $expDisplay,
                 'sisa'      => $sisaKuota,
                 'used_fmt'  => hsFmtBytes($usedBytes),
             ];
