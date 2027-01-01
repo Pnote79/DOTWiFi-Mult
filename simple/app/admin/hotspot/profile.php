@@ -41,19 +41,28 @@ function parseSimpleQueueRateLimit(string $rateLimit): array
             'max-limit'       => '3M/5M',
             'burst-limit'     => '10M/15M',
             'burst-threshold' => '3M/5M',
-            'burst-time'      => '50/50',
-            'priority'        => '8',
+            'burst-time'      => '50s/50s',
+            'priority'        => '8/8',
             'limit-at'        => '1M/1M',
         ];
     }
 
     $parts = explode(' ', $clean);
+    $burstTime = $parts[3] ?? '';
+    if ($burstTime !== '' && preg_match('/^\d+\/\d+$/', $burstTime)) {
+        [$btUp, $btDn] = explode('/', $burstTime);
+        $burstTime = $btUp . 's/' . $btDn . 's';
+    }
+    $prio = $parts[4] ?? '';
+    if ($prio !== '' && ctype_digit($prio)) {
+        $prio = $prio . '/' . $prio;
+    }
     return [
         'max-limit'       => $parts[0] ?? '',
         'burst-limit'     => $parts[1] ?? '',
         'burst-threshold' => $parts[2] ?? '',
-        'burst-time'      => $parts[3] ?? '',
-        'priority'        => $parts[4] ?? '',
+        'burst-time'      => $burstTime,
+        'priority'        => $prio,
         'limit-at'        => $parts[5] ?? '',
     ];
 }
@@ -245,159 +254,221 @@ function buildHotspotMonitorScript(
     $safePro = str_replace(['"', ';', "\r", "\n"], '', trim($mtProfile));
 
     if ($autoBinding) {
-        $safeParent = str_replace(['"', ';', "\r", "\n"], '', trim($queueParent));
+        $safeParent   = str_replace(['"', ';', "\r", "\n"], '', trim($queueParent));
         $parentFilter = ($safeParent !== '' && strtolower($safeParent) !== 'none')
             ? ' parent="' . $safeParent . '"'
             : '';
+        $setParent    = ($safeParent !== '' && strtolower($safeParent) !== 'none')
+            ? ' parent="' . $safeParent . '"'
+            : '';
+        $parentCheck  = ($safeParent !== '' && strtolower($safeParent) !== 'none')
+            ? ' || ($curParent != "' . $safeParent . '")'
+            : '';
         $qArgs = buildSimpleQueueArgs($rateLimit, $queueParent, $queueType);
-        $qAdd  = '/queue simple add name=$newQName target=($newIp . "/32") comment=$bComm'
+        $qAdd  = '/queue simple add name=$uName target=$newTarget comment=$uName'
             . ($qArgs !== '' ? ' ' . $qArgs : '')
             . ' disabled=no;';
 
-        return ':local dateint do={'
-            . "\r\n  :local year [:pick \$d 0 4];"
-            . "\r\n  :local month [:pick \$d 5 7];"
-            . "\r\n  :local days [:pick \$d 8 10];"
-            . "\r\n  :return [:tonum (\"\$year\$month\$days\")];"
-            . "\r\n};"
-            . "\r\n:local timeint do={"
-            . "\r\n  :local hours [:pick \$t 0 2];"
-            . "\r\n  :local minutes [:pick \$t 3 5];"
-            . "\r\n  :return ((\$hours * 60) + \$minutes);"
-            . "\r\n};"
-            . "\r\n:local date [/system clock get date];"
-            . "\r\n:local time [/system clock get time];"
-            . "\r\n:local today [\$dateint d=\$date];"
-            . "\r\n:local curtime [\$timeint t=\$time];"
-            . "\r\n:foreach i in=[/ip hotspot user find where profile=\"" . $safePro . "\"] do={"
-            . "\r\n  :local comment [/ip hotspot user get \$i comment];"
-            . "\r\n  :local name [/ip hotspot user get \$i name];"
-            . "\r\n  :if ([:len \$comment] >= 19) do={"
-            . "\r\n    :if (([:pick \$comment 4 5] = \"-\") && ([:pick \$comment 7 8] = \"-\")) do={"
-            . "\r\n      :local gettime [:pick \$comment 11 19];"
-            . "\r\n      :local expd [\$dateint d=\$comment];"
-            . "\r\n      :local expt [\$timeint t=\$gettime];"
-            . "\r\n      :local bndId \"\";"
-            . "\r\n      :foreach b in=[/ip hotspot ip-binding find where type=bypassed] do={"
-            . "\r\n        :local bComm \"\";"
-            . "\r\n        :do { :set bComm [/ip hotspot ip-binding get \$b comment]; } on-error={ :set bComm \"\"; };"
-            . "\r\n        :if (\$bComm = \"\") do={"
-            . "\r\n          :local bMac \"\";"
-            . "\r\n          :do { :set bMac [/ip hotspot ip-binding get \$b mac-address]; } on-error={ :set bMac \"\"; };"
-            . "\r\n          :if (\$bMac != \"\") do={"
-            . "\r\n            :local hId \"\";"
-            . "\r\n            :foreach h in=[/ip hotspot host find where mac-address=\$bMac] do={ :if (\$hId = \"\") do={ :set hId \$h; }; };"
-            . "\r\n            :if (\$hId != \"\") do={"
-            . "\r\n              :local hComm \"\";"
-            . "\r\n              :do { :set hComm [/ip hotspot host get \$hId comment]; } on-error={ :set hComm \"\"; };"
-            . "\r\n              :if (\$hComm = \$name) do={"
-            . "\r\n                :do { /ip hotspot ip-binding set \$b comment=\$name; } on-error={};"
-            . "\r\n                :set bComm \$name;"
-            . "\r\n              };"
-            . "\r\n            };"
-            . "\r\n          };"
-            . "\r\n        };"
-            . "\r\n        :if (\$bComm = \$name) do={ :if (\$bndId = \"\") do={ :set bndId \$b; }; };"
-            . "\r\n      };"
-            . "\r\n      :local queueName \$name;"
-            . "\r\n      :if (\$bndId != \"\") do={"
-            . "\r\n        :local bndMac \"\";"
-            . "\r\n        :do { :set bndMac [/ip hotspot ip-binding get \$bndId mac-address]; } on-error={ :set bndMac \"\"; };"
-            . "\r\n        :if (\$bndMac != \"\") do={"
-            . "\r\n          :local hostId \"\";"
-            . "\r\n          :foreach h in=[/ip hotspot host find where mac-address=\$bndMac] do={ :if (\$hostId = \"\") do={ :set hostId \$h; }; };"
-            . "\r\n          :if (\$hostId != \"\") do={"
-            . "\r\n            :local hComm \"\";"
-            . "\r\n            :do { :set hComm [/ip hotspot host get \$hostId comment]; } on-error={ :set hComm \"\"; };"
-            . "\r\n            :if (\$hComm = \"\") do={"
-            . "\r\n              :do { /ip hotspot host set \$hostId comment=\$name; } on-error={};"
-            . "\r\n              :set hComm \$name;"
-            . "\r\n            };"
-            . "\r\n            :if (\$hComm != \"\") do={ :set queueName \$hComm; };"
-            . "\r\n          };"
-            . "\r\n        };"
-            . "\r\n      };"
-            . "\r\n      :local expired false;"
-            . "\r\n      :if (\$expd < \$today) do={ :set expired true; };"
-            . "\r\n      :if ((\$expd = \$today) && (\$expt < \$curtime)) do={ :set expired true; };"
-            . "\r\n      :local nowExpire false;"
-            . "\r\n      :if ((\$expd = \$today) && (\$expt = \$curtime)) do={ :set nowExpire true; };"
-            . "\r\n      :if (\$nowExpire = true || \$expired = true) do={"
-            . "\r\n        :foreach a in=[/ip hotspot active find where user=\$name] do={ /ip hotspot active remove \$a; };"
-            . "\r\n        :if (\$nowExpire = true) do={"
-            . "\r\n          :foreach b in=[/ip hotspot ip-binding find where comment=\$name] do={ :do { /ip hotspot ip-binding remove \$b; } on-error={}; };"
-            . "\r\n        } else={"
-            . "\r\n          :if (\$bndId != \"\") do={ :do { /ip hotspot ip-binding remove \$bndId; } on-error={}; };"
-            . "\r\n        };"
-            . "\r\n        :foreach q in=[/queue simple find where name=\$queueName" . $parentFilter . "] do={"
-            . "\r\n          :local qDynamic false; :local qValid true;"
-            . "\r\n          :do { :set qDynamic [/queue simple get \$q dynamic]; } on-error={ :set qValid false; };"
-            . "\r\n          :if (\$qValid = true && \$qDynamic = false) do={ :do { /queue simple remove \$q; } on-error={}; };"
-            . "\r\n        };"
-            . "\r\n        :do { /ip hotspot user remove \$i; } on-error={};"
-            . "\r\n      } else={"
-            . "\r\n        :if (\$bndId != \"\") do={"
-            . "\r\n          :local bndMac \"\";"
-            . "\r\n          :do { :set bndMac [/ip hotspot ip-binding get \$bndId mac-address]; } on-error={ :set bndMac \"\"; };"
-            . "\r\n          :if (\$bndMac != \"\") do={"
-            . "\r\n            :local hostId \"\";"
-            . "\r\n            :foreach h in=[/ip hotspot host find where mac-address=\$bndMac] do={ :if (\$hostId = \"\") do={ :set hostId \$h; }; };"
-            . "\r\n            :local newIp \"\";"
-            . "\r\n            :if (\$hostId != \"\") do={ :do { :set newIp [/ip hotspot host get \$hostId to-address]; } on-error={ :set newIp \"\"; }; };"
-            . "\r\n            :local queId \"\";"
-            . "\r\n            :foreach q in=[/queue simple find where name=\$queueName" . $parentFilter . "] do={ :if (\$queId = \"\") do={ :set queId \$q; }; };"
-            . "\r\n            :if ((\$queId = \"\") && (\$newIp != \"\")) do={"
-            . "\r\n              :local bComm \"\";"
-            . "\r\n              :do { :set bComm [/ip hotspot ip-binding get \$bndId comment]; } on-error={ :set bComm \"\"; };"
-            . "\r\n              :local newQName \$queueName;"
-            . "\r\n              :if (\$bComm != \"\") do={ :set newQName \$bComm; };"
-            . "\r\n              :if ([:len [/queue simple find name=\$newQName]] = 0) do={"
-            . "\r\n                :do { " . $qAdd . " } on-error={ :log error (\"Gagal add queue \" . \$newQName); };"
-            . "\r\n              };"
-            . "\r\n            };"
-            . "\r\n            :if ((\$queId != \"\") && (\$newIp != \"\")) do={"
-            . "\r\n              :local qDynamic false; :local qValid true;"
-            . "\r\n              :do { :set qDynamic [/queue simple get \$queId dynamic]; } on-error={ :set qValid false; };"
-            . "\r\n              :if (\$qValid = true && \$qDynamic = false) do={"
-            . "\r\n                :local curTarget \"\";"
-            . "\r\n                :do { :set curTarget [/queue simple get \$queId target]; } on-error={ :set curTarget \"\"; :set qValid false; };"
-            . "\r\n                :if (\$qValid = true) do={"
-            . "\r\n                  :local newTarget (\$newIp . \"/32\");"
-            . "\r\n                  :if (\$curTarget != \$newTarget) do={"
-            . "\r\n                    :do { /queue simple set \$queId target=\$newTarget; } on-error={};"
-            . "\r\n                  };"
-            . "\r\n                };"
-            . "\r\n              };"
-            . "\r\n            };"
-            . "\r\n          };"
-            . "\r\n        };"
-            . "\r\n      };"
-            . "\r\n    };"
-            . "\r\n  };"
-            . "\r\n};";
+        return implode("\r\n", [
+            ':local dateint do={',
+            '    :local year [:pick $d 0 4];',
+            '    :local month [:pick $d 5 7];',
+            '    :local days [:pick $d 8 10];',
+            '    :return [:tonum ($year . $month . $days)];',
+            '};',
+            ':local timeint do={',
+            '    :local hours [:tonum [:pick $t 0 2]];',
+            '    :local minutes [:tonum [:pick $t 3 5]];',
+            '    :if ([:typeof $hours] != "num") do={ :set hours 0; };',
+            '    :if ([:typeof $minutes] != "num") do={ :set minutes 0; };',
+            '    :return (($hours * 60) + $minutes);',
+            '};',
+            ':local date [/system clock get date];',
+            ':local time [/system clock get time];',
+            ':local today [$dateint d=$date];',
+            ':local curtime [$timeint t=$time];',
+            ':foreach i in=[/ip hotspot user find where profile="' . $safePro . '"] do={',
+            '    :local uComment [/ip hotspot user get $i comment];',
+            '    :local uName    [/ip hotspot user get $i name];',
+            '    :local userMac "";',
+            '    :do { :set userMac [:tostr [/ip hotspot user get $i mac-address]]; } on-error={ :set userMac ""; };',
+            '    :if ([:len $uComment] >= 16) do={',
+            '        :if (([:pick $uComment 4 5] = "-") && ([:pick $uComment 7 8] = "-")) do={',
+            '            :local gettime [:pick $uComment 11 16];',
+            '            :local expd [$dateint d=$uComment];',
+            '            :local expt [$timeint t=$gettime];',
+            '            # CARI BINDING & HOST AKTIF TERBARU (anti-stale roaming)',
+            '            :local bndId "";',
+            '            :local fallbackBndId "";',
+            '            :local bestHostId "";',
+            '            :local bestIp "";',
+            '            :local bestIdle 00:00:00;',
+            '            :foreach b in=[/ip hotspot ip-binding find where type=bypassed disabled=no] do={',
+            '                :local bComm "";',
+            '                :local bMac "";',
+            '                :do { :set bComm [:tostr [/ip hotspot ip-binding get $b comment]]; } on-error={ :set bComm ""; };',
+            '                :do { :set bMac  [:tostr [/ip hotspot ip-binding get $b mac-address]]; } on-error={ :set bMac ""; };',
+            '                :if (($bComm = "") && ($bMac != "")) do={',
+            '                    :foreach h in=[/ip hotspot host find where mac-address=$bMac] do={',
+            '                        :local hComm "";',
+            '                        :do { :set hComm [:tostr [/ip hotspot host get $h comment]]; } on-error={ :set hComm ""; };',
+            '                        :if ($hComm = $uName) do={',
+            '                            :do { /ip hotspot ip-binding set $b comment=$uName; } on-error={};',
+            '                            :set bComm $uName;',
+            '                        };',
+            '                    };',
+            '                };',
+            '                :local matched false;',
+            '                :if ($bComm = $uName) do={ :set matched true; };',
+            '                :if (($matched = false) && ($bComm = "") && ($userMac != "") && ($bMac = $userMac)) do={',
+            '                    :set matched true;',
+            '                };',
+            '                :if ($matched = true) do={',
+            '                    :if (($fallbackBndId = "") || ($bMac = $userMac)) do={ :set fallbackBndId $b; };',
+            '                    :if ($bMac != "") do={',
+            '                        :foreach h in=[/ip hotspot host find where mac-address=$bMac] do={',
+            '                            :local hIp "";',
+            '                            :do { :set hIp [:tostr [/ip hotspot host get $h to-address]]; } on-error={ :set hIp ""; };',
+            '                            :if (($hIp = "") || ($hIp = "0.0.0.0")) do={',
+            '                                :do { :set hIp [:tostr [/ip hotspot host get $h address]]; } on-error={ :set hIp ""; };',
+            '                            };',
+            '                            :local slashPos [:find $hIp "/"];',
+            '                            :if ([:typeof $slashPos] = "num") do={ :set hIp [:pick $hIp 0 $slashPos]; };',
+            '                            :if (($hIp != "") && ($hIp != "0.0.0.0")) do={',
+            '                                :local hIdle 00:00:00;',
+            '                                :do { :set hIdle [/ip hotspot host get $h idle-time]; } on-error={ :set hIdle 24855d00:00:00; };',
+            '                                :local isBetter false;',
+            '                                :if ($bestIp = "") do={',
+            '                                    :set isBetter true;',
+            '                                } else={',
+            '                                    :if ($hIdle < $bestIdle) do={ :set isBetter true; };',
+            '                                };',
+            '                                :if ($isBetter = true) do={',
+            '                                    :set bestIdle $hIdle;',
+            '                                    :set bestIp $hIp;',
+            '                                    :set bestHostId $h;',
+            '                                    :set bndId $b;',
+            '                                };',
+            '                            };',
+            '                        };',
+            '                    };',
+            '                };',
+            '            };',
+            '            :if ($bndId = "") do={ :set bndId $fallbackBndId; };',
+            '            :if ($bestHostId != "") do={',
+            '                :local hComm "";',
+            '                :do { :set hComm [:tostr [/ip hotspot host get $bestHostId comment]]; } on-error={ :set hComm ""; };',
+            '                :if ($hComm = "") do={ :do { /ip hotspot host set $bestHostId comment=$uName; } on-error={}; };',
+            '            };',
+            '            :local expired false;',
+            '            :if ($expd < $today) do={ :set expired true; };',
+            '            :if (($expd = $today) && ($expt < $curtime)) do={ :set expired true; };',
+            '            :local nowExpire false;',
+            '            :if (($expd = $today) && ($expt = $curtime)) do={ :set nowExpire true; };',
+            '            :if (($nowExpire = true) || ($expired = true)) do={',
+            '                :foreach a in=[/ip hotspot active find where user=$uName] do={ :do { /ip hotspot active remove $a; } on-error={}; };',
+            '                :foreach b in=[/ip hotspot ip-binding find where comment=$uName] do={ :do { /ip hotspot ip-binding remove $b; } on-error={}; };',
+            '                :foreach q in=[/queue simple find where name=$uName' . $parentFilter . ' dynamic=no] do={',
+            '                    :do {',
+            '                        :log warning ("' . $safePro . ': Hapus Queue (Expired): " . $uName);',
+            '                        /queue simple remove $q;',
+            '                    } on-error={};',
+            '                };',
+            '                :do { /ip hotspot user remove $i; } on-error={};',
+            '            } else={',
+            '                :if (($bndId != "") && ($bestIp != "")) do={',
+            '                    :local newTarget ($bestIp . "/32");',
+            '                    :local queId "";',
+            '                    :foreach q in=[/queue simple find where name=$uName' . $parentFilter . '] do={',
+            '                        :local isDyn false;',
+            '                        :do { :set isDyn [/queue simple get $q dynamic]; } on-error={ :set isDyn true; };',
+            '                        :if (($isDyn = false) && ($queId = "")) do={ :set queId $q; };',
+            '                    };',
+            '                    :if ($queId = "") do={',
+            '                        :foreach q in=[/queue simple find where name=$uName] do={',
+            '                            :local isDyn false;',
+            '                            :local qPar "";',
+            '                            :do { :set isDyn [/queue simple get $q dynamic]; } on-error={ :set isDyn true; };',
+            '                            :do { :set qPar [:tostr [/queue simple get $q parent]]; } on-error={ :set qPar ""; };',
+            '                            :if (($isDyn = false) && ($qPar != "3.PPPOE-STATIC") && ($queId = "")) do={ :set queId $q; };',
+            '                        };',
+            '                    };',
+            '                    :if ($queId = "") do={',
+            '                        :do {',
+            '                            ' . $qAdd,
+            '                            :log warning ("' . $safePro . ': Add Queue " . $uName . " target=" . $newTarget);',
+            '                        } on-error={',
+            '                            :log error ("' . $safePro . ': Gagal add queue " . $uName . " target=" . $newTarget);',
+            '                        };',
+            '                    } else={',
+            '                        :local qValid true;',
+            '                        :local curTarget "";',
+            '                        :local curParent "";',
+            '                        :local curDisabled false;',
+            '                        :do {',
+            '                            :local rawTarget [/queue simple get $queId target];',
+            '                            :set curTarget [:tostr ($rawTarget->0)];',
+            '                            :if ([:len $curTarget] = 0) do={ :set curTarget [:tostr $rawTarget]; };',
+            '                            :set curParent [:tostr [/queue simple get $queId parent]];',
+            '                            :set curDisabled [/queue simple get $queId disabled];',
+            '                        } on-error={ :set qValid false; };',
+            '                        :if ($qValid = true) do={',
+            '                            :if (($curTarget != $newTarget)' . $parentCheck . ' || ($curDisabled = true)) do={',
+            '                                :do {',
+            '                                    /queue simple set $queId target=$newTarget' . $setParent . ' disabled=no;',
+            '                                    :log warning ("' . $safePro . ': Set Queue " . $uName . " " . $curTarget . " -> " . $newTarget);',
+            '                                } on-error={',
+            '                                    :log error ("' . $safePro . ': Gagal set queue " . $uName . " target=" . $newTarget);',
+            '                                };',
+            '                            };',
+            '                        };',
+            '                    };',
+            '                };',
+            '            };',
+            '        };',
+            '    };',
+            '};',
+        ]);
     }
 
-    return ':local dateint do={:local montharray ( "jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec" );'
-        . ':local days [ :pick $d 4 6 ];'
-        . ':local month [ :pick $d 0 3 ];'
-        . ':local year [ :pick $d 7 11 ];'
-        . ':local monthint ([ :find $montharray $month]);'
-        . ':local month ($monthint + 1);'
-        . ':if ( [len $month] = 1) do={:local zero ("0");:return [:tonum ("$year$zero$month$days")];} else={:return [:tonum ("$year$month$days")];}}; '
-        . ':local timeint do={ :local hours [ :pick $t 0 2 ]; :local minutes [ :pick $t 3 5 ]; :return ($hours * 60 + $minutes) ; }; '
-        . ':local date [ /system clock get date ]; '
-        . ':local time [ /system clock get time ]; '
-        . ':local today [$dateint d=$date] ; '
-        . ':local curtime [$timeint t=$time] ; '
-        . ':foreach i in [ /ip hotspot user find where profile="' . $safePro . '" ] do={ '
-        . ':local comment [ /ip hotspot user get $i comment]; '
-        . ':local name [ /ip hotspot user get $i name]; '
-        . ':local gettime [:pic $comment 12 20]; '
-        . ':if ([:pic $comment 3] = "/" and [:pic $comment 6] = "/") do={'
-        . ':local expd [$dateint d=$comment] ; '
-        . ':local expt [$timeint t=$gettime] ; '
-        . ':if (($expd < $today and $expt < $curtime) or ($expd < $today and $expt > $curtime) or ($expd = $today and $expt < $curtime)) do={ '
-        . '[ /ip hotspot user remove $i ]; [ /ip hotspot active remove [find where user=$name] ];}}}';
+    return implode("\r\n", [
+        ':local dateint do={',
+        '    :local year [:pick $d 0 4];',
+        '    :local month [:pick $d 5 7];',
+        '    :local days [:pick $d 8 10];',
+        '    :return [:tonum ($year . $month . $days)];',
+        '};',
+        ':local timeint do={',
+        '    :local hours [:tonum [:pick $t 0 2]];',
+        '    :local minutes [:tonum [:pick $t 3 5]];',
+        '    :if ([:typeof $hours] != "num") do={ :set hours 0; };',
+        '    :if ([:typeof $minutes] != "num") do={ :set minutes 0; };',
+        '    :return (($hours * 60) + $minutes);',
+        '};',
+        ':local date [/system clock get date];',
+        ':local time [/system clock get time];',
+        ':local today [$dateint d=$date];',
+        ':local curtime [$timeint t=$time];',
+        ':foreach i in=[/ip hotspot user find where profile="' . $safePro . '"] do={',
+        '    :local uComment [/ip hotspot user get $i comment];',
+        '    :local uName    [/ip hotspot user get $i name];',
+        '    :if ([:len $uComment] >= 16) do={',
+        '        :if (([:pick $uComment 4 5] = "-") && ([:pick $uComment 7 8] = "-")) do={',
+        '            :local gettime [:pick $uComment 11 16];',
+        '            :local expd [$dateint d=$uComment];',
+        '            :local expt [$timeint t=$gettime];',
+        '            :local isExpired false;',
+        '            :if ($expd < $today) do={ :set isExpired true; };',
+        '            :if (($expd = $today) && ($expt <= $curtime)) do={ :set isExpired true; };',
+        '            :if ($isExpired = true) do={',
+        '                :log warning ("' . $safePro . ': Expired user " . $uName);',
+        '                :foreach a in=[/ip hotspot active find where user=$uName] do={ :do { /ip hotspot active remove $a; } on-error={}; };',
+        '                :do { /ip hotspot user remove $i; } on-error={};',
+        '            };',
+        '        };',
+        '    };',
+        '};',
+    ]);
 }
 
 function parseHotspotOnLoginMeta(string $onLogin, string $onLogout = ''): array

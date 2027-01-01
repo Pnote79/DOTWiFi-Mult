@@ -144,7 +144,7 @@ $_tgToken = $_routerTgTok !== '' ? $_routerTgTok : trim((string) (
 ));
 $_tgChatId = $_routerTgChat !== '' ? $_routerTgChat : trim((string) (
     setting('telegram_chat_id', '')
-    ?: setting('tg_admin_chat', '')
+    ?: setting('telegram_admin_chat', '')
     ?: setting('chat_id', '')
 ));
 
@@ -178,7 +178,7 @@ function telegramReady(): bool
 {
     return TELEGRAM_ENABLED && TELEGRAM_BOT_TOKEN !== '' && TELEGRAM_CHAT_ID !== '';
 }
- 
+
 $_routerQris = trim((string) ($router['qris_static'] ?? ''));
 define('ROUTER_QRIS_STATIC', $_routerQris);
 define('QRIS_STATIC_STRING', $_routerQris !== '' ? $_routerQris : setting('qris_static_string', ''));
