@@ -16,6 +16,7 @@ require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
 require_once __DIR__ . '/../../../includes/routeros_api.class.php';
 require_once __DIR__ . '/../../../../db/expenses.php';
+require_once __DIR__ . '/../../../../db/income_logs.php';
 
 session_ensure();
 
@@ -69,6 +70,7 @@ function parseIncomeRecord(array $item): ?array
     }
 
     $date         = null;
+    $saleTime     = '';
     $amount       = null;
     $type         = null;
     $label        = '';
@@ -82,6 +84,7 @@ function parseIncomeRecord(array $item): ?array
             return null;
         }
         $date      = normalizeDate((string) $parts[0]);
+        $saleTime  = trim((string) ($parts[1] ?? ''));
         // Ambil nilai bersih masuk admin dari kolom [3] (mis. 1500), bukan harga jual retail di kolom [8] (mis. 2000)
         $priceText = preg_replace('/[^\d]/', '', trim((string) ($parts[3] ?? ''))) ?? '';
         if ($priceText === '') {
@@ -135,12 +138,15 @@ function parseIncomeRecord(array $item): ?array
 
     return [
         'date'          => $date,
+        'time'          => $saleTime,
         'amount'        => $amount,
         'retail_price'  => $retailPrice,
         'seller_margin' => $sellerMargin,
         'type'          => $type,
         'label'         => $label,
         'sub_label'     => $subLabel,
+        'source'        => 'Script',
+        'dedup_key'     => incomeLogMakeDedupKey($type, $date, $saleTime, $label, $amount),
     ];
 }
 
@@ -176,12 +182,14 @@ if (empty($_SESSION['csrf_income_expenses'])) {
 }
 $csrfToken = (string) $_SESSION['csrf_income_expenses'];
 
-$expenseCats = expenseCategories();
+$expenseCats       = expenseCategories();
+$incomeStorageMode = incomeStorageMode();
 
-/* ---------- PROSES CRUD PENGELUARAN ---------- */
+/* ---------- PROSES CRUD PENGELUARAN & MODE SIMPAN ---------- */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $redirectMonth = $filterMonth;
     $redirectYear  = $filterYear;
+    $redirectTab   = 'pengeluaran';
     try {
         $postedCsrf = (string) ($_POST['csrf'] ?? '');
         if (!hash_equals($csrfToken, $postedCsrf)) {
@@ -198,7 +206,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $redirectYear = $ry;
         }
 
-        if ($action === 'add_expense') {
+        if ($action === 'save_income_mode') {
+            $newMode = strtolower(trim((string) ($_POST['income_storage_mode'] ?? 'both')));
+            if (!in_array($newMode, ['script', 'db', 'both'], true)) {
+                $newMode = 'both';
+            }
+            incomeStorageSaveMode($newMode);
+            $modeLabel = match ($newMode) {
+                'db'     => 'Database SQLite Saja',
+                'script' => 'System Script MikroTik Saja',
+                default  => 'Keduanya (Script + Database)',
+            };
+            $redirectTab = $activeTab;
+            $_SESSION['income_flash'] = [
+                'type' => 'success',
+                'msg'  => 'Opsi penyimpanan pendapatan & tagihan diubah menjadi: ' . $modeLabel . '.',
+            ];
+        } elseif ($action === 'add_expense') {
             $expDate = expenseNormalizeDate((string) ($_POST['exp_date'] ?? ''));
             $amount  = (int) preg_replace('/\D+/', '', (string) ($_POST['amount'] ?? '0'));
             expenseCreate([
@@ -252,7 +276,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
     }
 
-    header('Location: ' . URL_INCOME_DASHBOARD . '?bulan=' . $redirectMonth . '&tahun=' . $redirectYear . '&tab=pengeluaran');
+    header('Location: ' . URL_INCOME_DASHBOARD . '?bulan=' . $redirectMonth . '&tahun=' . $redirectYear . '&tab=' . $redirectTab);
     exit;
 }
 
@@ -264,8 +288,10 @@ $prevTs = mktime(0, 0, 0, $filterMonth - 1, 1, $filterYear);
 $nextTs = mktime(0, 0, 0, $filterMonth + 1, 1, $filterYear);
 
 $records = [];
+$seenKeys = [];
 $error   = null;
 
+// 1. Baca dari /system/script MikroTik
 try {
     if (!defined('ROUTER_HOST') || ROUTER_HOST === '' || !defined('ROUTER_USER') || !defined('ROUTER_PASS')) {
         throw new RuntimeException('Konfigurasi router belum lengkap.');
@@ -289,6 +315,13 @@ try {
             foreach ($scripts as $script) {
                 $record = parseIncomeRecord($script);
                 if ($record !== null) {
+                    $dk = (string) ($record['dedup_key'] ?? '');
+                    if ($dk !== '' && isset($seenKeys[$dk])) {
+                        continue;
+                    }
+                    if ($dk !== '') {
+                        $seenKeys[$dk] = true;
+                    }
                     $records[] = $record;
                 }
             }
@@ -298,7 +331,52 @@ try {
     }
 } catch (Throwable $exception) {
     error_log('Income dashboard error: ' . $exception->getMessage());
-    $error = 'Gagal mengambil data dari router. Periksa koneksi & konfigurasi router.';
+    $error = 'Router tidak terjangkau — menampilkan data pendapatan yang tersimpan di Database.';
+}
+
+// 2. Baca dari Database SQLite (income_logs) tanpa dobel
+$dbIncomeYears = [];
+try {
+    $dbIncomeYears = incomeLogAvailableYears();
+    $dbLogs        = incomeLogListForMonth($filterMonth, $filterYear, $activeRouterId);
+    foreach ($dbLogs as $dl) {
+        $type   = strtolower((string) ($dl['type'] ?? 'voucher')) === 'bulanan' ? 'Bulanan' : 'Voucher';
+        $date   = (string) ($dl['sale_date'] ?? '');
+        $time   = (string) ($dl['sale_time'] ?? '');
+        $label  = (string) ($dl['username'] ?? ($type === 'Bulanan' ? 'Member' : 'Voucher'));
+        $amount = max(0, (int) ($dl['amount'] ?? 0));
+        $retail = max(0, (int) ($dl['retail'] ?? 0));
+        if ($date === '' || $amount <= 0) {
+            continue;
+        }
+        $dk = (string) ($dl['dedup_key'] ?? incomeLogMakeDedupKey($type, $date, $time, $label, $amount));
+        if (isset($seenKeys[$dk])) {
+            continue;
+        }
+        $seenKeys[$dk] = true;
+
+        $metaNotes = [];
+        if (trim((string) ($dl['profile'] ?? '')) !== '') {
+            $metaNotes[] = trim((string) $dl['profile']);
+        }
+        if (trim((string) ($dl['seller'] ?? '')) !== '') {
+            $metaNotes[] = 'Seller: ' . trim((string) $dl['seller']);
+        }
+        $records[] = [
+            'date'          => $date,
+            'time'          => $time,
+            'amount'        => $amount,
+            'retail_price'  => $retail,
+            'seller_margin' => $retail > $amount ? ($retail - $amount) : 0,
+            'type'          => $type,
+            'label'         => $label,
+            'sub_label'     => implode(' · ', $metaNotes),
+            'source'        => 'DB',
+            'dedup_key'     => $dk,
+        ];
+    }
+} catch (Throwable $e) {
+    error_log('Income DB logs read error: ' . $e->getMessage());
 }
 
 /* ---------- AMBIL PENGELUARAN BULAN INI ---------- */
@@ -394,6 +472,11 @@ foreach ($expenseYears as $ey) {
         $years[] = $ey;
     }
 }
+foreach ($dbIncomeYears as $dy) {
+    if (!in_array($dy, $years, true)) {
+        $years[] = $dy;
+    }
+}
 rsort($years);
 $years = array_values(array_unique($years));
 
@@ -451,6 +534,23 @@ include __DIR__ . '/../../../partials/layout.php';
             <a class="inc-btn" href="?bulan=<?= $currentMonth ?>&tahun=<?= $currentYear ?>&tab=<?= incEsc($activeTab) ?>">Bulan Ini</a>
             <button type="submit" class="inc-btn primary">🔍 Tampilkan</button>
         </div>
+    </form>
+
+    <!-- OPSI SUMBER SIMPAN PENDAPATAN & TAGIHAN -->
+    <form method="post" class="inc-filter-bar" style="padding-top:8px;padding-bottom:8px;">
+        <input type="hidden" name="csrf" value="<?= incEsc($csrfToken) ?>">
+        <input type="hidden" name="action" value="save_income_mode">
+        <input type="hidden" name="filter_bulan" value="<?= $filterMonth ?>">
+        <input type="hidden" name="filter_tahun" value="<?= $filterYear ?>">
+        <div class="inc-month-nav" style="font-size:.82rem;font-weight:700;">
+            <span>💾 Simpan Pendapatan / Tagihan:</span>
+            <select name="income_storage_mode" class="inc-select" onchange="this.form.submit()">
+                <option value="both" <?= $incomeStorageMode === 'both' ? 'selected' : '' ?>>Keduanya (Script + DB)</option>
+                <option value="script" <?= $incomeStorageMode === 'script' ? 'selected' : '' ?>>System Script Saja</option>
+                <option value="db" <?= $incomeStorageMode === 'db' ? 'selected' : '' ?>>Database SQLite Saja</option>
+            </select>
+        </div>
+        <span style="font-size:.76rem;color:#64748b;">Pembacaan otomatis gabung Script + DB (anti-dobel)</span>
     </form>
 
     <!-- 4 KARTU RINGKASAN (OTOMATIS POTONG PENGELUARAN) -->

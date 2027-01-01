@@ -15,6 +15,7 @@ date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
 require_once __DIR__ . '/../../../includes/routeros_api.class.php';
+require_once __DIR__ . '/../../../../db/income_logs.php';
 
 session_ensure();
 
@@ -346,6 +347,15 @@ try {
         }
     }
 
+    // Index log aktivasi dari Database SQLite (income_logs) — digabung tanpa dobel
+    $dbLogByUser = [];
+    try {
+        $activeRid   = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
+        $dbLogByUser = incomeLogLatestByUsers($activeRid);
+    } catch (Throwable $e) {
+        error_log('Hotspot user DB income log error: ' . $e->getMessage());
+    }
+
     if (is_array($rawUsers)) {
         foreach ($rawUsers as $u) {
             $name = trim((string) ($u['name'] ?? ''));
@@ -377,7 +387,24 @@ try {
 
             $userComment = trim((string) ($u['comment'] ?? ''));
             $scriptInfo  = $scriptByUser[$name] ?? null;
-            if ($scriptInfo !== null && $scriptInfo['orig_comment'] !== '') {
+            $dbLogInfo   = $dbLogByUser[$name] ?? null;
+
+            $useDb = false;
+            if ($dbLogInfo !== null) {
+                if ($scriptInfo === null) {
+                    $useDb = true;
+                } elseif (strcmp($dbLogInfo['stamp'], $scriptInfo['stamp']) > 0) {
+                    $useDb = true;
+                }
+            }
+
+            if ($useDb && $dbLogInfo !== null) {
+                $parsed = [
+                    'seller'    => $dbLogInfo['seller'],
+                    'generated' => $dbLogInfo['generated'],
+                    'note'      => $userComment,
+                ];
+            } elseif ($scriptInfo !== null && $scriptInfo['orig_comment'] !== '') {
                 $parsed = parseVoucherComment($scriptInfo['orig_comment']);
             } else {
                 $parsed = parseVoucherComment($userComment);

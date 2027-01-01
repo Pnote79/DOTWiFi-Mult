@@ -15,6 +15,7 @@ date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
 require_once __DIR__ . '/../../../includes/routeros_api.class.php';
+require_once __DIR__ . '/../../../../db/income_logs.php';
 
 session_ensure();
 
@@ -108,23 +109,39 @@ function buildHotspotOnLogin(
     bool $autoBinding = false,
     string $rateLimit = '',
     string $queueParent = '4.HOTSPOT',
-    string $queueType = 'hotspot cake/hotspot cake'
+    string $queueType = 'hotspot cake/hotspot cake',
+    string $logTarget = 'both',
+    string $ingestUrl = '',
+    string $ingestToken = '',
+    int $routerId = 0
 ): string {
-    $expMode = in_array($expMode, ['remc', 'rem', 'ntfc', 'ntf'], true) ? $expMode : 'remc';
-    $lockMac = ($lockMac === 'Disable') ? 'Disable' : 'Enable';
-    $safeVal = str_replace(['"', ';', "\r", "\n"], '', trim($validity)) ?: '1d';
-    $safePro = str_replace(['"', ';', "\r", "\n"], '', trim($mtProfile));
+    $expMode   = in_array($expMode, ['remc', 'rem', 'ntfc', 'ntf'], true) ? $expMode : 'remc';
+    $lockMac   = ($lockMac === 'Disable') ? 'Disable' : 'Enable';
+    $logTarget = in_array($logTarget, ['script', 'db', 'both'], true) ? $logTarget : 'both';
+    $safeVal   = str_replace(['"', ';', "\r", "\n"], '', trim($validity)) ?: '1d';
+    $safePro   = str_replace(['"', ';', "\r", "\n"], '', trim($mtProfile));
 
-    $recordCmd = in_array($expMode, ['remc', 'ntfc'], true)
-        ? ':local time [/system clock get time];'
-            . ':local date [/system clock get date];'
-            . ':local year [:pick $date 0 4];'
-            . ':local month [:pick $date 5 7];'
-            . ':local mac $"mac-address";'
-            . ':local scriptname "$date-|-$time-|-$user-|-' . $netPrice . '-|-$address-|-$mac-|-' . $safeVal . '-|-' . $safePro . '-|-$comment";'
-            . ':local owner "$month$year";'
-            . ':do { /system script add name=$scriptname owner=$owner source=$date comment="mikhmon"; } on-error={};'
-        : '';
+    $recordCmd = '';
+    if (in_array($expMode, ['remc', 'ntfc'], true)) {
+        $recordParts = [
+            ':local time [/system clock get time];',
+            ':local date [/system clock get date];',
+            ':local year [:pick $date 0 4];',
+            ':local month [:pick $date 5 7];',
+            ':local mac $"mac-address";',
+        ];
+        if ($logTarget === 'script' || $logTarget === 'both') {
+            $recordParts[] = ':local scriptname "$date-|-$time-|-$user-|-' . $netPrice . '-|-$address-|-$mac-|-' . $safeVal . '-|-' . $safePro . '-|-$comment";';
+            $recordParts[] = ':local owner "$month$year";';
+            $recordParts[] = ':do { /system script add name=$scriptname owner=$owner source=$date comment="mikhmon"; } on-error={};';
+        }
+        if (($logTarget === 'db' || $logTarget === 'both') && $ingestUrl !== '' && $ingestToken !== '') {
+            $safeUrl = str_replace(['"', "\r", "\n"], '', trim($ingestUrl));
+            $safeTok = str_replace(['"', "\r", "\n"], '', trim($ingestToken));
+            $recordParts[] = ':do { /tool fetch url=("' . $safeUrl . '?k=' . $safeTok . '&u=$user&p=' . $netPrice . '&r=' . $sellPrice . '&pr=' . $safePro . '&d=$date&t=$time&rid=' . max(0, $routerId) . '&c=" . $comment) keep-result=no; } on-error={};';
+        }
+        $recordCmd = implode('', $recordParts);
+    }
 
     $expBlock = ':local comment [/ip hotspot user get [find where name=$user] comment];'
         . ':local ucode [:pick $comment 0 2];'
@@ -385,10 +402,15 @@ function buildHotspotMonitorScript(
 
 function parseHotspotOnLoginMeta(string $onLogin, string $onLogout = ''): array
 {
+    $hasScript = stripos($onLogin, '/system script add') !== false;
+    $hasDb     = stripos($onLogin, 'income_log.php') !== false;
+    $logTarget = ($hasScript && $hasDb) ? 'both' : ($hasDb ? 'db' : ($hasScript ? 'script' : incomeStorageMode()));
+
     $meta = [
         'has_onlogin'  => trim($onLogin) !== '',
         'has_onlogout' => trim($onLogout) !== '',
         'auto_binding' => stripos($onLogin, '/ip hotspot ip-binding add') !== false,
+        'log_target'   => $logTarget,
         'exp_mode'     => 'remc',
         'lock_mac'     => 'Enable',
         'queue_parent' => '4.HOTSPOT',
@@ -532,6 +554,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $lockMac     = (trim((string) ($_POST['lock_mac'] ?? 'Enable')) === 'Disable') ? 'Disable' : 'Enable';
         $autoBinding = !empty($_POST['auto_binding']);
+        $logTarget   = strtolower(trim((string) ($_POST['log_target'] ?? incomeStorageMode())));
+        if (!in_array($logTarget, ['script', 'db', 'both'], true)) {
+            $logTarget = 'both';
+        }
         $queueParent = trim((string) ($_POST['queue_parent'] ?? '4.HOTSPOT')) ?: '4.HOTSPOT';
         $queueType   = trim((string) ($_POST['queue_type'] ?? 'hotspot cake/hotspot cake')) ?: 'hotspot cake/hotspot cake';
         $writeScript = !empty($_POST['write_onlogin']);
@@ -617,7 +643,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $mtParams['on-login']  = '';
                             $mtParams['on-logout'] = '';
                         } else {
-                            $netPrice             = ($margin > 0) ? $margin : $amount;
+                            $netPrice = ($margin > 0) ? $margin : $amount;
+                            $scheme   = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+                            $baseOrigin = (defined('ALLOWED_ORIGIN') && trim((string) ALLOWED_ORIGIN) !== '')
+                                ? rtrim(trim((string) ALLOWED_ORIGIN), '/')
+                                : ($scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost'));
+                            $ingestUrl   = $baseOrigin . '/simple/api/income_log.php';
+                            $ingestToken = ($logTarget === 'db' || $logTarget === 'both') ? incomeLogIngestToken($pdo) : '';
+                            $activeRid   = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
+
                             $mtParams['on-login'] = buildHotspotOnLogin(
                                 $mtProfile,
                                 $amount,
@@ -628,7 +662,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 $autoBinding,
                                 $rateLimit,
                                 $queueParent,
-                                $queueType
+                                $queueType,
+                                $logTarget,
+                                $ingestUrl,
+                                $ingestToken,
+                                $activeRid
                             );
                             $mtParams['on-logout'] = $autoBinding
                                 ? buildHotspotOnLogoutBinding($rateLimit, $queueParent, $queueType)
@@ -883,6 +921,7 @@ foreach ($allKeys as $profName) {
         'has_onlogin'    => $onLogMeta['has_onlogin'],
         'has_onlogout'   => $onLogMeta['has_onlogout'],
         'auto_binding'   => $onLogMeta['auto_binding'],
+        'log_target'     => $onLogMeta['log_target'],
         'queue_parent'   => $onLogMeta['queue_parent'],
         'queue_type'     => $onLogMeta['queue_type'],
         'has_scheduler'  => $hasSch,
@@ -1017,8 +1056,15 @@ include __DIR__ . '/../../../partials/layout.php';
                                     <?php if (!empty($p['auto_binding'])): ?>
                                         <span class="sync-pill synced" title="Auto IP Binding (comment=user) &amp; Simple Queue (name=user)">🔗 Binding</span>
                                     <?php endif; ?>
-                                    <?php if (!empty($p['has_onlogin'])): ?>
-                                        <span class="sync-pill synced" title="Script on-login aktif (<?= hsEsc($p['exp_mode']) ?> · MAC <?= hsEsc($p['lock_mac']) ?>)">⚡ On-Login</span>
+                                    <?php if (!empty($p['has_onlogin'])):
+                                        $ltLbl = match ($p['log_target'] ?? 'script') {
+                                            'both'  => '💾 DB+Script',
+                                            'db'    => '💾 DB',
+                                            default => '📜 Script',
+                                        };
+                                    ?>
+                                        <span class="sync-pill synced" title="Script on-login aktif (<?= hsEsc($p['exp_mode']) ?> · MAC <?= hsEsc($p['lock_mac']) ?> · Log <?= hsEsc($p['log_target'] ?? 'script') ?>)">⚡ On-Login</span>
+                                        <span class="sync-pill synced" title="Tujuan pencatatan pendapatan: <?= hsEsc($p['log_target'] ?? 'script') ?>"><?= $ltLbl ?></span>
                                     <?php endif; ?>
                                     <?php if (!empty($p['has_scheduler'])): ?>
                                         <span class="sync-pill synced" title="System Scheduler monitoring aktif (<?= hsEsc($p['sch_name']) ?>)">⏱ <?= hsEsc($p['sch_name']) ?></span>
@@ -1158,21 +1204,29 @@ include __DIR__ . '/../../../partials/layout.php';
                         <input type="text" name="comment_prefix" id="f_prefix" class="form-control" maxlength="3" placeholder="Kosongkan">
                     </div>
 
-                    <div class="col-6 form-group mb-2">
-                        <label for="f_expmode">Expired Mode (On-Login)</label>
+                    <div class="col-4 form-group mb-2">
+                        <label for="f_expmode">Expired Mode</label>
                         <select name="exp_mode" id="f_expmode" class="form-control">
-                            <option value="remc">remc — Remove &amp; Record Mikhmon</option>
+                            <option value="remc">remc — Remove &amp; Record</option>
                             <option value="rem">rem — Remove Only</option>
-                            <option value="ntfc">ntfc — Notice &amp; Record Mikhmon</option>
+                            <option value="ntfc">ntfc — Notice &amp; Record</option>
                             <option value="ntf">ntf — Notice Only</option>
-                            <option value="0">0 — Tanpa Script On-Login</option>
+                            <option value="0">0 — Tanpa Script</option>
                         </select>
                     </div>
-                    <div class="col-6 form-group mb-2">
+                    <div class="col-4 form-group mb-2">
+                        <label for="f_log_target">Simpan Log Pendapatan</label>
+                        <select name="log_target" id="f_log_target" class="form-control">
+                            <option value="both" <?= incomeStorageMode($pdo) === 'both' ? 'selected' : '' ?>>Keduanya (Script + DB)</option>
+                            <option value="script" <?= incomeStorageMode($pdo) === 'script' ? 'selected' : '' ?>>System Script Saja</option>
+                            <option value="db" <?= incomeStorageMode($pdo) === 'db' ? 'selected' : '' ?>>Database SQLite Saja</option>
+                        </select>
+                    </div>
+                    <div class="col-4 form-group mb-2">
                         <label for="f_lockmac">Lock MAC Address</label>
                         <select name="lock_mac" id="f_lockmac" class="form-control">
-                            <option value="Enable">Enable (Kunci 1 Perangkat)</option>
-                            <option value="Disable">Disable (Bebas Ganti HP)</option>
+                            <option value="Enable">Enable (1 Perangkat)</option>
+                            <option value="Disable">Disable (Bebas Ganti)</option>
                         </select>
                     </div>
                     <div class="col-12 form-group mb-2">

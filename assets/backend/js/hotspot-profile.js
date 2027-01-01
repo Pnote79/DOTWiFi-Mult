@@ -49,17 +49,19 @@
         const cost   = parseInt(document.getElementById('f_margin')?.value || '0', 10) || 0;
         const net    = cost > 0 ? cost : sell;
         const lock   = document.getElementById('f_lockmac')?.value || 'Enable';
+        const logTgt = document.getElementById('f_log_target')?.value || 'both';
         const parent = (document.getElementById('f_queue_parent')?.value || '4.HOTSPOT').trim();
+        const logLbl = logTgt === 'both' ? 'system/script + DB' : (logTgt === 'db' ? 'DB SQLite (ringkas)' : 'system/script');
         if (isBind) {
-            box.textContent = `:put ",${exp},${sell},${val},${net},,${lock},"; + ip-binding (bypassed, comment=$user) + queue simple (name=$user, parent="${parent}") + on-logout aman | Scheduler: "${prof}" (30s) sync host IP -> set target saja jika queue ada / add otomatis jika belum ada.`;
+            box.textContent = `:put ",${exp},${sell},${val},${net},,${lock},"; + log(${logLbl}) + ip-binding (bypassed, comment=$user) + queue simple (name=$user, parent="${parent}") + on-logout aman | Scheduler: "${prof}" (30s) sync host IP -> set target saja jika queue ada / add otomatis jika belum ada.`;
         } else {
-            box.textContent = `:put ",${exp},${sell},${val},${net},,${lock},"; … | Scheduler: name/comment="MON-${prof}" (00:05:00) → profile="${prof}"`;
+            box.textContent = `:put ",${exp},${sell},${val},${net},,${lock},"; + log(${logLbl}) | Scheduler: name/comment="MON-${prof}" (00:05:00) → profile="${prof}"`;
         }
     }
 
     document.getElementById('f_price')?.addEventListener('input', updateProfitPreview);
     document.getElementById('f_margin')?.addEventListener('input', updateProfitPreview);
-    ['f_profile', 'f_validity', 'f_expmode', 'f_lockmac', 'f_write_onlogin', 'f_auto_binding', 'f_queue_parent', 'f_queue_type'].forEach(id => {
+    ['f_profile', 'f_validity', 'f_expmode', 'f_lockmac', 'f_log_target', 'f_write_onlogin', 'f_auto_binding', 'f_queue_parent', 'f_queue_type'].forEach(id => {
         document.getElementById(id)?.addEventListener('input', updateOnLoginPreview);
         document.getElementById(id)?.addEventListener('change', updateOnLoginPreview);
     });
@@ -113,6 +115,7 @@
         document.getElementById('f_length').value  = String(p.length || 6);
         document.getElementById('f_prefix').value  = p.comment_prefix || '';
         if (document.getElementById('f_expmode')) document.getElementById('f_expmode').value = p.exp_mode || 'remc';
+        if (document.getElementById('f_log_target')) document.getElementById('f_log_target').value = p.log_target || 'both';
         if (document.getElementById('f_lockmac')) document.getElementById('f_lockmac').value = p.lock_mac || 'Enable';
         if (document.getElementById('f_auto_binding')) document.getElementById('f_auto_binding').checked = Boolean(p.auto_binding);
         if (document.getElementById('f_queue_parent')) document.getElementById('f_queue_parent').value = p.queue_parent || '4.HOTSPOT';

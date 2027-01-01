@@ -342,12 +342,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $scriptName    = 'PPPoE|' . $queueName . '|' . $amount . '|' . $today;
                 $scriptComment = 'DoITWifi source=paid jam paid own=' . $today;
 
-                $resScript = $routerApi->comm('/system/script/add', [
-                    'name'    => $scriptName,
-                    'comment' => $scriptComment,
-                    'source'  => ':log info "Queue paid";',
-                ]);
-                assertMikrotikOk($resScript, 'Gagal membuat script transaksi pembayaran.');
+                require_once __DIR__ . '/../../../../db/income_logs.php';
+                $saveMode = incomeStorageMode();
+                $savedTo  = [];
+
+                if ($saveMode === 'script' || $saveMode === 'both') {
+                    $resScript = $routerApi->comm('/system/script/add', [
+                        'name'    => $scriptName,
+                        'comment' => $scriptComment,
+                        'source'  => ':log info "Queue paid";',
+                    ]);
+                    assertMikrotikOk($resScript, 'Gagal membuat script transaksi pembayaran.');
+                    $savedTo[] = 'Script';
+                }
+
+                if ($saveMode === 'db' || $saveMode === 'both') {
+                    $activeRid = defined('ROUTER_ID') ? (int) ROUTER_ID : 0;
+                    incomeLogUpsert([
+                        'router_id' => $activeRid,
+                        'type'      => 'bulanan',
+                        'sale_date' => $today,
+                        'sale_time' => date('H:i:s'),
+                        'username'  => $queueName,
+                        'amount'    => $amount,
+                        'retail'    => $amount,
+                        'seller'    => (string) ($_SESSION['username'] ?? 'Admin'),
+                        'profile'   => 'PPPoE',
+                    ]);
+                    $savedTo[] = 'DB';
+                }
 
                 $addressLists = $routerApi->comm('/ip/firewall/address-list/print', [
                     '.proplist' => '.id,list,address,comment',
@@ -382,9 +405,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $successMessage = sprintf(
-                    'Pembayaran %s (Rp %s) berhasil dicatat. Jatuh tempo baru: %s. Isolir dihapus: %d.',
+                    'Pembayaran %s (Rp %s) berhasil dicatat [%s]. Jatuh tempo baru: %s. Isolir dihapus: %d.',
                     $queueName,
                     number_format($amount, 0, ',', '.'),
+                    implode(' + ', $savedTo) ?: 'DB',
                     $nextDueDate,
                     $removedCount
                 );
