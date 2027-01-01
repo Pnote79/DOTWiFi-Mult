@@ -587,6 +587,18 @@ try {
             $result = withRouterLock(static fn() => pelangganRedeemSellerVoucher($code, $sellerCode));
             $fresh  = withRouterLock(static fn() => pelangganBuildDashboard($code));
 
+            // Ambil info perangkat (ARP host name) dan lokasi (host server)
+            $deviceInfo = withRouterLock(static fn() => pelangganDetectClientNetwork(''));
+
+            $deviceName = '';
+            $location   = '';
+            if (!empty($deviceInfo['arp_hostname'])) {
+                $deviceName = $deviceInfo['arp_hostname'];
+            }
+            if (!empty($deviceInfo['server'])) {
+                $location = $deviceInfo['server'];
+            }
+
             pelangganJson([
                 'ok'        => true,
                 'message'   => sprintf(
@@ -596,6 +608,8 @@ try {
                 ),
                 'redeem'    => $result,
                 'pelanggan' => $fresh,
+                'device'    => $deviceName,
+                'location'  => $location,
             ]);
             break;
 

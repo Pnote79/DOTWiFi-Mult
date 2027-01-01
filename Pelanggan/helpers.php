@@ -371,6 +371,7 @@ if (!function_exists('pelangganDetectClientNetwork')) {
             'server'      => '',
             'arp_comment' => '',
             'interface'   => '',
+            'arp_hostname'=> '',
         ];
 
         $orderedIps = $cands['ordered'];
@@ -401,6 +402,7 @@ if (!function_exists('pelangganDetectClientNetwork')) {
                     }
                     $result['arp_comment'] = trim((string) ($arps[0]['comment'] ?? ''));
                     $result['interface']   = trim((string) ($arps[0]['interface'] ?? ''));
+                    $result['arp_hostname'] = trim((string) ($arps[0]['host-name'] ?? ''));
                     $matchedThisIp         = true;
                 }
             } catch (Throwable) {
