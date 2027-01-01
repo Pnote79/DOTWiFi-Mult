@@ -29,8 +29,74 @@ function hsEsc(string|int|float|null $value): string
 }
 
 /**
+ * Pecah string rate-limit MikroTik menjadi parameter /queue simple.
+ * Format penuh: "rx/tx [brx/btx] [thrx/thtx] [trx/ttx] [prio] [lminrx/lmintx]"
+ */
+function parseSimpleQueueRateLimit(string $rateLimit): array
+{
+    $clean = trim(preg_replace('/\s+/', ' ', str_replace(['"', ';', "\r", "\n"], '', $rateLimit)) ?? '');
+    if ($clean === '') {
+        return [
+            'max-limit'       => '3M/5M',
+            'burst-limit'     => '10M/15M',
+            'burst-threshold' => '3M/5M',
+            'burst-time'      => '50/50',
+            'priority'        => '8',
+            'limit-at'        => '1M/1M',
+        ];
+    }
+
+    $parts = explode(' ', $clean);
+    return [
+        'max-limit'       => $parts[0] ?? '',
+        'burst-limit'     => $parts[1] ?? '',
+        'burst-threshold' => $parts[2] ?? '',
+        'burst-time'      => $parts[3] ?? '',
+        'priority'        => $parts[4] ?? '',
+        'limit-at'        => $parts[5] ?? '',
+    ];
+}
+
+/**
+ * Bangun fragmen argumen /queue simple add dari rate-limit, parent, dan queue-type.
+ */
+function buildSimpleQueueArgs(string $rateLimit, string $queueParent, string $queueType): string
+{
+    $rl     = parseSimpleQueueRateLimit($rateLimit);
+    $parent = str_replace(['"', ';', "\r", "\n"], '', trim($queueParent));
+    $qType  = str_replace(['"', ';', "\r", "\n"], '', trim($queueType));
+
+    $args = [];
+    if ($qType !== '') {
+        $args[] = 'queue="' . $qType . '"';
+    }
+    if ($rl['burst-limit'] !== '') {
+        $args[] = 'burst-limit="' . $rl['burst-limit'] . '"';
+    }
+    if ($rl['burst-threshold'] !== '') {
+        $args[] = 'burst-threshold="' . $rl['burst-threshold'] . '"';
+    }
+    if ($rl['burst-time'] !== '') {
+        $args[] = 'burst-time="' . $rl['burst-time'] . '"';
+    }
+    if ($rl['max-limit'] !== '') {
+        $args[] = 'max-limit="' . $rl['max-limit'] . '"';
+    }
+    if ($rl['limit-at'] !== '') {
+        $args[] = 'limit-at="' . $rl['limit-at'] . '"';
+    }
+    if ($rl['priority'] !== '') {
+        $args[] = 'priority="' . $rl['priority'] . '"';
+    }
+    if ($parent !== '' && strtolower($parent) !== 'none') {
+        $args[] = 'parent="' . $parent . '"';
+    }
+    return implode(' ', $args);
+}
+
+/**
  * Bangun script on-login MikroTik dinamis sesuai nama profile, harga jual,
- * harga modal/net admin, masa aktif, expired mode, dan lock MAC.
+ * harga modal/net admin, masa aktif, expired mode, lock MAC, dan opsi binding.
  */
 function buildHotspotOnLogin(
     string $mtProfile,
@@ -38,16 +104,16 @@ function buildHotspotOnLogin(
     int $netPrice,
     string $validity,
     string $expMode = 'remc',
-    string $lockMac = 'Enable'
+    string $lockMac = 'Enable',
+    bool $autoBinding = false,
+    string $rateLimit = '',
+    string $queueParent = '4.HOTSPOT',
+    string $queueType = 'hotspot cake/hotspot cake'
 ): string {
     $expMode = in_array($expMode, ['remc', 'rem', 'ntfc', 'ntf'], true) ? $expMode : 'remc';
     $lockMac = ($lockMac === 'Disable') ? 'Disable' : 'Enable';
     $safeVal = str_replace(['"', ';', "\r", "\n"], '', trim($validity)) ?: '1d';
     $safePro = str_replace(['"', ';', "\r", "\n"], '', trim($mtProfile));
-
-    $lockCmd = ($lockMac === 'Enable')
-        ? ':local mac $"mac-address"; /ip hotspot user set mac-address=$mac [find where name=$user];'
-        : '';
 
     $recordCmd = in_array($expMode, ['remc', 'ntfc'], true)
         ? ':local time [/system clock get time];'
@@ -57,11 +123,10 @@ function buildHotspotOnLogin(
             . ':local mac $"mac-address";'
             . ':local scriptname "$date-|-$time-|-$user-|-' . $netPrice . '-|-$address-|-$mac-|-' . $safeVal . '-|-' . $safePro . '-|-$comment";'
             . ':local owner "$month$year";'
-            . '/system script add name=$scriptname owner=$owner source=$date comment="mikhmon";'
+            . ':do { /system script add name=$scriptname owner=$owner source=$date comment="mikhmon"; } on-error={};'
         : '';
 
-    return ':put ",' . $expMode . ',' . $sellPrice . ',' . $safeVal . ',' . $netPrice . ',,' . $lockMac . ',";'
-        . ':local comment [/ip hotspot user get [find where name=$user] comment];'
+    $expBlock = ':local comment [/ip hotspot user get [find where name=$user] comment];'
         . ':local ucode [:pick $comment 0 2];'
         . ':if ($ucode = "vc" or $ucode = "up" or $comment = "") do={'
         . ':local date [/system clock get date];'
@@ -89,19 +154,211 @@ function buildHotspotOnLogin(
         . '};'
         . '};'
         . ':delay 1s;'
-        . '/system scheduler remove [find where name=$user];'
+        . '/system scheduler remove [find where name=$user];';
+
+    if ($autoBinding) {
+        $qArgs = buildSimpleQueueArgs($rateLimit, $queueParent, $queueType);
+        $qAdd  = '/queue simple add name=$qname comment=$interface target=$address' . ($qArgs !== '' ? ' ' . $qArgs : '') . ';';
+
+        return ':put ",' . $expMode . ',' . $sellPrice . ',' . $safeVal . ',' . $netPrice . ',,' . $lockMac . ',";'
+            . "\r\n" . $expBlock
+            . "\r\n" . $recordCmd
+            . '};'
+            . "\r\n# === AUTO IP BINDING & KUNCI MAC ==="
+            . "\r\n:local mac \$\"mac-address\";"
+            . "\r\n:if ([:typeof \$mac] != \"nothing\" && \$mac != \"\" && \$mac != none) do={"
+            . "\r\n  :if ([:len [/ip hotspot ip-binding find where mac-address=\$mac]] = 0) do={"
+            . "\r\n    :do { /ip hotspot ip-binding add mac-address=\$mac type=bypassed comment=\$user; } on-error={};"
+            . "\r\n  };"
+            . "\r\n  :do { /ip hotspot user set mac-address=\$mac [find where name=\$user]; } on-error={};"
+            . "\r\n};"
+            . "\r\n# === PEMBUATAN / RESET SIMPLE QUEUE ==="
+            . "\r\n:local qname \$user;"
+            . "\r\n/queue simple remove [find where name=\$qname];"
+            . "\r\n:do { " . $qAdd . " } on-error={};";
+    }
+
+    $lockCmd = ($lockMac === 'Enable')
+        ? ':local mac $"mac-address"; /ip hotspot user set mac-address=$mac [find where name=$user];'
+        : '';
+
+    return ':put ",' . $expMode . ',' . $sellPrice . ',' . $safeVal . ',' . $netPrice . ',,' . $lockMac . ',";'
+        . $expBlock
         . $lockCmd
         . $recordCmd
         . '};';
 }
 
 /**
+ * Bangun script on-logout MikroTik aman untuk user Binding
+ * (menjaga simple queue tetap ada bila user memiliki IP Binding bypassed).
+ */
+function buildHotspotOnLogoutBinding(
+    string $rateLimit = '',
+    string $queueParent = '4.HOTSPOT',
+    string $queueType = 'hotspot cake/hotspot cake'
+): string {
+    $qArgs = buildSimpleQueueArgs($rateLimit, $queueParent, $queueType);
+    $qAdd  = '/queue simple add name=$qname comment=$interface target=$address' . ($qArgs !== '' ? ' ' . $qArgs : '') . ';';
+
+    return ":local qname \$user;\r\n"
+        . ":local hasBinding false;\r\n"
+        . ":foreach b in=[/ip hotspot ip-binding find where comment=\$user type=bypassed] do={\r\n"
+        . "  :set hasBinding true;\r\n"
+        . "};\r\n"
+        . ":if (\$hasBinding = false) do={\r\n"
+        . "  /queue simple remove [find name=\$qname];\r\n"
+        . "  :do { " . $qAdd . " } on-error={};\r\n"
+        . "};";
+}
+
+/**
  * Bangun script on-event /system/scheduler monitoring user expired
  * secara dinamis sesuai nama profile MikroTik.
+ * Jika $autoBinding aktif: sinkron IP host ke Simple Queue (jika ada hanya
+ * update target IP tanpa mengubah setting/counter lain; jika tidak ada otomatis dibuat).
  */
-function buildHotspotMonitorScript(string $mtProfile): string
-{
+function buildHotspotMonitorScript(
+    string $mtProfile,
+    bool $autoBinding = false,
+    string $rateLimit = '',
+    string $queueParent = '4.HOTSPOT',
+    string $queueType = 'hotspot cake/hotspot cake'
+): string {
     $safePro = str_replace(['"', ';', "\r", "\n"], '', trim($mtProfile));
+
+    if ($autoBinding) {
+        $safeParent = str_replace(['"', ';', "\r", "\n"], '', trim($queueParent));
+        $parentFilter = ($safeParent !== '' && strtolower($safeParent) !== 'none')
+            ? ' parent="' . $safeParent . '"'
+            : '';
+        $qArgs = buildSimpleQueueArgs($rateLimit, $queueParent, $queueType);
+        $qAdd  = '/queue simple add name=$newQName target=($newIp . "/32") comment=$bComm'
+            . ($qArgs !== '' ? ' ' . $qArgs : '')
+            . ' disabled=no;';
+
+        return ':local dateint do={'
+            . "\r\n  :local year [:pick \$d 0 4];"
+            . "\r\n  :local month [:pick \$d 5 7];"
+            . "\r\n  :local days [:pick \$d 8 10];"
+            . "\r\n  :return [:tonum (\"\$year\$month\$days\")];"
+            . "\r\n};"
+            . "\r\n:local timeint do={"
+            . "\r\n  :local hours [:pick \$t 0 2];"
+            . "\r\n  :local minutes [:pick \$t 3 5];"
+            . "\r\n  :return ((\$hours * 60) + \$minutes);"
+            . "\r\n};"
+            . "\r\n:local date [/system clock get date];"
+            . "\r\n:local time [/system clock get time];"
+            . "\r\n:local today [\$dateint d=\$date];"
+            . "\r\n:local curtime [\$timeint t=\$time];"
+            . "\r\n:foreach i in=[/ip hotspot user find where profile=\"" . $safePro . "\"] do={"
+            . "\r\n  :local comment [/ip hotspot user get \$i comment];"
+            . "\r\n  :local name [/ip hotspot user get \$i name];"
+            . "\r\n  :if ([:len \$comment] >= 19) do={"
+            . "\r\n    :if (([:pick \$comment 4 5] = \"-\") && ([:pick \$comment 7 8] = \"-\")) do={"
+            . "\r\n      :local gettime [:pick \$comment 11 19];"
+            . "\r\n      :local expd [\$dateint d=\$comment];"
+            . "\r\n      :local expt [\$timeint t=\$gettime];"
+            . "\r\n      :local bndId \"\";"
+            . "\r\n      :foreach b in=[/ip hotspot ip-binding find where type=bypassed] do={"
+            . "\r\n        :local bComm \"\";"
+            . "\r\n        :do { :set bComm [/ip hotspot ip-binding get \$b comment]; } on-error={ :set bComm \"\"; };"
+            . "\r\n        :if (\$bComm = \"\") do={"
+            . "\r\n          :local bMac \"\";"
+            . "\r\n          :do { :set bMac [/ip hotspot ip-binding get \$b mac-address]; } on-error={ :set bMac \"\"; };"
+            . "\r\n          :if (\$bMac != \"\") do={"
+            . "\r\n            :local hId \"\";"
+            . "\r\n            :foreach h in=[/ip hotspot host find where mac-address=\$bMac] do={ :if (\$hId = \"\") do={ :set hId \$h; }; };"
+            . "\r\n            :if (\$hId != \"\") do={"
+            . "\r\n              :local hComm \"\";"
+            . "\r\n              :do { :set hComm [/ip hotspot host get \$hId comment]; } on-error={ :set hComm \"\"; };"
+            . "\r\n              :if (\$hComm = \$name) do={"
+            . "\r\n                :do { /ip hotspot ip-binding set \$b comment=\$name; } on-error={};"
+            . "\r\n                :set bComm \$name;"
+            . "\r\n              };"
+            . "\r\n            };"
+            . "\r\n          };"
+            . "\r\n        };"
+            . "\r\n        :if (\$bComm = \$name) do={ :if (\$bndId = \"\") do={ :set bndId \$b; }; };"
+            . "\r\n      };"
+            . "\r\n      :local queueName \$name;"
+            . "\r\n      :if (\$bndId != \"\") do={"
+            . "\r\n        :local bndMac \"\";"
+            . "\r\n        :do { :set bndMac [/ip hotspot ip-binding get \$bndId mac-address]; } on-error={ :set bndMac \"\"; };"
+            . "\r\n        :if (\$bndMac != \"\") do={"
+            . "\r\n          :local hostId \"\";"
+            . "\r\n          :foreach h in=[/ip hotspot host find where mac-address=\$bndMac] do={ :if (\$hostId = \"\") do={ :set hostId \$h; }; };"
+            . "\r\n          :if (\$hostId != \"\") do={"
+            . "\r\n            :local hComm \"\";"
+            . "\r\n            :do { :set hComm [/ip hotspot host get \$hostId comment]; } on-error={ :set hComm \"\"; };"
+            . "\r\n            :if (\$hComm = \"\") do={"
+            . "\r\n              :do { /ip hotspot host set \$hostId comment=\$name; } on-error={};"
+            . "\r\n              :set hComm \$name;"
+            . "\r\n            };"
+            . "\r\n            :if (\$hComm != \"\") do={ :set queueName \$hComm; };"
+            . "\r\n          };"
+            . "\r\n        };"
+            . "\r\n      };"
+            . "\r\n      :local expired false;"
+            . "\r\n      :if (\$expd < \$today) do={ :set expired true; };"
+            . "\r\n      :if ((\$expd = \$today) && (\$expt < \$curtime)) do={ :set expired true; };"
+            . "\r\n      :local nowExpire false;"
+            . "\r\n      :if ((\$expd = \$today) && (\$expt = \$curtime)) do={ :set nowExpire true; };"
+            . "\r\n      :if (\$nowExpire = true || \$expired = true) do={"
+            . "\r\n        :foreach a in=[/ip hotspot active find where user=\$name] do={ /ip hotspot active remove \$a; };"
+            . "\r\n        :if (\$nowExpire = true) do={"
+            . "\r\n          :foreach b in=[/ip hotspot ip-binding find where comment=\$name] do={ :do { /ip hotspot ip-binding remove \$b; } on-error={}; };"
+            . "\r\n        } else={"
+            . "\r\n          :if (\$bndId != \"\") do={ :do { /ip hotspot ip-binding remove \$bndId; } on-error={}; };"
+            . "\r\n        };"
+            . "\r\n        :foreach q in=[/queue simple find where name=\$queueName" . $parentFilter . "] do={"
+            . "\r\n          :local qDynamic false; :local qValid true;"
+            . "\r\n          :do { :set qDynamic [/queue simple get \$q dynamic]; } on-error={ :set qValid false; };"
+            . "\r\n          :if (\$qValid = true && \$qDynamic = false) do={ :do { /queue simple remove \$q; } on-error={}; };"
+            . "\r\n        };"
+            . "\r\n        :do { /ip hotspot user remove \$i; } on-error={};"
+            . "\r\n      } else={"
+            . "\r\n        :if (\$bndId != \"\") do={"
+            . "\r\n          :local bndMac \"\";"
+            . "\r\n          :do { :set bndMac [/ip hotspot ip-binding get \$bndId mac-address]; } on-error={ :set bndMac \"\"; };"
+            . "\r\n          :if (\$bndMac != \"\") do={"
+            . "\r\n            :local hostId \"\";"
+            . "\r\n            :foreach h in=[/ip hotspot host find where mac-address=\$bndMac] do={ :if (\$hostId = \"\") do={ :set hostId \$h; }; };"
+            . "\r\n            :local newIp \"\";"
+            . "\r\n            :if (\$hostId != \"\") do={ :do { :set newIp [/ip hotspot host get \$hostId to-address]; } on-error={ :set newIp \"\"; }; };"
+            . "\r\n            :local queId \"\";"
+            . "\r\n            :foreach q in=[/queue simple find where name=\$queueName" . $parentFilter . "] do={ :if (\$queId = \"\") do={ :set queId \$q; }; };"
+            . "\r\n            :if ((\$queId = \"\") && (\$newIp != \"\")) do={"
+            . "\r\n              :local bComm \"\";"
+            . "\r\n              :do { :set bComm [/ip hotspot ip-binding get \$bndId comment]; } on-error={ :set bComm \"\"; };"
+            . "\r\n              :local newQName \$queueName;"
+            . "\r\n              :if (\$bComm != \"\") do={ :set newQName \$bComm; };"
+            . "\r\n              :if ([:len [/queue simple find name=\$newQName]] = 0) do={"
+            . "\r\n                :do { " . $qAdd . " } on-error={ :log error (\"Gagal add queue \" . \$newQName); };"
+            . "\r\n              };"
+            . "\r\n            };"
+            . "\r\n            :if ((\$queId != \"\") && (\$newIp != \"\")) do={"
+            . "\r\n              :local qDynamic false; :local qValid true;"
+            . "\r\n              :do { :set qDynamic [/queue simple get \$queId dynamic]; } on-error={ :set qValid false; };"
+            . "\r\n              :if (\$qValid = true && \$qDynamic = false) do={"
+            . "\r\n                :local curTarget \"\";"
+            . "\r\n                :do { :set curTarget [/queue simple get \$queId target]; } on-error={ :set curTarget \"\"; :set qValid false; };"
+            . "\r\n                :if (\$qValid = true) do={"
+            . "\r\n                  :local newTarget (\$newIp . \"/32\");"
+            . "\r\n                  :if (\$curTarget != \$newTarget) do={"
+            . "\r\n                    :do { /queue simple set \$queId target=\$newTarget; } on-error={};"
+            . "\r\n                  };"
+            . "\r\n                };"
+            . "\r\n              };"
+            . "\r\n            };"
+            . "\r\n          };"
+            . "\r\n        };"
+            . "\r\n      };"
+            . "\r\n    };"
+            . "\r\n  };"
+            . "\r\n};";
+    }
 
     return ':local dateint do={:local montharray ( "jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec" );'
         . ':local days [ :pick $d 4 6 ];'
@@ -126,14 +383,19 @@ function buildHotspotMonitorScript(string $mtProfile): string
         . '[ /ip hotspot user remove $i ]; [ /ip hotspot active remove [find where user=$name] ];}}}';
 }
 
-function parseHotspotOnLoginMeta(string $onLogin): array
+function parseHotspotOnLoginMeta(string $onLogin, string $onLogout = ''): array
 {
     $meta = [
-        'has_onlogin' => trim($onLogin) !== '',
-        'exp_mode'    => 'remc',
-        'lock_mac'    => 'Enable',
+        'has_onlogin'  => trim($onLogin) !== '',
+        'has_onlogout' => trim($onLogout) !== '',
+        'auto_binding' => stripos($onLogin, '/ip hotspot ip-binding add') !== false,
+        'exp_mode'     => 'remc',
+        'lock_mac'     => 'Enable',
+        'queue_parent' => '4.HOTSPOT',
+        'queue_type'   => 'hotspot cake/hotspot cake',
+        'queue_rate'   => '',
     ];
-    if (preg_match('/:put\s+",([^,"]*),([^,"]*),([^,"]*),([^,"]*),([^,"]*),([^,"]*),"/', $onLogin, $m)) {
+    if (preg_match('/:put\s*\(?\s*",([^,"]*),([^,"]*),([^,"]*),([^,"]*),([^,"]*),([^,"]*),"\)?/', $onLogin, $m)) {
         $em = strtolower(trim($m[1]));
         if (in_array($em, ['remc', 'rem', 'ntfc', 'ntf', '0'], true)) {
             $meta['exp_mode'] = $em;
@@ -143,7 +405,57 @@ function parseHotspotOnLoginMeta(string $onLogin): array
             $meta['lock_mac'] = $lm;
         }
     }
+    if ($meta['auto_binding']) {
+        if (preg_match('/\/queue\s+simple\s+add\b([^;]+)/i', $onLogin, $qm)) {
+            $qLine = $qm[1];
+            if (preg_match('/parent="([^"]*)"/i', $qLine, $pm)) {
+                $meta['queue_parent'] = trim($pm[1]);
+            }
+            if (preg_match('/queue="([^"]*)"/i', $qLine, $tm)) {
+                $meta['queue_type'] = trim($tm[1]);
+            }
+            $rlParts = [];
+            foreach (['max-limit', 'burst-limit', 'burst-threshold', 'burst-time', 'priority', 'limit-at'] as $k) {
+                if (preg_match('/' . preg_quote($k, '/') . '="([^"]*)"/i', $qLine, $km)) {
+                    $rlParts[$k] = trim($km[1]);
+                }
+            }
+            if (!empty($rlParts['max-limit'])) {
+                $meta['queue_rate'] = trim(implode(' ', array_filter([
+                    $rlParts['max-limit'] ?? '',
+                    $rlParts['burst-limit'] ?? '',
+                    $rlParts['burst-threshold'] ?? '',
+                    $rlParts['burst-time'] ?? '',
+                    $rlParts['priority'] ?? '',
+                    $rlParts['limit-at'] ?? '',
+                ], static fn($v) => $v !== '')));
+            }
+        }
+    }
     return $meta;
+}
+
+/**
+ * Cari scheduler monitoring yang terkait dengan suatu profile MikroTik.
+ * Mengecek urutan: nama persis $mtProfile (seperti BINDING / 1-BULAN),
+ * MON-$mtProfile, comment=MON-$mtProfile, comment=Monitor Profile $mtProfile.
+ */
+function findHotspotScheduler(RouterosAPI $api, string $mtProfile): array
+{
+    $schName = 'MON-' . $mtProfile;
+    $queries = [
+        ['?name' => $mtProfile],
+        ['?name' => $schName],
+        ['?comment' => $schName],
+        ['?comment' => 'Monitor Profile ' . $mtProfile],
+    ];
+    foreach ($queries as $q) {
+        $found = $api->comm('/system/scheduler/print', $q);
+        if (is_array($found) && !empty($found[0]['.id'])) {
+            return $found[0];
+        }
+    }
+    return [];
 }
 
 if (empty($_SESSION['csrf_token'])) {
@@ -206,6 +518,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $expMode = 'remc';
         }
         $lockMac     = (trim((string) ($_POST['lock_mac'] ?? 'Enable')) === 'Disable') ? 'Disable' : 'Enable';
+        $autoBinding = !empty($_POST['auto_binding']);
+        $queueParent = trim((string) ($_POST['queue_parent'] ?? '4.HOTSPOT')) ?: '4.HOTSPOT';
+        $queueType   = trim((string) ($_POST['queue_type'] ?? 'hotspot cake/hotspot cake')) ?: 'hotspot cake/hotspot cake';
         $writeScript = !empty($_POST['write_onlogin']);
 
         if ($dispName === '' || $mtProfile === '') {
@@ -278,12 +593,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'address-pool'       => $addrPool !== '' ? $addrPool : 'none',
                         'status-autorefresh' => '1m',
                     ];
-                    if ($rateLimit !== '') {
+                    if ($autoBinding) {
+                        // Mode Binding menggunakan Simple Queue manual (tanpa dynamic rate-limit profile)
+                        $mtParams['rate-limit'] = '';
+                    } elseif ($rateLimit !== '') {
                         $mtParams['rate-limit'] = $rateLimit;
                     }
                     if ($writeScript && strtolower($mtProfile) !== 'default') {
                         if ($expMode === '0') {
-                            $mtParams['on-login'] = '';
+                            $mtParams['on-login']  = '';
+                            $mtParams['on-logout'] = '';
                         } else {
                             $netPrice             = ($margin > 0) ? $margin : $amount;
                             $mtParams['on-login'] = buildHotspotOnLogin(
@@ -292,8 +611,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 $netPrice,
                                 $validity,
                                 $expMode,
-                                $lockMac
+                                $lockMac,
+                                $autoBinding,
+                                $rateLimit,
+                                $queueParent,
+                                $queueType
                             );
+                            $mtParams['on-logout'] = $autoBinding
+                                ? buildHotspotOnLogoutBinding($rateLimit, $queueParent, $queueType)
+                                : '';
                         }
                     }
 
@@ -313,16 +639,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $api->comm('/ip/hotspot/user/profile/add', $mtParams);
                     }
 
-                    // Sinkron System Scheduler monitoring (comment=MON-$profile)
-                    $schName = 'MON-' . $mtProfile;
+                    // Sinkron System Scheduler monitoring (mendukung nama $profile seperti BINDING/1-BULAN maupun MON-$profile)
+                    $schLabel = $autoBinding ? $mtProfile : ('MON-' . $mtProfile);
                     if ($writeScript && strtolower($mtProfile) !== 'default') {
-                        $existingSch = $api->comm('/system/scheduler/print', ['?name' => $schName]);
-                        if (!is_array($existingSch) || empty($existingSch[0]['.id'])) {
-                            $existingSch = $api->comm('/system/scheduler/print', ['?comment' => $schName]);
-                        }
-                        $schId = (is_array($existingSch) && !empty($existingSch[0]['.id']))
-                            ? (string) $existingSch[0]['.id']
-                            : '';
+                        $existingSch = findHotspotScheduler($api, $mtProfile);
+                        $schId       = (string) ($existingSch['.id'] ?? '');
+                        $schName     = !empty($existingSch['name']) ? (string) $existingSch['name'] : $schLabel;
 
                         if ($expMode === '0') {
                             if ($schId !== '') {
@@ -331,12 +653,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         } else {
                             $schParams = [
                                 'name'       => $schName,
-                                'comment'    => $schName,
-                                'start-time' => '00:01:00',
-                                'interval'   => '00:05:00',
-                                'on-event'   => buildHotspotMonitorScript($mtProfile),
+                                'comment'    => $autoBinding ? ('Monitor Profile ' . $mtProfile) : ('MON-' . $mtProfile),
+                                'start-time' => $autoBinding ? 'startup' : '00:01:00',
+                                'interval'   => $autoBinding ? '00:00:30' : '00:05:00',
+                                'on-event'   => buildHotspotMonitorScript(
+                                    $mtProfile,
+                                    $autoBinding,
+                                    $rateLimit,
+                                    $queueParent,
+                                    $queueType
+                                ),
                             ];
                             if ($schId !== '') {
+                                // Jangan ubah start-time jika scheduler sudah ada
+                                unset($schParams['start-time']);
                                 $schParams['.id'] = $schId;
                                 $api->comm('/system/scheduler/set', $schParams);
                             } else {
@@ -356,10 +686,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 if ($mtSynced) {
-                    $successMessage = "Profil \"{$dispName}\" ({$mtProfile}) berhasil disimpan ke Database & MikroTik"
-                        . ($writeScript && $expMode !== '0' && strtolower($mtProfile) !== 'default'
-                            ? " (+ on-login & scheduler MON-{$mtProfile})."
-                            : '.');
+                    $extraMsg = '';
+                    if ($writeScript && $expMode !== '0' && strtolower($mtProfile) !== 'default') {
+                        $extraMsg = $autoBinding
+                            ? " (+ binding on-login/on-logout & scheduler {$schName})."
+                            : " (+ on-login & scheduler {$schName}).";
+                    }
+                    $successMessage = "Profil \"{$dispName}\" ({$mtProfile}) berhasil disimpan ke Database & MikroTik" . ($extraMsg !== '' ? $extraMsg : '.');
                 } else {
                     $warningMessage = "Profil \"{$dispName}\" tersimpan di Database, namun sinkron MikroTik gagal: {$mtErr}";
                 }
@@ -389,13 +722,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $api = $connectRouter();
                         $api->comm('/ip/hotspot/user/profile/remove', ['.id' => $mtId]);
                         if ($mtName !== '') {
-                            $schName     = 'MON-' . $mtName;
-                            $existingSch = $api->comm('/system/scheduler/print', ['?name' => $schName]);
-                            if (!is_array($existingSch) || empty($existingSch[0]['.id'])) {
-                                $existingSch = $api->comm('/system/scheduler/print', ['?comment' => $schName]);
-                            }
-                            if (is_array($existingSch) && !empty($existingSch[0]['.id'])) {
-                                $api->comm('/system/scheduler/remove', ['.id' => (string) $existingSch[0]['.id']]);
+                            $existingSch = findHotspotScheduler($api, $mtName);
+                            if (!empty($existingSch['.id'])) {
+                                $api->comm('/system/scheduler/remove', ['.id' => (string) $existingSch['.id']]);
                             }
                         }
                         $mtDeleted = true;
@@ -452,7 +781,7 @@ try {
     $mtOnline = true;
 
     $rawMt = $api->comm('/ip/hotspot/user/profile/print', [
-        '.proplist' => '.id,name,rate-limit,address-pool,shared-users,session-timeout,on-login',
+        '.proplist' => '.id,name,rate-limit,address-pool,shared-users,session-timeout,on-login,on-logout',
     ]);
     if (is_array($rawMt)) {
         foreach ($rawMt as $p) {
@@ -510,8 +839,13 @@ foreach ($allKeys as $profName) {
     $profit = ($amount > 0 && $margin > 0) ? max(0, $amount - $margin) : 0;
 
     $syncState = ($db && $mt) ? 'synced' : ($mt ? 'mt_only' : 'db_only');
-    $onLogMeta = parseHotspotOnLoginMeta((string) ($mt['on-login'] ?? ''));
-    $hasSch    = isset($mtSchedulers['MON-' . $profName]);
+    $onLogMeta = parseHotspotOnLoginMeta((string) ($mt['on-login'] ?? ''), (string) ($mt['on-logout'] ?? ''));
+    $schObj    = $mtSchedulers[$profName]
+        ?? $mtSchedulers['MON-' . $profName]
+        ?? $mtSchedulers['Monitor Profile ' . $profName]
+        ?? null;
+    $hasSch    = is_array($schObj);
+    $schName   = $hasSch ? (string) ($schObj['name'] ?? ('MON-' . $profName)) : '';
 
     $merged[] = [
         'db_id'          => (int) ($db['id'] ?? 0),
@@ -525,11 +859,16 @@ foreach ($allKeys as $profName) {
         'limit_bytes'    => (int) ($db['limit_bytes'] ?? 0),
         'length'         => (int) ($db['length'] ?? 6) ?: 6,
         'comment_prefix' => trim((string) ($db['comment_prefix'] ?? '')),
-        'rate_limit'     => trim((string) ($mt['rate-limit'] ?? '')) ?: trim((string) ($db['p_simple'] ?? '')),
+        'rate_limit'     => trim((string) ($mt['rate-limit'] ?? '')) ?: (trim((string) ($db['p_simple'] ?? '')) ?: $onLogMeta['queue_rate']),
         'address_pool'   => trim((string) ($mt['address-pool'] ?? 'none')) ?: 'none',
         'shared_users'   => (int) ($mt['shared-users'] ?? 1) ?: 1,
         'has_onlogin'    => $onLogMeta['has_onlogin'],
+        'has_onlogout'   => $onLogMeta['has_onlogout'],
+        'auto_binding'   => $onLogMeta['auto_binding'],
+        'queue_parent'   => $onLogMeta['queue_parent'],
+        'queue_type'     => $onLogMeta['queue_type'],
         'has_scheduler'  => $hasSch,
+        'sch_name'       => $schName,
         'exp_mode'       => $onLogMeta['exp_mode'],
         'lock_mac'       => $onLogMeta['lock_mac'],
         'sync'           => $syncState,
@@ -657,11 +996,14 @@ include __DIR__ . '/../../../partials/layout.php';
                                         <span>⚡ <?= hsEsc($p['rate_limit']) ?></span>
                                     <?php endif; ?>
                                     <span class="sync-pill <?= hsEsc($p['sync']) ?>"><?= $syncLabel ?></span>
+                                    <?php if (!empty($p['auto_binding'])): ?>
+                                        <span class="sync-pill synced" title="Auto IP Binding (comment=user) &amp; Simple Queue (name=user)">🔗 Binding</span>
+                                    <?php endif; ?>
                                     <?php if (!empty($p['has_onlogin'])): ?>
                                         <span class="sync-pill synced" title="Script on-login aktif (<?= hsEsc($p['exp_mode']) ?> · MAC <?= hsEsc($p['lock_mac']) ?>)">⚡ On-Login</span>
                                     <?php endif; ?>
                                     <?php if (!empty($p['has_scheduler'])): ?>
-                                        <span class="sync-pill synced" title="System Scheduler monitoring aktif (MON-<?= hsEsc($p['profile']) ?>)">⏱ MON-<?= hsEsc($p['profile']) ?></span>
+                                        <span class="sync-pill synced" title="System Scheduler monitoring aktif (<?= hsEsc($p['sch_name']) ?>)">⏱ <?= hsEsc($p['sch_name']) ?></span>
                                     <?php endif; ?>
                                 </span>
                             </td>
@@ -815,11 +1157,31 @@ include __DIR__ . '/../../../partials/layout.php';
                             <option value="Disable">Disable (Bebas Ganti HP)</option>
                         </select>
                     </div>
+                    <div class="col-12 form-group mb-2">
+                        <div class="custom-control custom-checkbox">
+                            <input type="checkbox" class="custom-control-input" id="f_auto_binding" name="auto_binding" value="1">
+                            <label class="custom-control-label font-weight-bold" for="f_auto_binding" style="font-size:.82rem;">
+                                🔗 Aktifkan Opsi Binding (Auto IP Binding <code>comment=$user</code> &amp; Simple Queue <code>name=$user</code>)
+                            </label>
+                        </div>
+                    </div>
+                    <div class="col-12" id="bindingQueueWrap" style="display:none;">
+                        <div class="form-row">
+                            <div class="col-6 form-group mb-2">
+                                <label for="f_queue_parent">Parent Queue</label>
+                                <input type="text" name="queue_parent" id="f_queue_parent" class="form-control" value="4.HOTSPOT" placeholder="4.HOTSPOT">
+                            </div>
+                            <div class="col-6 form-group mb-2">
+                                <label for="f_queue_type">Queue Type</label>
+                                <input type="text" name="queue_type" id="f_queue_type" class="form-control" value="hotspot cake/hotspot cake" placeholder="hotspot cake/hotspot cake">
+                            </div>
+                        </div>
+                    </div>
                     <div class="col-12 form-group mb-0">
                         <div class="custom-control custom-checkbox mb-1">
                             <input type="checkbox" class="custom-control-input" id="f_write_onlogin" name="write_onlogin" value="1" checked>
                             <label class="custom-control-label" for="f_write_onlogin" style="font-size:.78rem;">
-                                Tulis script <code>on-login</code> &amp; system scheduler (<code>MON-$profile</code>) dinamis ke MikroTik
+                                Tulis script <code>on-login</code> / <code>on-logout</code> &amp; system scheduler dinamis ke MikroTik
                             </label>
                         </div>
                         <div id="onLoginPreview" style="font-family:monospace;font-size:.71rem;color:var(--hs-muted);background:var(--hs-soft);border:1px dashed var(--hs-border);border-radius:8px;padding:7px 9px;word-break:break-all;"></div>

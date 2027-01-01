@@ -26,27 +26,40 @@
         updateOnLoginPreview();
     }
 
+    function toggleBindingFields() {
+        const isBind = Boolean(document.getElementById('f_auto_binding')?.checked);
+        const wrap   = document.getElementById('bindingQueueWrap');
+        if (wrap) wrap.style.display = isBind ? '' : 'none';
+    }
+
     function updateOnLoginPreview() {
+        toggleBindingFields();
         const box = document.getElementById('onLoginPreview');
         if (!box) return;
-        const write = document.getElementById('f_write_onlogin')?.checked;
-        const exp   = document.getElementById('f_expmode')?.value || 'remc';
+        const write  = document.getElementById('f_write_onlogin')?.checked;
+        const exp    = document.getElementById('f_expmode')?.value || 'remc';
+        const isBind = Boolean(document.getElementById('f_auto_binding')?.checked);
         if (!write || exp === '0') {
-            box.textContent = write ? 'on-login akan dikosongkan & scheduler MON-profile dihapus (mode 0).' : 'Script on-login & scheduler MikroTik tidak diubah.';
+            box.textContent = write ? 'on-login/on-logout akan dikosongkan & scheduler profile dihapus (mode 0).' : 'Script on-login/on-logout & scheduler MikroTik tidak diubah.';
             return;
         }
-        const prof = (document.getElementById('f_profile')?.value || 'NAMA-PROFILE').replace(/\s+/g, '');
-        const val  = (document.getElementById('f_validity')?.value || '1d').trim() || '1d';
-        const sell = parseInt(document.getElementById('f_price')?.value || '0', 10) || 0;
-        const cost = parseInt(document.getElementById('f_margin')?.value || '0', 10) || 0;
-        const net  = cost > 0 ? cost : sell;
-        const lock = document.getElementById('f_lockmac')?.value || 'Enable';
-        box.textContent = `:put ",${exp},${sell},${val},${net},,${lock},"; … | Scheduler: name/comment="MON-${prof}" (00:05:00) → profile="${prof}"`;
+        const prof   = (document.getElementById('f_profile')?.value || 'NAMA-PROFILE').replace(/\s+/g, '');
+        const val    = (document.getElementById('f_validity')?.value || '1d').trim() || '1d';
+        const sell   = parseInt(document.getElementById('f_price')?.value || '0', 10) || 0;
+        const cost   = parseInt(document.getElementById('f_margin')?.value || '0', 10) || 0;
+        const net    = cost > 0 ? cost : sell;
+        const lock   = document.getElementById('f_lockmac')?.value || 'Enable';
+        const parent = (document.getElementById('f_queue_parent')?.value || '4.HOTSPOT').trim();
+        if (isBind) {
+            box.textContent = `:put ",${exp},${sell},${val},${net},,${lock},"; + ip-binding (bypassed, comment=$user) + queue simple (name=$user, parent="${parent}") + on-logout aman | Scheduler: "${prof}" (30s) sync host IP -> set target saja jika queue ada / add otomatis jika belum ada.`;
+        } else {
+            box.textContent = `:put ",${exp},${sell},${val},${net},,${lock},"; … | Scheduler: name/comment="MON-${prof}" (00:05:00) → profile="${prof}"`;
+        }
     }
 
     document.getElementById('f_price')?.addEventListener('input', updateProfitPreview);
     document.getElementById('f_margin')?.addEventListener('input', updateProfitPreview);
-    ['f_profile', 'f_validity', 'f_expmode', 'f_lockmac', 'f_write_onlogin'].forEach(id => {
+    ['f_profile', 'f_validity', 'f_expmode', 'f_lockmac', 'f_write_onlogin', 'f_auto_binding', 'f_queue_parent', 'f_queue_type'].forEach(id => {
         document.getElementById(id)?.addEventListener('input', updateOnLoginPreview);
         document.getElementById(id)?.addEventListener('change', updateOnLoginPreview);
     });
@@ -69,6 +82,9 @@
         document.getElementById('f_prefix').value  = '';
         if (document.getElementById('f_expmode')) document.getElementById('f_expmode').value = 'remc';
         if (document.getElementById('f_lockmac')) document.getElementById('f_lockmac').value = 'Enable';
+        if (document.getElementById('f_auto_binding')) document.getElementById('f_auto_binding').checked = false;
+        if (document.getElementById('f_queue_parent')) document.getElementById('f_queue_parent').value = '4.HOTSPOT';
+        if (document.getElementById('f_queue_type')) document.getElementById('f_queue_type').value = 'hotspot cake/hotspot cake';
         if (document.getElementById('f_write_onlogin')) document.getElementById('f_write_onlogin').checked = true;
         updateProfitPreview();
         $('#modalProfile').modal('show');
@@ -98,6 +114,9 @@
         document.getElementById('f_prefix').value  = p.comment_prefix || '';
         if (document.getElementById('f_expmode')) document.getElementById('f_expmode').value = p.exp_mode || 'remc';
         if (document.getElementById('f_lockmac')) document.getElementById('f_lockmac').value = p.lock_mac || 'Enable';
+        if (document.getElementById('f_auto_binding')) document.getElementById('f_auto_binding').checked = Boolean(p.auto_binding);
+        if (document.getElementById('f_queue_parent')) document.getElementById('f_queue_parent').value = p.queue_parent || '4.HOTSPOT';
+        if (document.getElementById('f_queue_type')) document.getElementById('f_queue_type').value = p.queue_type || 'hotspot cake/hotspot cake';
         if (document.getElementById('f_write_onlogin')) document.getElementById('f_write_onlogin').checked = true;
         updateProfitPreview();
         $('#modalProfile').modal('show');
