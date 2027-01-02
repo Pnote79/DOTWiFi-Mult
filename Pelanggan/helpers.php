@@ -1433,42 +1433,47 @@ if (!function_exists('pelangganBuildDashboard')) {
             ? ($lokasiServer !== '' && $lokasiServer !== 'all' ? "{$ip} · {$lokasiServer}" : $ip)
             : ($lokasiServer !== '' ? $lokasiServer : 'Belum terdeteksi');
 
-        // HP / Perangkat dari /ip/arp (host-name / hostname), fallback /ip/dhcp-server/lease (host-name)
+        // HP / Perangkat: prioritas /ip/dhcp-server/lease (active host-name / host-name), fallback /ip/arp (host-name / hostname)
         $arpHostname  = trim((string) ($arp['host-name'] ?? $arp['hostname'] ?? ''));
         $arpComment   = trim((string) ($arp['comment'] ?? ''));
         $arpInterface = trim((string) ($arp['interface'] ?? ''));
         $dhcpHostname = '';
-        if ($arpHostname === '') {
+        if (!$isQueueOnly && ($ip !== '' || $mac !== '')) {
+            $leaseQueries = [];
+            if ($ip !== '') {
+                $leaseQueries[] = ['?active-address=' . $ip];
+            }
+            if ($mac !== '') {
+                $leaseQueries[] = ['?active-mac-address=' . $mac];
+            }
+            if ($ip !== '') {
+                $leaseQueries[] = ['?address=' . $ip];
+            }
+            if ($mac !== '') {
+                $leaseQueries[] = ['?mac-address=' . $mac];
+            }
+
             try {
-                if ($ip !== '') {
-                    $leaseRows = api('/ip/dhcp-server/lease/print', ['?address=' . $ip]);
+                $fallbackLeaseHn = '';
+                foreach ($leaseQueries as $q) {
+                    $leaseRows = api('/ip/dhcp-server/lease/print', $q);
                     foreach ($leaseRows as $lr) {
-                        $hn = trim((string) ($lr['host-name'] ?? ''));
-                        if ($hn !== '') {
+                        $hn = trim((string) ($lr['active-host-name'] ?? $lr['host-name'] ?? ''));
+                        if ($hn === '') {
+                            continue;
+                        }
+                        $status = strtolower(trim((string) ($lr['status'] ?? '')));
+                        if ($status === 'bound' || !empty($lr['active-address']) || !empty($lr['active-mac-address'])) {
                             $dhcpHostname = $hn;
-                            break;
+                            break 2;
+                        }
+                        if ($fallbackLeaseHn === '') {
+                            $fallbackLeaseHn = $hn;
                         }
                     }
                 }
-                if ($dhcpHostname === '' && $mac !== '') {
-                    $leaseRows = api('/ip/dhcp-server/lease/print', ['?mac-address=' . $mac]);
-                    foreach ($leaseRows as $lr) {
-                        $hn = trim((string) ($lr['host-name'] ?? ''));
-                        if ($hn !== '') {
-                            $dhcpHostname = $hn;
-                            break;
-                        }
-                    }
-                }
-                if ($dhcpHostname === '' && $mac !== '') {
-                    $leaseRows = api('/ip/dhcp-server/lease/print', ['?active-mac-address=' . $mac]);
-                    foreach ($leaseRows as $lr) {
-                        $hn = trim((string) ($lr['host-name'] ?? ''));
-                        if ($hn !== '') {
-                            $dhcpHostname = $hn;
-                            break;
-                        }
-                    }
+                if ($dhcpHostname === '' && $fallbackLeaseHn !== '') {
+                    $dhcpHostname = $fallbackLeaseHn;
                 }
             } catch (Throwable) {
                 // abaikan
@@ -1476,10 +1481,10 @@ if (!function_exists('pelangganBuildDashboard')) {
         }
         $hpDisplay = $isQueueOnly
             ? $tagihan['clean_name']
-            : ($arpHostname !== ''
-                ? $arpHostname
-                : ($dhcpHostname !== ''
-                    ? $dhcpHostname
+            : ($dhcpHostname !== ''
+                ? $dhcpHostname
+                : ($arpHostname !== ''
+                    ? $arpHostname
                     : ($arpComment !== ''
                         ? $arpComment
                         : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : 'Belum terdeteksi')))));
