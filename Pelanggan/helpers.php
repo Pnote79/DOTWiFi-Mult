@@ -1489,7 +1489,7 @@ if (!function_exists('pelangganBuildDashboard')) {
                         ? $arpComment
                         : ($mac !== '' ? $mac : ($arpInterface !== '' ? $arpInterface : 'Belum terdeteksi')))));
 
-        // Kuota / Trafik dari /ip/hotspot/user & sesi aktif, atau /queue/simple bytes
+        // Kuota / Trafik dari /ip/hotspot/user + sesi aktif + /queue/simple bytes
         if ($isQueueOnly) {
             $bytesUsed    = (float) $tagihan['bytes_used'];
             $bytesLimit   = 0.0;
@@ -1498,10 +1498,11 @@ if (!function_exists('pelangganBuildDashboard')) {
             $kuotaDisplay = $bytesUsed > 0 ? pelangganFormatBytes($bytesUsed) : 'Unlimited';
             $kuotaSub     = $bytesUsed > 0 ? 'Total pemakaian data' : 'Unlimited tanpa batas kuota';
         } else {
-            $bytesIn    = (float) ($user['bytes-in'] ?? 0) + (float) ($active['bytes-in'] ?? 0);
-            $bytesOut   = (float) ($user['bytes-out'] ?? 0) + (float) ($active['bytes-out'] ?? 0);
-            $bytesUsed  = $bytesIn + $bytesOut;
-            $bytesLimit = (float) ($user['limit-bytes-total'] ?? 0);
+            $userBytes   = (float) ($user['bytes-in'] ?? 0) + (float) ($user['bytes-out'] ?? 0);
+            $activeBytes = (float) ($active['bytes-in'] ?? 0) + (float) ($active['bytes-out'] ?? 0);
+            $queueBytes  = $tagihan !== null ? max(0.0, (float) ($tagihan['bytes_used'] ?? 0)) : 0.0;
+            $bytesUsed   = $userBytes + $activeBytes + $queueBytes;
+            $bytesLimit  = (float) ($user['limit-bytes-total'] ?? 0);
             if ($bytesLimit > 0) {
                 $bytesRem = max(0.0, $bytesLimit - $bytesUsed);
                 $kuotaPct = (int) min(100, round(($bytesUsed / $bytesLimit) * 100));
@@ -1515,7 +1516,7 @@ if (!function_exists('pelangganBuildDashboard')) {
             } else {
                 $bytesRem     = null;
                 $kuotaPct     = null;
-                $kuotaDisplay = 'Unlimited';
+                $kuotaDisplay = $bytesUsed > 0 ? pelangganFormatBytes($bytesUsed) : 'Unlimited';
                 $kuotaSub     = $bytesUsed > 0 ? 'Terpakai ' . pelangganFormatBytes($bytesUsed) : 'Belum ada pemakaian';
             }
         }
