@@ -76,6 +76,36 @@ function hotspotProfileFromPaket(array $paket): string
     )) ?: 'default';
 }
 
+function voucherLimitBytesToRouterOs(string|int|float $raw): int
+{
+    $str = trim((string) $raw);
+    if ($str === '' || $str === '0') {
+        return 0;
+    }
+    if (preg_match('/^(\d+(?:\.\d+)?)\s*([KMG])?B?$/i', $str, $m)) {
+        $num  = (float) $m[1];
+        $unit = strtoupper($m[2] ?? '');
+        if ($num <= 0) {
+            return 0;
+        }
+        if ($unit === 'G') {
+            return (int) round($num * 1073741824);
+        }
+        if ($unit === 'M') {
+            return (int) round($num * 1048576);
+        }
+        if ($unit === 'K') {
+            return (int) round($num * 1024);
+        }
+        // Angka tanpa satuan (format tabel profiles, mis. 15 / 50 / 100 / 500) dalam satuan GB
+        if ($num <= 5000) {
+            return (int) round($num * 1073741824);
+        }
+        return (int) round($num);
+    }
+    return 0;
+}
+
 /**
  * Membuat user hotspot baru berdasarkan profil paket.
  */
@@ -97,7 +127,7 @@ function createHotspotVoucherInRouter(
     $profile = hotspotProfileFromPaket($paket);
     $code = generateUnusedHotspotCode(4);
 
-    api('/ip/hotspot/user/add', [
+    $args = [
         '=name=' . $code,
         '=password=' . $code,
         '=profile=' . $profile,
@@ -107,7 +137,14 @@ function createHotspotVoucherInRouter(
             str_replace('|', '/', $name) ?: '-',
             date('Y-m-d H:i:s')
         ),
-    ]);
+    ];
+
+    $limitBytesTotal = voucherLimitBytesToRouterOs($paket['limit_bytes'] ?? '');
+    if ($limitBytesTotal > 0) {
+        $args[] = '=limit-bytes-total=' . (string) $limitBytesTotal;
+    }
+
+    api('/ip/hotspot/user/add', $args);
 
     return $code;
 }
