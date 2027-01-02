@@ -17,6 +17,7 @@
             mtDns: "{{MT_DNS}}",
             apiEndpoint: "{{API_ENDPOINT}}",
             portalUrl: "{{PORTAL_URL}}",
+            apkUrl: "{{APK_URL}}",
             waDigits: "{{WA_DIGITS}}",
             waDisplay: "{{WA_DISPLAY}}"
         };
@@ -153,6 +154,14 @@
                 </div>
             </section>
         </div>
+
+        <div class="apk-info-banner">
+            <div class="apk-info-text">
+                <strong>Cara mudah cek Voucher &amp; perpanjang masa aktif?</strong>
+                <span>Download APK Pelanggan {{BRAND_PLAIN}} untuk cek sisa waktu, kuota, dan perpanjang otomatis langsung dari HP.</span>
+            </div>
+            <a class="apk-info-link" id="apkBannerLink" href="{{APK_URL}}" download="KWHotspot-Pelanggan.apk">Download APK</a>
+        </div>
     </main>
 
     <footer>
@@ -254,6 +263,22 @@ $(endif)
     </section>
 </div>
 
+<!-- Floating Download APK -->
+<div class="fab-apk-wrap" id="fabApkWrap">
+    <div class="apk-tip-bubble" id="apkTipBubble" role="note">
+        <span><strong>Cek voucher &amp; perpanjang mudah!</strong> Download APK di sini.</span>
+        <button type="button" class="apk-tip-close" id="closeApkTip" aria-label="Tutup info">&times;</button>
+    </div>
+    <a class="fab-apk" id="fabApkLink" href="{{APK_URL}}" download="KWHotspot-Pelanggan.apk" title="Download APK Pelanggan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span>Download APK</span>
+    </a>
+</div>
+
 <!-- Pop-up voucher setelah pembayaran berhasil -->
 <div class="voucher-popup" id="voucherPopup" aria-hidden="true">
     <section
@@ -271,36 +296,59 @@ $(endif)
             &times;
         </button>
 
-        <div class="success-icon" aria-hidden="true">✓</div>
+        <div class="voucher-icon-wrap" aria-hidden="true">
+            <div class="voucher-pulse"></div>
+            <div class="voucher-confetti" id="voucherConfetti"></div>
+            <svg class="voucher-svg" viewBox="0 0 52 52">
+                <circle class="voucher-circle" cx="26" cy="26" r="24"/>
+                <path class="voucher-check" d="M15 27l7.5 7.5L38 19"/>
+            </svg>
+        </div>
 
+        <div class="voucher-toast-pill">QRIS Berhasil · Voucher Siap</div>
         <h2 id="voucherPopupTitle">Pembayaran Berhasil!</h2>
-        <p>Simpan kode voucher ini untuk login ke hotspot {{BRAND_PLAIN}}.</p>
-
-        <p id="countdownText" style="font-size: 14px; color: #14753a; font-weight: 600; margin: 8px 0;"></p>
+        <p>Simpan kode voucher ini atau pilih aksi cepat di bawah.</p>
 
         <strong id="voucherPopupCode" class="voucher-code"></strong>
 
-        <div class="voucher-actions">
-            <button class="button" id="copyVoucherButton" type="button">
-                Salin login
-            </button>
+        <div class="auto-login-bar" id="autoLoginBar">
+            <span id="countdownText">Auto login dalam 5 detik...</span>
+            <div class="auto-progress"><i id="autoProgressFill"></i></div>
+        </div>
 
+        <div class="voucher-actions voucher-actions--three">
             <button
                 class="button button--secondary"
-                id="downloadVoucherButton"
+                id="autoLoginToggleButton"
                 type="button"
             >
-                Unduh voucher
+                Auto Login (5s)
             </button>
 
             <button
                 class="button button--secondary"
+                id="copyVoucherButton"
+                type="button"
+            >
+                Copy
+            </button>
+
+            <button
+                class="button button--primary-login"
                 id="loginVoucherButton"
                 type="button"
             >
-                Langsung login
+                Login
             </button>
         </div>
+
+        <button
+            class="voucher-dl-link"
+            id="downloadVoucherButton"
+            type="button"
+        >
+            Unduh kode voucher (.txt)
+        </button>
     </section>
 </div>
 

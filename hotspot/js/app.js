@@ -20,6 +20,18 @@ const API_ENDPOINT = (function () {
     return "/shop/api.php";
 })();
 
+const HS_APK_URL = (function () {
+    const raw = HS_CFG.apkUrl ? String(HS_CFG.apkUrl).trim() : "";
+    if (raw !== "" && raw.indexOf("{{") === -1) {
+        return raw;
+    }
+    try {
+        const apiUrl = new URL(API_ENDPOINT, window.location.href);
+        return apiUrl.origin + "/Pelanggan/download_apk.php";
+    } catch (_) {}
+    return "/Pelanggan/download_apk.php";
+})();
+
 const HS_BRAND_NAME = (function () {
     const raw = HS_CFG.brandName ? String(HS_CFG.brandName).trim() : "";
     return (raw !== "" && raw.indexOf("{{") === -1) ? raw : "DOiTWiFi";
@@ -388,7 +400,7 @@ function showBuyError(message) {
 }
 
 async function copyVoucherLogin(code, button) {
-    const loginText = `Kode Voucher: ${code}`;
+    const loginText = String(code || "").trim();
     const originalText = button.textContent;
 
     try {
@@ -414,7 +426,7 @@ async function copyVoucherLogin(code, button) {
         button.textContent = "Tersalin!";
     } catch (error) {
         console.error("Gagal menyalin voucher:", error);
-        button.textContent = "Gagal menyalin";
+        button.textContent = "Gagal";
     }
 
     setTimeout(function () {
@@ -450,8 +462,119 @@ function downloadVoucher(code) {
     }, 1000);
 }
 
+const AUTO_LOGIN_SECONDS = 5;
+const CONFETTI_COLORS = ["#10b981", "#2563eb", "#f59e0b", "#0ea5e9", "#ef4444", "#8b5cf6"];
 let autoLoginTimer = null;
 let countdownInterval = null;
+let autoLoginPaused = false;
+let activeVoucherCode = "";
+
+function spawnVoucherConfetti() {
+    const box = getElement("voucherConfetti");
+    if (!box) return;
+    box.replaceChildren();
+    const count = 14;
+    for (let i = 0; i < count; i++) {
+        const piece = document.createElement("i");
+        const angle = (Math.PI * 2 * i) / count + (Math.random() * 0.25 - 0.125);
+        const dist = 54 + Math.random() * 44;
+        piece.style.setProperty("--tx", Math.round(Math.cos(angle) * dist) + "px");
+        piece.style.setProperty("--ty", Math.round(Math.sin(angle) * dist) + "px");
+        piece.style.setProperty("--rot", Math.round(Math.random() * 360 - 180) + "deg");
+        piece.style.background = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+        piece.style.borderRadius = i % 2 === 0 ? "50%" : "2px";
+        box.appendChild(piece);
+    }
+}
+
+function stopAutoLoginCountdown() {
+    if (autoLoginTimer) {
+        clearTimeout(autoLoginTimer);
+        autoLoginTimer = null;
+    }
+    if (countdownInterval) {
+        clearInterval(countdownInterval);
+        countdownInterval = null;
+    }
+}
+
+function startAutoLoginCountdown(code) {
+    stopAutoLoginCountdown();
+    autoLoginPaused = false;
+    activeVoucherCode = code;
+
+    let timeLeft = AUTO_LOGIN_SECONDS;
+    const countdownEl = getElement("countdownText");
+    const barEl = getElement("autoLoginBar");
+    const fillEl = getElement("autoProgressFill");
+    const toggleBtn = getElement("autoLoginToggleButton");
+
+    if (barEl) barEl.classList.remove("paused");
+    if (countdownEl) countdownEl.textContent = `Auto login dalam ${timeLeft} detik...`;
+    if (toggleBtn) toggleBtn.textContent = `Auto Login (${timeLeft}s)`;
+    if (fillEl) {
+        fillEl.style.transition = "none";
+        fillEl.style.width = "100%";
+        void fillEl.offsetWidth;
+        fillEl.style.transition = "width 1s linear";
+    }
+
+    const tickProgress = () => {
+        if (fillEl) {
+            fillEl.style.width = Math.max(0, (timeLeft / AUTO_LOGIN_SECONDS) * 100) + "%";
+        }
+    };
+
+    countdownInterval = setInterval(function () {
+        timeLeft--;
+        tickProgress();
+        if (countdownEl) {
+            countdownEl.textContent = timeLeft > 0 ? `Auto login dalam ${timeLeft} detik...` : "Sedang login otomatis...";
+        }
+        if (toggleBtn) {
+            toggleBtn.textContent = timeLeft > 0 ? `Auto Login (${timeLeft}s)` : "Login...";
+        }
+        if (timeLeft <= 0) {
+            clearInterval(countdownInterval);
+            countdownInterval = null;
+        }
+    }, 1000);
+
+    // Paksa langkah pertama bar animasi langsung berjalan halus
+    setTimeout(function () {
+        if (!autoLoginPaused && fillEl) {
+            fillEl.style.width = Math.max(0, ((timeLeft - 0.15) / AUTO_LOGIN_SECONDS) * 100) + "%";
+        }
+    }, 60);
+
+    autoLoginTimer = setTimeout(function () {
+        autoLoginTimer = null;
+        if (countdownInterval) {
+            clearInterval(countdownInterval);
+            countdownInterval = null;
+        }
+        autoLogin(code);
+    }, AUTO_LOGIN_SECONDS * 1000);
+}
+
+function toggleAutoLoginCountdown() {
+    if (!activeVoucherCode) return;
+    const countdownEl = getElement("countdownText");
+    const barEl = getElement("autoLoginBar");
+    const fillEl = getElement("autoProgressFill");
+    const toggleBtn = getElement("autoLoginToggleButton");
+
+    if (!autoLoginPaused) {
+        stopAutoLoginCountdown();
+        autoLoginPaused = true;
+        if (barEl) barEl.classList.add("paused");
+        if (countdownEl) countdownEl.textContent = "Auto login dijeda. Klik untuk mulai lagi.";
+        if (toggleBtn) toggleBtn.textContent = `Auto Login (${AUTO_LOGIN_SECONDS}s)`;
+        if (fillEl) fillEl.style.width = "100%";
+    } else {
+        startAutoLoginCountdown(activeVoucherCode);
+    }
+}
 
 function showVoucherPopup(code) {
     const popup = getElement("voucherPopup");
@@ -463,47 +586,13 @@ function showVoucherPopup(code) {
     }
 
     codeElement.textContent = code;
+    spawnVoucherConfetti();
+    popup.classList.remove("active");
+    void popup.offsetWidth;
     popup.classList.add("active");
     popup.setAttribute("aria-hidden", "false");
 
-    // Bersihkan timer atau interval sebelumnya jika ada.
-    if (autoLoginTimer) {
-        clearTimeout(autoLoginTimer);
-        autoLoginTimer = null;
-    }
-    if (countdownInterval) {
-        clearInterval(countdownInterval);
-        countdownInterval = null;
-    }
-
-    let timeLeft = 10;
-    const countdownEl = getElement("countdownText");
-
-    if (countdownEl) {
-        countdownEl.textContent = `Auto-login dalam ${timeLeft} detik...`;
-    }
-
-    // Interval hitung mundur per 1 detik
-    countdownInterval = setInterval(function () {
-        timeLeft--;
-        if (countdownEl) {
-            countdownEl.textContent = timeLeft > 0 ? `Auto-login dalam ${timeLeft} detik...` : "Sedang login...";
-        }
-        if (timeLeft <= 0) {
-            clearInterval(countdownInterval);
-            countdownInterval = null;
-        }
-    }, 1000);
-
-    // Login otomatis setelah 10 detik.
-    autoLoginTimer = setTimeout(function () {
-        autoLoginTimer = null;
-        if (countdownInterval) {
-            clearInterval(countdownInterval);
-            countdownInterval = null;
-        }
-        autoLogin(code);
-    }, 10000);
+    startAutoLoginCountdown(code);
 }
 
 function closeVoucherPopup() {
@@ -514,15 +603,8 @@ function closeVoucherPopup() {
         popup.setAttribute("aria-hidden", "true");
     }
 
-    // Hentikan timer dan hitung mundur jika pop-up ditutup secara manual.
-    if (autoLoginTimer) {
-        clearTimeout(autoLoginTimer);
-        autoLoginTimer = null;
-    }
-    if (countdownInterval) {
-        clearInterval(countdownInterval);
-        countdownInterval = null;
-    }
+    stopAutoLoginCountdown();
+    autoLoginPaused = false;
 }
 
 async function submitPurchase(event) {
@@ -849,6 +931,35 @@ function initializePage() {
     const closeVoucherButton = getElement("closeVoucherPopup");
     if (closeVoucherButton) {
         closeVoucherButton.addEventListener("click", closeVoucherPopup);
+    }
+
+    const autoLoginToggleButton = getElement("autoLoginToggleButton");
+    if (autoLoginToggleButton) {
+        autoLoginToggleButton.addEventListener("click", toggleAutoLoginCountdown);
+    }
+
+    const fabApkLink = getElement("fabApkLink");
+    if (fabApkLink) {
+        const href = (fabApkLink.getAttribute("href") || "").trim();
+        if (!href || href.indexOf("{{") !== -1) {
+            fabApkLink.setAttribute("href", HS_APK_URL);
+        }
+    }
+
+    const apkBannerLink = getElement("apkBannerLink");
+    if (apkBannerLink) {
+        const href = (apkBannerLink.getAttribute("href") || "").trim();
+        if (!href || href.indexOf("{{") !== -1) {
+            apkBannerLink.setAttribute("href", HS_APK_URL);
+        }
+    }
+
+    const closeApkTip = getElement("closeApkTip");
+    const apkTipBubble = getElement("apkTipBubble");
+    if (closeApkTip && apkTipBubble) {
+        closeApkTip.addEventListener("click", function () {
+            apkTipBubble.classList.add("hidden");
+        });
     }
 
     const copyButton = getElement("copyVoucherButton");

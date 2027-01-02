@@ -569,25 +569,170 @@ footer {
     position: relative;
     width: 100%;
     max-width: 420px;
-    padding: 30px 24px 24px;
+    padding: 30px 24px 22px;
     border: 1px solid #dce8df;
-    border-radius: 18px;
+    border-radius: 22px;
     background: #fff;
     text-align: center;
-    box-shadow: 0 20px 60px rgba(12, 35, 22, 0.25);
-    animation: voucherPopupIn 0.22s ease-out;
+    overflow: hidden;
+    box-shadow: 0 24px 64px rgba(12, 35, 22, 0.32);
+    transform: translateY(14px) scale(0.92);
+    opacity: 0;
+}
+
+.voucher-popup.active .voucher-popup__box {
+    animation: voucherPopupIn 0.36s cubic-bezier(0.16, 1.3, 0.32, 1) forwards;
 }
 
 @keyframes voucherPopupIn {
     from {
         opacity: 0;
-        transform: translateY(12px) scale(0.97);
+        transform: translateY(16px) scale(0.88);
     }
 
     to {
         opacity: 1;
         transform: translateY(0) scale(1);
     }
+}
+
+.voucher-icon-wrap {
+    position: relative;
+    width: 84px;
+    height: 84px;
+    margin: 0 auto 12px;
+    display: grid;
+    place-items: center;
+}
+
+.voucher-pulse {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: rgba(16, 185, 129, 0.2);
+    opacity: 0;
+}
+
+.voucher-popup.active .voucher-pulse {
+    animation: voucherPulse 1.6s ease-out infinite;
+}
+
+.voucher-svg {
+    width: 72px;
+    height: 72px;
+    position: relative;
+    z-index: 2;
+}
+
+.voucher-circle {
+    fill: #ecfdf5;
+    stroke: #10b981;
+    stroke-width: 3.5;
+    stroke-dasharray: 166;
+    stroke-dashoffset: 166;
+    stroke-linecap: round;
+}
+
+.voucher-check {
+    fill: none;
+    stroke: #059669;
+    stroke-width: 4.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 48;
+    stroke-dashoffset: 48;
+}
+
+.voucher-popup.active .voucher-circle {
+    animation: voucherStroke 0.55s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+}
+
+.voucher-popup.active .voucher-check {
+    animation: voucherStroke 0.35s cubic-bezier(0.65, 0, 0.45, 1) 0.42s forwards;
+}
+
+.voucher-confetti {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.voucher-confetti i {
+    position: absolute;
+    left: -4px;
+    top: -4px;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    opacity: 0;
+}
+
+.voucher-popup.active .voucher-confetti i {
+    animation: voucherConfetti 0.95s cubic-bezier(0.15, 0.85, 0.35, 1) 0.26s forwards;
+}
+
+.voucher-toast-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 auto 8px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    color: #047857;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+}
+
+.auto-login-bar {
+    margin: 0 0 14px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #047857;
+}
+
+.auto-login-bar.paused {
+    color: #64748b;
+}
+
+.auto-progress {
+    width: 100%;
+    height: 6px;
+    margin-top: 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+}
+
+.auto-progress > i {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #10b981, #0ea5e9);
+    transform-origin: left center;
+    transition: width 1s linear;
+}
+
+@keyframes voucherStroke {
+    to { stroke-dashoffset: 0; }
+}
+
+@keyframes voucherPulse {
+    0% { transform: scale(0.85); opacity: 0.85; }
+    100% { transform: scale(1.42); opacity: 0; }
+}
+
+@keyframes voucherConfetti {
+    0% { transform: translate(0, 0) rotate(0deg) scale(1); opacity: 1; }
+    80% { opacity: 1; }
+    100% { transform: translate(var(--tx), var(--ty)) rotate(var(--rot)) scale(0.6); opacity: 0; }
 }
 
 .modal__close {
@@ -655,6 +800,195 @@ footer {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
+}
+
+.voucher-actions--three {
+    grid-template-columns: 1.2fr 0.9fr 1fr;
+    gap: 8px;
+}
+
+.voucher-actions .button--primary-login {
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #fff;
+}
+
+.voucher-actions .button--primary-login:hover {
+    background: linear-gradient(135deg, #059669, #047857);
+}
+
+.voucher-dl-link {
+    display: inline-block;
+    margin-top: 12px;
+    border: 0;
+    background: transparent;
+    color: #2563eb;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: underline;
+    padding: 4px 6px;
+}
+
+.voucher-dl-link:hover {
+    color: #1d4ed8;
+}
+
+/* Info Banner APK & Floating Download APK */
+.apk-info-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 14px 0 6px;
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid #bfdbfe;
+    background: linear-gradient(135deg, #eff6ff, #f0f9ff);
+    box-shadow: 0 6px 18px -10px rgba(37, 99, 235, 0.28);
+}
+
+.apk-info-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12.5px;
+    color: #1e3a8a;
+    line-height: 1.4;
+}
+
+.apk-info-text strong {
+    font-size: 13.5px;
+    color: #0f172a;
+}
+
+.apk-info-link {
+    flex-shrink: 0;
+    padding: 9px 13px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #0f172a, #1e3a8a);
+    color: #fff;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.apk-info-link:hover {
+    filter: brightness(1.08);
+}
+
+.fab-apk-wrap {
+    position: fixed;
+    right: 14px;
+    bottom: 14px;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+}
+
+.apk-tip-bubble {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 250px;
+    padding: 9px 11px;
+    border-radius: 12px;
+    background: #0f172a;
+    color: #f8fafc;
+    font-size: 11.5px;
+    line-height: 1.35;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    box-shadow: 0 10px 24px -8px rgba(15, 23, 42, 0.55);
+    animation: apkTipFloat 3s ease-in-out infinite;
+}
+
+.apk-tip-bubble.hidden {
+    display: none;
+}
+
+.apk-tip-close {
+    flex-shrink: 0;
+    border: 0;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+}
+
+.fab-apk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 14px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #0f172a, #1e3a8a);
+    color: #fff;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 800;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    box-shadow: 0 10px 22px -6px rgba(15, 23, 42, 0.6);
+    transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.fab-apk:hover {
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+}
+
+.fab-apk svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+@keyframes apkTipFloat {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-3px); }
+}
+
+@media (max-width: 520px) {
+    .apk-info-banner {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .apk-info-link {
+        width: 100%;
+        text-align: center;
+    }
+}
+
+@media (max-width: 420px) {
+    .voucher-actions--three {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .voucher-popup.active .voucher-popup__box,
+    .voucher-popup.active .voucher-pulse,
+    .voucher-popup.active .voucher-circle,
+    .voucher-popup.active .voucher-check,
+    .voucher-popup.active .voucher-confetti i,
+    .apk-tip-bubble {
+        animation: none !important;
+    }
+    .voucher-popup.active .voucher-popup__box {
+        opacity: 1;
+        transform: none;
+    }
+    .voucher-circle,
+    .voucher-check {
+        stroke-dashoffset: 0;
+    }
 }
 
 .voucher-actions .button {

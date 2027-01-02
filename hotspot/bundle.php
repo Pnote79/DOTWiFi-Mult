@@ -58,6 +58,7 @@ $baseOrigin = $scheme . '://' . $host . $rootDirUrl;
 $qsRouter  = $slug !== '' ? ('r=' . rawurlencode($slug)) : ($rid > 0 ? ('router=' . $rid) : '');
 $apiBase   = $baseOrigin . '/shop/api.php' . ($qsRouter !== '' ? ('?' . $qsRouter) : '');
 $portalUrl = $baseOrigin . '/Tagihan/index.php' . ($qsRouter !== '' ? ('?' . $qsRouter) : '');
+$apkUrl    = $baseOrigin . '/Pelanggan/download_apk.php';
 
 $waDigits = preg_replace('/\D+/', '', (string) ($router['wa_admin'] ?? '')) ?? '';
 if ($waDigits === '') {
@@ -80,6 +81,7 @@ $replacements = [
     '{{MT_DNS}}'       => $esc($mtDns),
     '{{API_ENDPOINT}}' => $apiBase,
     '{{PORTAL_URL}}'   => $portalUrl,
+    '{{APK_URL}}'      => $apkUrl,
     '{{WA_DIGITS}}'    => $waDigits,
     '{{WA_DISPLAY}}'   => $esc($waDisplay),
 ];
