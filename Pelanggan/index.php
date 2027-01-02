@@ -375,6 +375,14 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
           <span class="kv-k">Data Terpakai</span>
           <span class="kv-v" id="sumData">-</span>
         </div>
+        <div class="kv-row hidden" id="sumPerangkatRow">
+          <span class="kv-k">Perangkat</span>
+          <span class="kv-v" id="sumPerangkat">-</span>
+        </div>
+        <div class="kv-row hidden" id="sumLokasiRow">
+          <span class="kv-k">Lokasi</span>
+          <span class="kv-v" id="sumLokasi">-</span>
+        </div>
       </div>
       <div class="quota-bar hidden" id="infoKuotaBar" style="margin-top:10px"><i id="infoKuotaFill" style="width:0%"></i></div>
     </div>
@@ -635,6 +643,8 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       $('sumDueLabel').textContent = 'Tgl Jatuh Tempo';
       $('sumDue').textContent = (tg && tg.jatuh_tempo && tg.jatuh_tempo !== '-') ? tg.jatuh_tempo : '-';
       $('sumData').textContent = (p.bytes_used > 0 && p.kuota) ? p.kuota : '0 B';
+      $('sumPerangkatRow').classList.add('hidden');
+      $('sumLokasiRow').classList.add('hidden');
     } else {
       $('sumIdNameLabel').textContent = 'Kode';
       $('sumIdName').textContent = p.code || '-';
@@ -643,6 +653,10 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       $('sumDueLabel').textContent = 'Masa Aktif';
       $('sumDue').textContent = p.masa_aktif || '-';
       $('sumData').textContent = p.kuota || 'Unlimited';
+      $('sumPerangkatRow').classList.remove('hidden');
+      $('sumLokasiRow').classList.remove('hidden');
+      $('sumPerangkat').textContent = (p.hp && p.hp !== '-') ? p.hp : 'Belum terdeteksi';
+      $('sumLokasi').textContent = (p.lokasi && p.lokasi !== '-') ? p.lokasi : 'Belum terdeteksi';
     }
 
     // PROFILE
