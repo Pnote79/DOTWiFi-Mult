@@ -1635,8 +1635,8 @@ if (!function_exists('pelangganExtendUserComment')) {
 if (!function_exists('pelangganRedeemSellerVoucher')) {
     /**
      * Gunakan voucher dari seller (belum aktif / comment diawali "vc") untuk menambah masa aktif
-     * user pelanggan yang sedang login. Voucher seller lalu dinonaktifkan & ditandai "redeemed->..."
-     * agar tidak bisa dipakai ulang.
+     * user pelanggan yang sedang login. Voucher seller langsung dicatat ke income_logs (terpakai)
+     * dan dihapus dari /ip/hotspot/user MikroTik agar tidak bisa dipakai ulang.
      */
     function pelangganRedeemSellerVoucher(string $targetCode, string $sellerCode): array
     {
@@ -1675,21 +1675,113 @@ if (!function_exists('pelangganRedeemSellerVoucher')) {
         // Tambah masa aktif ke user pelanggan
         $extend = pelangganExtendUserComment($targetCode, $addSeconds);
 
-        // Tandai voucher seller sudah dipakai agar tidak bisa diredeem dua kali
-        api('/ip/hotspot/user/set', [
+        // Catat ke database income_logs sebagai voucher terpakai untuk perhitungan income
+        $incomeRecorded = false;
+        $incomeData     = null;
+        $incomeHelper   = dirname(__DIR__) . '/db/income_logs.php';
+        if (is_file($incomeHelper)) {
+            require_once $incomeHelper;
+            try {
+                $saleDate  = date('Y-m-d');
+                $saleTime  = date('H:i:s');
+                $routerId  = defined('ROUTER_ID') ? max(0, (int) ROUTER_ID) : 0;
+                $meta      = function_exists('incomeLogParseSellerFromComment')
+                    ? incomeLogParseSellerFromComment($sellerComment)
+                    : ['seller' => 'Admin', 'retail' => 0];
+                $seller    = trim((string) ($meta['seller'] ?? 'Admin')) ?: 'Admin';
+                $retail    = max((int) ($meta['retail'] ?? 0), (int) ($dbPkg['amount'] ?? 0));
+                $margin    = max(0, (int) ($dbPkg['margin'] ?? 0));
+                $netAmount = $retail > 0 ? max(0, $retail - $margin) : 0;
+                if ($netAmount <= 0 && $retail > 0) {
+                    $netAmount = $retail;
+                }
+
+                // Prioritaskan harga modal/jual/seller asli dari seller_voucher_logs jika ada
+                if (function_exists('db')) {
+                    try {
+                        $st = db()->prepare(
+                            'SELECT seller_name, sell_price, cost_price
+                             FROM seller_voucher_logs
+                             WHERE LOWER(voucher_code) = LOWER(:code)
+                             ORDER BY id DESC
+                             LIMIT 1'
+                        );
+                        $st->execute([':code' => $sellerCode]);
+                        $vlog = $st->fetch(PDO::FETCH_ASSOC);
+                        if ($vlog) {
+                            $vSeller = trim((string) ($vlog['seller_name'] ?? ''));
+                            $vSell   = max(0, (int) ($vlog['sell_price'] ?? 0));
+                            $vCost   = max(0, (int) ($vlog['cost_price'] ?? 0));
+                            if ($vSeller !== '') {
+                                $seller = $vSeller;
+                            }
+                            if ($vSell > 0) {
+                                $retail = $vSell;
+                            }
+                            if ($vCost > 0) {
+                                $netAmount = $vCost;
+                            }
+                        }
+                    } catch (Throwable) {
+                        // abaikan jika tabel seller_voucher_logs tidak tersedia
+                    }
+                }
+
+                if ($netAmount > 0 && function_exists('incomeLogUpsert')) {
+                    $incomeRecorded = incomeLogUpsert([
+                        'router_id' => $routerId,
+                        'type'      => 'voucher',
+                        'sale_date' => $saleDate,
+                        'sale_time' => $saleTime,
+                        'username'  => $sellerCode,
+                        'amount'    => $netAmount,
+                        'retail'    => $retail,
+                        'seller'    => $seller,
+                        'profile'   => $profileName !== '' ? $profileName : '-',
+                    ]);
+                    $incomeData = [
+                        'sale_date' => $saleDate,
+                        'sale_time' => $saleTime,
+                        'seller'    => $seller,
+                        'amount'    => $netAmount,
+                        'retail'    => $retail,
+                        'profile'   => $profileName !== '' ? $profileName : '-',
+                    ];
+                }
+            } catch (Throwable $e) {
+                error_log('pelangganRedeemSellerVoucher income_logs: ' . $e->getMessage());
+            }
+        }
+
+        // Hapus sesi aktif voucher seller jika ada
+        try {
+            $actRows = api('/ip/hotspot/active/print', ['?user=' . $sellerCode]);
+            foreach ($actRows as $ar) {
+                $aid = trim((string) ($ar['.id'] ?? ''));
+                if ($aid !== '') {
+                    api('/ip/hotspot/active/remove', ['=.id=' . $aid]);
+                }
+            }
+        } catch (Throwable) {
+            // abaikan
+        }
+
+        // Langsung hapus user voucher seller dari MikroTik agar tidak bisa dipakai ulang
+        api('/ip/hotspot/user/remove', [
             '=.id=' . (string) $sellerUser['.id'],
-            '=disabled=yes',
-            '=comment=redeemed->' . $targetCode . ' | ' . date('Y-m-d H:i'),
         ]);
 
         return [
-            'seller_code'   => $sellerCode,
-            'profile'       => $profileName !== '' ? $profileName : '-',
-            'package_name'  => trim((string) ($dbPkg['name'] ?? $profileName ?: '-')),
-            'added_seconds' => $addSeconds,
-            'added_label'   => $extend['added_label'],
-            'new_comment'   => $extend['new_comment'],
-            'expiry_ts'     => $extend['expiry_ts'],
+            'seller_code'     => $sellerCode,
+            'removed_user'    => true,
+            'income_recorded' => $incomeRecorded,
+            'income'          => $incomeData,
+            'profile'         => $profileName !== '' ? $profileName : '-',
+            'package_name'    => trim((string) ($dbPkg['name'] ?? $profileName ?: '-')),
+            'added_seconds'   => $addSeconds,
+            'added_label'     => $extend['added_label'],
+            'new_comment'     => $extend['new_comment'],
+            'expiry_ts'       => $extend['expiry_ts'],
         ];
     }
 }
@@ -1845,6 +1937,203 @@ if (!function_exists('pelangganEnsureSimpleQueue')) {
             'parent'    => $parent,
             'max_limit' => $maxLimit,
             'comment'   => $queueComment,
+        ];
+    }
+}
+
+if (!function_exists('pelangganLogoutVoucherDevice')) {
+    /**
+     * Logout perangkat pelanggan voucher (khusus non simple-queue):
+     *   - Hapus /ip/hotspot/ip-binding
+     *   - Hapus /ip/hotspot/active
+     *   - Hapus /ip/hotspot/host
+     *   - Kosongkan / hapus mac-address di /ip/hotspot/user (user & /queue/simple tetap dibiarkan)
+     *
+     * @return array{removed_bindings:int,removed_active:int,removed_hosts:int,cleared_user_mac:bool,macs:string[],ips:string[]}
+     */
+    function pelangganLogoutVoucherDevice(string $code, string $hintIp = ''): array
+    {
+        $code   = trim($code);
+        $hintIp = trim($hintIp);
+
+        $bindingIds = [];
+        $activeIds  = [];
+        $hostIds    = [];
+        $macs       = [];
+        $ips        = [];
+
+        $addMac = static function (string $m) use (&$macs): void {
+            $m = strtoupper(trim($m));
+            if ($m !== '' && $m !== '00:00:00:00:00:00' && !in_array($m, $macs, true)) {
+                $macs[] = $m;
+            }
+        };
+        $addIp = static function (string $ip) use (&$ips): void {
+            $ip = trim($ip);
+            if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && !in_array($ip, $ips, true)) {
+                $ips[] = $ip;
+            }
+        };
+
+        $detected = pelangganDetectClientNetwork($hintIp);
+        $addMac((string) ($detected['mac'] ?? ''));
+        $addIp((string) ($detected['ip'] ?? ''));
+
+        // 1. Cari IP-Binding berdasarkan comment kode voucher
+        if ($code !== '') {
+            try {
+                $rows = api('/ip/hotspot/ip-binding/print', ['?comment=' . $code]);
+                foreach ($rows as $r) {
+                    $id = trim((string) ($r['.id'] ?? ''));
+                    if ($id !== '' && !isset($bindingIds[$id])) {
+                        $bindingIds[$id] = true;
+                    }
+                    $addMac((string) ($r['mac-address'] ?? ''));
+                    $addIp((string) ($r['address'] ?? ''));
+                    $addIp((string) ($r['to-address'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // 2. Cari IP-Binding berdasarkan MAC perangkat (jika comment cocok / kosong)
+        foreach ($macs as $m) {
+            try {
+                $rows = api('/ip/hotspot/ip-binding/print', ['?mac-address=' . $m]);
+                foreach ($rows as $r) {
+                    $cmt = trim((string) ($r['comment'] ?? ''));
+                    if ($cmt === '' || strcasecmp($cmt, $code) === 0) {
+                        $id = trim((string) ($r['.id'] ?? ''));
+                        if ($id !== '' && !isset($bindingIds[$id])) {
+                            $bindingIds[$id] = true;
+                        }
+                        $addIp((string) ($r['address'] ?? ''));
+                        $addIp((string) ($r['to-address'] ?? ''));
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // 3. Cari sesi aktif berdasarkan user kode voucher
+        if ($code !== '') {
+            try {
+                $rows = api('/ip/hotspot/active/print', ['?user=' . $code]);
+                foreach ($rows as $r) {
+                    $id = trim((string) ($r['.id'] ?? ''));
+                    if ($id !== '' && !isset($activeIds[$id])) {
+                        $activeIds[$id] = true;
+                    }
+                    $addMac((string) ($r['mac-address'] ?? ''));
+                    $addIp((string) ($r['address'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // 4. Cari host hotspot terkait MAC / IP / comment
+        if ($code !== '') {
+            try {
+                $rows = api('/ip/hotspot/host/print', ['?comment=' . $code]);
+                foreach ($rows as $r) {
+                    $id = trim((string) ($r['.id'] ?? ''));
+                    if ($id !== '' && !isset($hostIds[$id])) {
+                        $hostIds[$id] = true;
+                    }
+                    $addMac((string) ($r['mac-address'] ?? ''));
+                    $addIp((string) ($r['address'] ?? ''));
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+        foreach ($macs as $m) {
+            try {
+                $rows = api('/ip/hotspot/host/print', ['?mac-address=' . $m]);
+                foreach ($rows as $r) {
+                    $id = trim((string) ($r['.id'] ?? ''));
+                    if ($id !== '' && !isset($hostIds[$id])) {
+                        $hostIds[$id] = true;
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+        foreach ($ips as $ip) {
+            try {
+                $rows = api('/ip/hotspot/host/print', ['?address=' . $ip]);
+                foreach ($rows as $r) {
+                    $id = trim((string) ($r['.id'] ?? ''));
+                    if ($id !== '' && !isset($hostIds[$id])) {
+                        $hostIds[$id] = true;
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        $removedBindings = 0;
+        foreach (array_keys($bindingIds) as $id) {
+            try {
+                api('/ip/hotspot/ip-binding/remove', ['=.id=' . $id]);
+                $removedBindings++;
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        $removedActive = 0;
+        foreach (array_keys($activeIds) as $id) {
+            try {
+                api('/ip/hotspot/active/remove', ['=.id=' . $id]);
+                $removedActive++;
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        $removedHosts = 0;
+        foreach (array_keys($hostIds) as $id) {
+            try {
+                api('/ip/hotspot/host/remove', ['=.id=' . $id]);
+                $removedHosts++;
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        // Hapus mac-address saja di /ip/hotspot/user (jangan hapus user & jangan sentuh /queue/simple)
+        $clearedUserMac = false;
+        if ($code !== '') {
+            try {
+                $hsUser = pelangganFindHotspotUser($code);
+                if ($hsUser !== null && !empty($hsUser['.id'])) {
+                    $userMac = strtoupper(trim((string) ($hsUser['mac-address'] ?? '')));
+                    if ($userMac !== '' && $userMac !== '00:00:00:00:00:00') {
+                        api('/ip/hotspot/user/set', [
+                            '=.id=' . (string) $hsUser['.id'],
+                            '=mac-address=00:00:00:00:00:00',
+                        ]);
+                        $clearedUserMac = true;
+                    }
+                }
+            } catch (Throwable) {
+                // abaikan
+            }
+        }
+
+        return [
+            'removed_bindings' => $removedBindings,
+            'removed_active'   => $removedActive,
+            'removed_hosts'    => $removedHosts,
+            'cleared_user_mac' => $clearedUserMac,
+            'macs'             => $macs,
+            'ips'              => $ips,
         ];
     }
 }

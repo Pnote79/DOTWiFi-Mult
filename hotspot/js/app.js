@@ -576,6 +576,24 @@ function toggleAutoLoginCountdown() {
     }
 }
 
+function fillHotspotLoginForm(code) {
+    const voucherCode = String(code || "").trim();
+    if (!voucherCode) return null;
+
+    const hotspotForm = getElement("hotspotLoginForm") || document.forms.login;
+    if (!hotspotForm) return null;
+
+    const uEl = getElement("username") || hotspotForm.elements.namedItem("username");
+    const pEl = getElement("password") || hotspotForm.elements.namedItem("password");
+    if (uEl) {
+        uEl.value = voucherCode;
+    }
+    if (pEl) {
+        pEl.value = voucherCode;
+    }
+    return hotspotForm;
+}
+
 function showVoucherPopup(code) {
     const popup = getElement("voucherPopup");
     const codeElement = getElement("voucherPopupCode");
@@ -586,6 +604,9 @@ function showVoucherPopup(code) {
     }
 
     codeElement.textContent = code;
+    // Langsung isi form login di belakang popup agar siap auto-login / manual login
+    fillHotspotLoginForm(code);
+
     spawnVoucherConfetti();
     popup.classList.remove("active");
     void popup.offsetWidth;
@@ -820,25 +841,46 @@ function autoLogin(code) {
     closeVoucherPopup();
     closeBuyModal();
 
-    // Jika form CHAP MikroTik aktif (sendin + doChapLogin + hexMD5), gunakan login CHAP
-    const hotspotForm = document.forms.login;
+    // Gunakan langsung form login asli (#hotspotLoginForm) agar 100% sama dengan klik tombol LOGIN manual
+    const hotspotForm = fillHotspotLoginForm(voucherCode);
     if (hotspotForm) {
-        const uEl = hotspotForm.elements.namedItem("username");
-        const pEl = hotspotForm.elements.namedItem("password");
-        if (uEl && pEl) {
-            uEl.value = voucherCode;
-            pEl.value = voucherCode;
-            if (typeof window.doChapLogin === "function" && typeof window.hexMD5 === "function" && document.forms.sendin) {
-                const sAct = document.forms.sendin.getAttribute("action") || "";
-                if (sAct && sAct.indexOf("$(link-login-only)") === -1) {
-                    window.doChapLogin();
+        // Pastikan action & nilai field sama seperti saat submit manual
+        const ok = kodevoucher();
+        if (!ok) {
+            return;
+        }
+
+        // Jika form CHAP MikroTik aktif (sendin + doChapLogin + hexMD5), submit via CHAP
+        if (typeof window.doChapLogin === "function" && typeof window.hexMD5 === "function" && document.forms.sendin) {
+            const sAct = (document.forms.sendin.getAttribute("action") || "").trim();
+            if (sAct && sAct.indexOf("$(link-login-only)") === -1) {
+                const res = window.doChapLogin();
+                if (res === false) {
                     return;
                 }
             }
         }
+
+        // Submit langsung form login asli (requestSubmit memicu onsubmit persis seperti klik manual)
+        try {
+            const submitBtn = getElement("submit");
+            if (typeof hotspotForm.requestSubmit === "function") {
+                hotspotForm.requestSubmit(submitBtn || undefined);
+            } else {
+                hotspotForm.submit();
+            }
+            return;
+        } catch (err) {
+            try {
+                hotspotForm.submit();
+                return;
+            } catch (err2) {
+                console.error("Submit form login asli gagal, mencoba fallback:", err2);
+            }
+        }
     }
 
-    // Ambil parameter login_url dari URL browser atau action form hotspot / MT_DNS
+    // Fallback jika form login asli tidak ditemukan di halaman
     const params = new URLSearchParams(window.location.search);
     let loginUrl = params.get("login_url") || params.get("link_login") || params.get("link-login-only") || "";
 

@@ -412,6 +412,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         </div>
       </div>
       <div class="quota-bar hidden" id="infoKuotaBar" style="margin-top:10px"><i id="infoKuotaFill" style="width:0%"></i></div>
+      <button id="btnVoucherLogout" class="btn btn-soft hidden" type="button" style="margin-top:12px;color:var(--bad);border-color:#fecaca;background:var(--bad-soft)">Logout &amp; Hapus MAC / IP Binding</button>
     </div>
 
     <!-- PANE: PROFILE -->
@@ -690,6 +691,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       $('sumData').textContent = (p.bytes_used > 0 && p.kuota) ? p.kuota : '0 B';
       $('sumPerangkatRow').classList.add('hidden');
       $('sumLokasiRow').classList.add('hidden');
+      $('btnVoucherLogout').classList.add('hidden');
     } else {
       $('sumIdNameLabel').textContent = 'Kode';
       $('sumIdName').textContent = p.code || '-';
@@ -700,6 +702,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
       $('sumData').textContent = p.kuota || 'Unlimited';
       $('sumPerangkatRow').classList.remove('hidden');
       $('sumLokasiRow').classList.remove('hidden');
+      $('btnVoucherLogout').classList.remove('hidden');
       $('sumPerangkat').textContent = (p.hp && p.hp !== '-') ? p.hp : 'Belum terdeteksi';
       $('sumLokasi').textContent = (p.lokasi && p.lokasi !== '-') ? p.lokasi : 'Belum terdeteksi';
     }
@@ -827,13 +830,23 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
   });
 
   // REFRESH & LOGOUT
-  $('btnRefresh').addEventListener('click', loadMe);
-  $('btnLogout').addEventListener('click', async () => {
-    await req('logout', {method:'POST'});
+  async function handleLogout(){
+    if (!currentIsMonthly) {
+      const ok = window.confirm('Logout voucher ini?\n\nMAC / IP-Binding dan sesi hotspot perangkat ini akan dihapus dari router.');
+      if (!ok) return;
+    }
+    const localIp = !currentIsMonthly ? await detectLocalIp() : '';
+    const {data} = await req('logout', {
+      method:'POST',
+      body: JSON.stringify({remove_binding: !currentIsMonthly, ip: localIp})
+    });
     $('voucherCode').value = '';
-    showAlert($('loginAlert'), '');
     showLogin();
-  });
+    showAlert($('loginAlert'), (data && data.message) ? data.message : '', (data && data.ok) ? 'ok' : 'err');
+  }
+  $('btnRefresh').addEventListener('click', loadMe);
+  $('btnLogout').addEventListener('click', handleLogout);
+  $('btnVoucherLogout').addEventListener('click', handleLogout);
 
   // EXTEND MODAL
   function openExtend(){

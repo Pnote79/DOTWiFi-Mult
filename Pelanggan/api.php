@@ -253,7 +253,52 @@ try {
             break;
 
         case 'logout':
+            $code = pelangganSessionCode();
+            $body = pelangganReadBody();
+            $hintIp = trim((string) ($body['ip'] ?? $_GET['ip'] ?? ''));
+            $removeBinding = !isset($body['remove_binding']) || !empty($body['remove_binding']);
+
+            $cleanup = null;
+            $isVoucher = false;
+            if ($code !== '' && $removeBinding) {
+                try {
+                    $dash = withRouterLock(static fn() => pelangganBuildDashboard($code, $hintIp));
+                    $src = (string) ($dash['source'] ?? '');
+                    if ($src !== '' && $src !== 'simple-queue') {
+                        $isVoucher = true;
+                        $cleanup = withRouterLock(static fn() => pelangganLogoutVoucherDevice($code, $hintIp));
+                    }
+                } catch (Throwable $e) {
+                    error_log('pelanggan logout cleanup: ' . $e->getMessage());
+                }
+            }
+
             unset($_SESSION['pelanggan_code']);
+
+            if ($isVoucher && is_array($cleanup)) {
+                $parts = [];
+                if (($cleanup['removed_bindings'] ?? 0) > 0) {
+                    $parts[] = $cleanup['removed_bindings'] . ' IP-Binding';
+                }
+                if (($cleanup['removed_active'] ?? 0) > 0) {
+                    $parts[] = $cleanup['removed_active'] . ' sesi aktif';
+                }
+                if (($cleanup['removed_hosts'] ?? 0) > 0) {
+                    $parts[] = $cleanup['removed_hosts'] . ' host';
+                }
+                if (!empty($cleanup['cleared_user_mac'])) {
+                    $parts[] = 'MAC user';
+                }
+                $msg = $parts !== []
+                    ? ('Berhasil logout & menghapus ' . implode(', ', $parts) . ' dari router.')
+                    : 'Berhasil logout.';
+                pelangganJson([
+                    'ok'      => true,
+                    'message' => $msg,
+                    'cleanup' => $cleanup,
+                ]);
+            }
+
             pelangganJson(['ok' => true, 'message' => 'Berhasil keluar.']);
             break;
 
