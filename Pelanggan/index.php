@@ -260,6 +260,33 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
 @keyframes sp{to{transform:rotate(360deg)}}
 
 .foot{text-align:center;font-size:11.5px;color:var(--muted);margin-top:20px}
+
+/* Success Popup Animation */
+.ok-overlay{position:fixed;inset:0;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:80;padding:18px;opacity:0;pointer-events:none;transition:opacity .25s ease}
+.ok-overlay.show{opacity:1;pointer-events:auto}
+.ok-card{position:relative;width:100%;max-width:340px;background:var(--surface);border-radius:24px;padding:28px 22px 22px;text-align:center;box-shadow:0 28px 60px -15px rgba(15,23,42,.42);overflow:hidden;transform:scale(.82) translateY(16px);opacity:0;transition:transform .38s cubic-bezier(.16,1.3,.32,1),opacity .26s ease}
+.ok-overlay.show .ok-card{transform:scale(1) translateY(0);opacity:1}
+.ok-icon-wrap{position:relative;width:88px;height:88px;margin:0 auto 14px;display:grid;place-items:center}
+.ok-pulse{position:absolute;inset:0;border-radius:50%;background:rgba(16,185,129,.18);opacity:0}
+.ok-overlay.show .ok-pulse{animation:okPulse 1.6s ease-out infinite}
+.ok-svg{width:76px;height:76px;position:relative;z-index:2}
+.ok-circle{fill:#ecfdf5;stroke:#10b981;stroke-width:3.5;stroke-dasharray:166;stroke-dashoffset:166;stroke-linecap:round}
+.ok-check{fill:none;stroke:#059669;stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:48;stroke-dashoffset:48}
+.ok-overlay.show .ok-circle{animation:okStroke .55s cubic-bezier(.65,0,.45,1) forwards}
+.ok-overlay.show .ok-check{animation:okStroke .35s cubic-bezier(.65,0,.45,1) .42s forwards}
+.ok-confetti{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:1}
+.ok-confetti i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:2px;opacity:0}
+.ok-overlay.show .ok-confetti i{animation:okConfetti .95s cubic-bezier(.15,.85,.35,1) .28s forwards}
+.ok-title{margin:0 0 6px;font-size:20px;font-weight:900;color:var(--text);letter-spacing:-.02em}
+.ok-msg{margin:0 0 14px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.ok-meta{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-size:12.5px;font-weight:800;margin-bottom:18px;border:1px solid #a7f3d0}
+.ok-meta.hidden{display:none!important}
+.hero.flash{animation:heroFlash 1s ease}
+@keyframes okStroke{to{stroke-dashoffset:0}}
+@keyframes okPulse{0%{transform:scale(.85);opacity:.85}100%{transform:scale(1.42);opacity:0}}
+@keyframes okConfetti{0%{transform:translate(0,0) rotate(0deg) scale(1);opacity:1}80%{opacity:1}100%{transform:translate(var(--tx),var(--ty)) rotate(var(--rot)) scale(.6);opacity:0}}
+@keyframes heroFlash{0%{box-shadow:var(--shadow)}35%{box-shadow:0 0 0 5px rgba(16,185,129,.45),0 18px 36px -12px rgba(16,185,129,.45)}100%{box-shadow:var(--shadow)}}
+@media(prefers-reduced-motion:reduce){.ok-overlay,.ok-card,.ok-circle,.ok-check,.ok-pulse,.ok-confetti i,.hero.flash{animation:none!important;transition:none!important}.ok-circle,.ok-check{stroke-dashoffset:0}}
 </style>
 </head>
 <body>
@@ -525,6 +552,24 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         <button id="sellerBtn" class="btn btn-primary" type="submit">Tambahkan Masa Aktif</button>
       </form>
     </div>
+  </div>
+</div>
+
+<!-- POPUP ANIMASI BERHASIL -->
+<div id="successPopup" class="ok-overlay" role="dialog" aria-modal="true" aria-labelledby="okTitle">
+  <div class="ok-card">
+    <div class="ok-icon-wrap" aria-hidden="true">
+      <div class="ok-pulse"></div>
+      <div class="ok-confetti" id="okConfetti"></div>
+      <svg class="ok-svg" viewBox="0 0 52 52">
+        <circle class="ok-circle" cx="26" cy="26" r="24"/>
+        <path class="ok-check" d="M15 27l7.5 7.5L38 19"/>
+      </svg>
+    </div>
+    <h2 class="ok-title" id="okTitle">Perpanjangan Berhasil!</h2>
+    <p class="ok-msg" id="okMsg">Masa aktif voucher Anda sudah diperpanjang.</p>
+    <div class="ok-meta hidden" id="okMeta"></div>
+    <button type="button" class="btn btn-ok" id="btnCloseSuccess">Mantap, Selesai</button>
   </div>
 </div>
 
@@ -809,6 +854,62 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     stopPoll();
     $('extendModal').classList.add('hidden');
   }
+
+  // POPUP ANIMASI SUKSES
+  const CONFETTI_COLORS = ['#10b981','#2563eb','#f59e0b','#0ea5e9','#ef4444','#8b5cf6'];
+  function spawnConfetti(){
+    const box = $('okConfetti');
+    if(!box) return;
+    box.innerHTML = '';
+    const count = 14;
+    for(let i = 0; i < count; i++){
+      const p = document.createElement('i');
+      const angle = (Math.PI * 2 * i) / count + (Math.random() * 0.25 - 0.125);
+      const dist = 56 + Math.random() * 44;
+      p.style.setProperty('--tx', `${Math.round(Math.cos(angle) * dist)}px`);
+      p.style.setProperty('--ty', `${Math.round(Math.sin(angle) * dist)}px`);
+      p.style.setProperty('--rot', `${Math.round(Math.random() * 360 - 180)}deg`);
+      p.style.background = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+      p.style.borderRadius = i % 2 === 0 ? '50%' : '2px';
+      box.appendChild(p);
+    }
+  }
+  function openSuccessPopup(title, message, metaText){
+    const pop = $('successPopup');
+    if(!pop) return;
+    $('okTitle').textContent = title || 'Perpanjangan Berhasil!';
+    $('okMsg').textContent = message || 'Masa aktif voucher Anda berhasil diperpanjang.';
+    const meta = $('okMeta');
+    if(metaText){
+      meta.textContent = metaText;
+      meta.classList.remove('hidden');
+    } else {
+      meta.textContent = '';
+      meta.classList.add('hidden');
+    }
+    pop.classList.remove('show');
+    spawnConfetti();
+    void pop.offsetWidth; // trigger ulang animasi CSS
+    pop.classList.add('show');
+
+    const hero = document.querySelector('.hero');
+    if(hero){
+      hero.classList.remove('flash');
+      void hero.offsetWidth;
+      hero.classList.add('flash');
+    }
+  }
+  function closeSuccessPopup(){
+    const pop = $('successPopup');
+    if(pop) pop.classList.remove('show');
+  }
+  $('btnCloseSuccess').addEventListener('click', closeSuccessPopup);
+  $('successPopup').addEventListener('click', (e) => {
+    if(e.target === $('successPopup')) closeSuccessPopup();
+  });
+  document.addEventListener('keydown', (e) => {
+    if(e.key === 'Escape' && $('successPopup').classList.contains('show')) closeSuccessPopup();
+  });
   $('btnOpenExtend').addEventListener('click', openExtend);
   $('btnCloseExtend').addEventListener('click', closeExtend);
   $('extendModal').addEventListener('click', (e) => {
@@ -977,7 +1078,14 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         stopPoll();
         if(st.pelanggan) renderDash(st.pelanggan);
         closeExtend();
-        showAlert($('dashAlert'), currentIsMonthly ? 'Pembayaran tagihan diterima! Status sudah LUNAS.' : 'Pembayaran diterima! Masa aktif voucher berhasil diperpanjang.', 'ok');
+        const okMsg = currentIsMonthly
+          ? 'Pembayaran tagihan diterima! Status sudah LUNAS.'
+          : 'Pembayaran diterima! Masa aktif voucher berhasil diperpanjang.';
+        const okMeta = (st.pelanggan && st.pelanggan.masa_aktif && st.pelanggan.masa_aktif !== '-')
+          ? (currentIsMonthly ? st.pelanggan.masa_aktif : `Aktif s.d. ${st.pelanggan.masa_aktif}`)
+          : '';
+        showAlert($('dashAlert'), okMsg, 'ok');
+        openSuccessPopup(currentIsMonthly ? 'Pembayaran Berhasil!' : 'Perpanjangan Berhasil!', okMsg, okMeta);
       } else if(st.status === 'expired' || st.status === 'failed'){
         stopPoll();
         showAlert($('extendAlert'), 'QRIS sudah kedaluwarsa. Silakan buat ulang.', 'warn');
@@ -1016,7 +1124,12 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         $('sellerCode').value = '';
         if(data.pelanggan) renderDash(data.pelanggan);
         closeExtend();
-        showAlert($('dashAlert'), data.message || 'Masa aktif berhasil ditambahkan!', 'ok');
+        const okMsg = data.message || 'Masa aktif berhasil ditambahkan!';
+        const okMeta = (data.pelanggan && data.pelanggan.masa_aktif && data.pelanggan.masa_aktif !== '-')
+          ? `Aktif s.d. ${data.pelanggan.masa_aktif}`
+          : '';
+        showAlert($('dashAlert'), okMsg, 'ok');
+        openSuccessPopup('Perpanjangan Berhasil!', okMsg, okMeta);
       } else {
         showAlert($('extendAlert'), data.message || 'Gagal menggunakan voucher seller.', 'err');
       }
