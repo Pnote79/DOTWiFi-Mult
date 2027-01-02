@@ -412,7 +412,7 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         </div>
       </div>
       <div class="quota-bar hidden" id="infoKuotaBar" style="margin-top:10px"><i id="infoKuotaFill" style="width:0%"></i></div>
-      <button id="btnVoucherLogout" class="btn btn-soft hidden" type="button" style="margin-top:12px;color:var(--bad);border-color:#fecaca;background:var(--bad-soft)">Logout &amp; Hapus MAC / IP Binding</button>
+      <button id="btnVoucherLogout" class="btn btn-soft hidden" type="button" style="margin-top:12px;color:var(--bad);border-color:#fecaca;background:var(--bad-soft)">Logout</button>
     </div>
 
     <!-- PANE: PROFILE -->
@@ -552,6 +552,18 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
         </div>
         <button id="sellerBtn" class="btn btn-primary" type="submit">Tambahkan Masa Aktif</button>
       </form>
+    </div>
+  </div>
+</div>
+
+<!-- POPUP KONFIRMASI LOGOUT -->
+<div id="logoutConfirmPopup" class="ok-overlay" role="dialog" aria-modal="true" aria-labelledby="logoutConfirmTitle">
+  <div class="ok-card" style="padding:24px 20px 20px">
+    <h2 class="ok-title" id="logoutConfirmTitle" style="margin-bottom:8px">Yakin untuk logout?</h2>
+    <p class="ok-msg" style="margin-bottom:18px">Sesi perangkat Anda akan diakhiri.</p>
+    <div class="row2">
+      <button type="button" class="btn btn-soft" id="btnCancelLogout">Batal</button>
+      <button type="button" class="btn" id="btnConfirmLogout" style="background:var(--bad);color:#fff">Ya, Logout</button>
     </div>
   </div>
 </div>
@@ -829,24 +841,49 @@ p.desc{margin:0 0 18px;font-size:13.5px;color:var(--muted)}
     }
   });
 
-  // REFRESH & LOGOUT
-  async function handleLogout(){
-    if (!currentIsMonthly) {
-      const ok = window.confirm('Logout voucher ini?\n\nMAC / IP-Binding dan sesi hotspot perangkat ini akan dihapus dari router.');
-      if (!ok) return;
-    }
-    const localIp = !currentIsMonthly ? await detectLocalIp() : '';
-    const {data} = await req('logout', {
+  // REFRESH, KELUAR (sesi portal saja) & LOGOUT VOUCHER (konfirmasi pop-up)
+  async function handleSessionExit(){
+    await req('logout', {
       method:'POST',
-      body: JSON.stringify({remove_binding: !currentIsMonthly, ip: localIp})
+      body: JSON.stringify({remove_binding: false})
     });
     $('voucherCode').value = '';
     showLogin();
-    showAlert($('loginAlert'), (data && data.message) ? data.message : '', (data && data.ok) ? 'ok' : 'err');
+    showAlert($('loginAlert'), '');
+  }
+  function openLogoutConfirm(){
+    const pop = $('logoutConfirmPopup');
+    if(pop) pop.classList.add('show');
+  }
+  function closeLogoutConfirm(){
+    const pop = $('logoutConfirmPopup');
+    if(pop) pop.classList.remove('show');
+  }
+  async function doVoucherLogout(){
+    const btn = $('btnConfirmLogout');
+    btn.disabled = true; btn.textContent = 'Memproses...';
+    try{
+      const localIp = await detectLocalIp();
+      const {data} = await req('logout', {
+        method:'POST',
+        body: JSON.stringify({remove_binding: true, ip: localIp})
+      });
+      closeLogoutConfirm();
+      $('voucherCode').value = '';
+      showLogin();
+      showAlert($('loginAlert'), (data && data.message) ? data.message : 'Berhasil logout.', (data && data.ok) ? 'ok' : 'err');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Ya, Logout';
+    }
   }
   $('btnRefresh').addEventListener('click', loadMe);
-  $('btnLogout').addEventListener('click', handleLogout);
-  $('btnVoucherLogout').addEventListener('click', handleLogout);
+  $('btnLogout').addEventListener('click', handleSessionExit);
+  $('btnVoucherLogout').addEventListener('click', openLogoutConfirm);
+  $('btnCancelLogout').addEventListener('click', closeLogoutConfirm);
+  $('btnConfirmLogout').addEventListener('click', doVoucherLogout);
+  $('logoutConfirmPopup').addEventListener('click', (e) => {
+    if(e.target === $('logoutConfirmPopup')) closeLogoutConfirm();
+  });
 
   // EXTEND MODAL
   function openExtend(){
